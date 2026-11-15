@@ -18,7 +18,14 @@ allow = [
     "ISC",
     "Zlib",
     "Unicode-3.0",
-    "MPL-2.0",
+]
+# MPL-2.0 is weak copyleft, so it is allowed only for the crates the Tauri tree needs.
+exceptions = [
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+    { crate = "option-ext", allow = ["MPL-2.0"] },
 ]
 # One allowlist serves both Rust and npm dependencies, so some entries match nothing on one side.
 unused-allowed-license = "allow"
