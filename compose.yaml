@@ -1,0 +1,22 @@
+services:
+  # One-off commands from the Makefile.
+  dev:
+    image: binnacle-dev
+    build:
+      context: docker
+      dockerfile: dev.Dockerfile
+    user: "${UID:-1000}:${GID:-1000}"
+    working_dir: /app
+    volumes:
+      - .:/app
+      # The container keeps its own node_modules, so it never touches the host one `make dev` uses.
+      - node-modules:/app/node_modules
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-target:/cargo-target
+      - corepack:/opt/corepack
+
+volumes:
+  node-modules:
+  cargo-registry:
+  cargo-target:
+  corepack:

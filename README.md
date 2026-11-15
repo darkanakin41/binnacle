@@ -9,7 +9,7 @@ Prerequisites on the host: the [Tauri prerequisites](https://tauri.app/start/pre
 ```sh
 make        # list the targets
 make dev    # open the app with hot reload
-make test   # run the Rust and frontend tests in Docker
+make test   # run the Rust and frontend tests in Docker Compose
 ```
 
 ## Licence

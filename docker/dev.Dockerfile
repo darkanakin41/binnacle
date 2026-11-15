@@ -1,25 +1,18 @@
-FROM node:24-bookworm-slim AS node
+ARG REGISTRY=harbor.local.darkanakin41.com/docker-hub/library
 
-FROM rust:1-bookworm
+FROM ${REGISTRY}/node:24-bookworm-slim AS node
 
+FROM ${REGISTRY}/rust:1-bookworm
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential \
     && rm -rf /var/lib/apt/lists/*
-
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
-
-# Fresh named volumes inherit the owner of these image dirs, so the host user can write the caches.
-ARG UID=1000
-ARG GID=1000
-RUN mkdir -p /cache /src/node_modules && chown $UID:$GID /cache /src/node_modules
-
-ENV HOME=/cache/home \
-    CARGO_HOME=/cache/cargo \
-    CARGO_TARGET_DIR=/cache/target \
-    COREPACK_HOME=/cache/corepack \
-    COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-
-WORKDIR /src
+# Dev containers run as the host user so files they write stay editable; named volumes copy these modes on creation.
+RUN mkdir -p /app/node_modules /cargo-target /opt/corepack /usr/local/cargo/registry \
+    && chmod -R a+rwX /app /cargo-target /opt/corepack /usr/local/cargo
+WORKDIR /app
+# The target dir lives outside /app because `make dev` builds into ./target on the host with other system libraries.
+ENV CARGO_TARGET_DIR=/cargo-target HOME=/tmp COREPACK_HOME=/opt/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
