@@ -1,7 +1,6 @@
 services:
   # One-off commands from the Makefile.
   dev:
-    image: binnacle-dev
     build:
       context: docker
       dockerfile: dev.Dockerfile
