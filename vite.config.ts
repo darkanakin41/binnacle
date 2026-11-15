@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 // @ts-expect-error type error without @types/node package
@@ -7,6 +8,9 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react()],
+
+  // Vitest replaces CSS with an empty string unless told otherwise; the contrast test reads the tokens.
+  test: { css: { include: /tokens\.css/ } },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

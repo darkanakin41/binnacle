@@ -1,0 +1,204 @@
+/* Scheme tokens. contrast.test.ts reads this file, so it is the only copy of the values. */
+:root,
+[data-scheme="compass-dark"] {
+  color-scheme: dark;
+  --bg0: #0b0c0f;
+  --bg1: #111317;
+  --bg2: #16191e;
+  --bg3: #1e2228;
+  --line: #272c34;
+  --line2: #5f6774;
+  --fg: #e7e9ee;
+  --fg2: #aab1bd;
+  --fg3: #8a93a1;
+  --accent: #a99bff;
+  --accentfg: #16112e;
+  --prod: #ff8a3d;
+  --prodfg: #1d0e02;
+  --ok: #4cc38a;
+  --pend: #e6b450;
+  --fail: #f47067;
+  --term: #d98cd0;
+  --unk: #a3abb8;
+  --loga: #8fb8ff;
+  --logb: #f0c37a;
+  --logc: #c7a6ff;
+  --logd: #6fd6c4;
+  --loge: #f2a3c3;
+  --synkey: #8fb8ff;
+  --synnum: #f0c37a;
+}
+
+[data-scheme="compass-light"] {
+  color-scheme: light;
+  --bg0: #e4e7ec;
+  --bg1: #f3f4f7;
+  --bg2: #ffffff;
+  --bg3: #eceef2;
+  --line: #dde0e6;
+  --line2: #8a929e;
+  --fg: #15181d;
+  --fg2: #454d59;
+  --fg3: #5c6470;
+  --accent: #5b3fd6;
+  --accentfg: #ffffff;
+  --prod: #c2410c;
+  --prodfg: #ffffff;
+  --ok: #13784a;
+  --pend: #8a5a00;
+  --fail: #c0264a;
+  --term: #9b2f8f;
+  --unk: #566070;
+  --loga: #2850b0;
+  --logb: #7f5300;
+  --logc: #7438b0;
+  --logd: #0b6a60;
+  --loge: #a3305f;
+  --synkey: #2850b0;
+  --synnum: #7f4a00;
+}
+
+[data-scheme="nightwatch-dark"] {
+  color-scheme: dark;
+  --bg0: #070b14;
+  --bg1: #0b1120;
+  --bg2: #101828;
+  --bg3: #172135;
+  --line: #1f2a40;
+  --line2: #566791;
+  --fg: #e4ebf5;
+  --fg2: #a3b1c6;
+  --fg3: #8495ae;
+  --accent: #3fc8e8;
+  --accentfg: #03212b;
+  --prod: #ff6fae;
+  --prodfg: #2b0717;
+  --ok: #5bd68f;
+  --pend: #f2b84b;
+  --fail: #ff7a6b;
+  --term: #b39dff;
+  --unk: #9eacc0;
+  --loga: #7fb2ff;
+  --logb: #f2c27a;
+  --logc: #d0a8ff;
+  --logd: #6fdccb;
+  --loge: #f5a8c8;
+  --synkey: #7fb2ff;
+  --synnum: #f2c27a;
+}
+
+[data-scheme="chart-dark"] {
+  color-scheme: dark;
+  --bg0: #100e0c;
+  --bg1: #161412;
+  --bg2: #1c1916;
+  --bg3: #26221e;
+  --line: #302b26;
+  --line2: #6e6458;
+  --fg: #eee8df;
+  --fg2: #b6ada1;
+  --fg3: #968c80;
+  --accent: #8aabff;
+  --accentfg: #0f1a33;
+  --prod: #f062a8;
+  --prodfg: #2b0718;
+  --ok: #6cc58a;
+  --pend: #e5b25a;
+  --fail: #f2766a;
+  --term: #4fc7d9;
+  --unk: #ada498;
+  --loga: #8aabff;
+  --logb: #e8c07a;
+  --logc: #d6a3e8;
+  --logd: #7fd1b0;
+  --loge: #f0a89a;
+  --synkey: #8aabff;
+  --synnum: #e8c07a;
+}
+
+[data-scheme="chart-light"] {
+  color-scheme: light;
+  --bg0: #e8e2d8;
+  --bg1: #f5f1e9;
+  --bg2: #fffdf8;
+  --bg3: #eee8de;
+  --line: #e0d8cb;
+  --line2: #9a8f80;
+  --fg: #1f1b16;
+  --fg2: #4f463c;
+  --fg3: #62584d;
+  --accent: #2f5bd3;
+  --accentfg: #ffffff;
+  --prod: #a8155f;
+  --prodfg: #ffffff;
+  --ok: #246b36;
+  --pend: #855300;
+  --fail: #b3302a;
+  --term: #8a2f86;
+  --unk: #5f564c;
+  --loga: #2a50b8;
+  --logb: #7a4a00;
+  --logc: #73358f;
+  --logd: #1f6a4a;
+  --loge: #a3402f;
+  --synkey: #2a50b8;
+  --synnum: #7a4a00;
+}
+
+[data-scheme="beacon-dark"] {
+  color-scheme: dark;
+  --bg0: #000000;
+  --bg1: #050505;
+  --bg2: #0d0d0d;
+  --bg3: #1c1c1c;
+  --line: #3a3a3a;
+  --line2: #8a8a8a;
+  --fg: #ffffff;
+  --fg2: #dedede;
+  --fg3: #c2c2c2;
+  --accent: #80e2ff;
+  --accentfg: #001a24;
+  --prod: #ff4fd8;
+  --prodfg: #22001c;
+  --ok: #3ee08f;
+  --pend: #ffc247;
+  --fail: #ff7070;
+  --term: #c3a6ff;
+  --unk: #c8c8c8;
+  --loga: #80c8ff;
+  --logb: #ffd27a;
+  --logc: #d9b8ff;
+  --logd: #5ee6d2;
+  --loge: #ffb0d4;
+  --synkey: #80c8ff;
+  --synnum: #ffd27a;
+}
+
+[data-scheme="beacon-light"] {
+  color-scheme: light;
+  --bg0: #d9d9d9;
+  --bg1: #f2f2f2;
+  --bg2: #ffffff;
+  --bg3: #ececec;
+  --line: #8f8f8f;
+  --line2: #3d3d3d;
+  --fg: #000000;
+  --fg2: #1f1f1f;
+  --fg3: #383838;
+  --accent: #0041a8;
+  --accentfg: #ffffff;
+  --prod: #9e0069;
+  --prodfg: #ffffff;
+  --ok: #005f35;
+  --pend: #6b4100;
+  --fail: #a8001c;
+  --term: #8a1f7d;
+  --unk: #3a3a3a;
+  --loga: #003d99;
+  --logb: #653d00;
+  --logc: #5321b0;
+  --logd: #005248;
+  --loge: #8a1a4c;
+  --synkey: #003d99;
+  --synnum: #653d00;
+}
