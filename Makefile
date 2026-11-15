@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev storybook test lint fmt fmt-check licences ci dev-image cluster cluster-delete
+.PHONY: help dev storybook test e2e lint fmt fmt-check licences ci dev-image cluster cluster-delete
 
 export UID := $(shell id -u)
 export GID := $(shell id -g)
@@ -12,6 +12,7 @@ RUN := $(COMPOSE) run --rm dev
 PNPM := corepack pnpm
 INSTALL := $(PNPM) install --frozen-lockfile
 CLUSTER := binnacle
+E2E_KUBECONFIG := target/e2e/kubeconfig
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -29,6 +30,13 @@ test: dev-image ## Run the Rust and frontend tests, and the Storybook interactio
 	@mkdir -p node_modules
 	$(RUN) sh -c '$(INSTALL) && $(PNPM) test && cargo test --workspace --locked'
 
+# The app under test gets a kubeconfig with only the k3d cluster, so it never sees the host one.
+e2e: dev-image cluster ## Run the end-to-end tests on the built app against the k3d cluster
+	@mkdir -p node_modules $(dir $(E2E_KUBECONFIG))
+	(umask 077 && k3d kubeconfig get $(CLUSTER) > $(E2E_KUBECONFIG))
+	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig -e BINNACLE_APP=/cargo-target/debug/binnacle dev \
+		sh -c '$(INSTALL) && $(PNPM) tauri build --debug --no-bundle && xvfb-run -a node --test "e2e/*.e2e.mjs"'
+
 lint: dev-image ## Run clippy with warnings as errors and the TypeScript check
 	@mkdir -p node_modules
 	$(RUN) sh -c '$(INSTALL) && $(PNPM) exec tsc --noEmit && cargo clippy --workspace --all-targets --locked -- -D warnings'
@@ -43,7 +51,7 @@ licences: dev-image ## Fail on a dependency whose licence is not in the allowlis
 	@mkdir -p node_modules
 	$(RUN) sh -c 'cargo deny check && $(INSTALL) && $(PNPM) licenses list --json --prod | node scripts/check-licences.mjs'
 
-ci: dev-image fmt-check lint licences test ## Run what CI runs: fmt check, lint, licences, test
+ci: dev-image fmt-check lint licences test e2e ## Run what CI runs: fmt check, lint, licences, test, e2e
 
 # compose run reuses an existing image, so a Dockerfile change would otherwise go untested.
 dev-image:

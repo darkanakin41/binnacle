@@ -8,11 +8,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: https://forgejo.local.darkanakin41.com/components/actions/dind-workspace@v1
+      # `make e2e` creates its k3d cluster on the job's Docker daemon.
+      - run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 -o "$HOME/.local/bin/k3d"
+          chmod +x "$HOME/.local/bin/k3d"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: make ci
       # The runner's daemon outlives the job, but its storage is capped (20Gi emptyDir): a full one gets the
       # runner evicted mid-job. Drop the build volumes and keep the build cache small; the dev image stays cached.
       - if: always()
         run: |
+          make cluster-delete || true
           docker compose down -v --remove-orphans
           docker image prune -f
           docker builder prune -f --keep-storage 3GB
