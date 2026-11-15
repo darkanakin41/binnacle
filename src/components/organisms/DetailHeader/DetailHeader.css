@@ -1,0 +1,47 @@
+.dhead {
+  padding: var(--s3) var(--s4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  background: var(--bg1);
+}
+
+.dtitle {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.dtitle .kind {
+  font: 600 var(--t11) / 18px var(--mono);
+  padding: 0 6px;
+  border-radius: var(--r1);
+  background: var(--bg3);
+  color: var(--fg2);
+  flex: none;
+}
+
+.dtitle h2 {
+  margin: 0;
+  font: 600 var(--t14) / 1.3 var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.dmeta {
+  display: flex;
+  gap: var(--s3);
+  align-items: center;
+  color: var(--fg3);
+  font-size: var(--t12);
+  flex-wrap: wrap;
+}
+
+.dactions {
+  display: flex;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}

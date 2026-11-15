@@ -1,0 +1,37 @@
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 var(--s2);
+  border-radius: 12px;
+  font-weight: 600;
+  font-size: var(--t12);
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+
+.pill.ok {
+  color: var(--ok);
+  background: var(--soft-ok);
+}
+
+.pill.pend,
+.pill.limit {
+  color: var(--pend);
+  background: var(--soft-pend);
+}
+
+.pill.fail {
+  color: var(--fail);
+  background: var(--soft-fail);
+}
+
+.pill.term {
+  color: var(--term);
+  background: var(--soft-term);
+}
+
+.pill.unk {
+  color: var(--unk);
+}

@@ -1,6 +1,8 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { storybookTest } from "@storybook/addon-vitest/vitest-plugin";
+import { playwright } from "@vitest/browser-playwright";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
@@ -10,7 +12,22 @@ export default defineConfig(() => ({
   plugins: [react()],
 
   // Vitest replaces CSS with an empty string unless told otherwise; the contrast test reads the tokens.
-  test: { css: { include: /tokens\.css/ } },
+  test: {
+    css: { include: /tokens\.css/ },
+    projects: [
+      { extends: true, test: { name: "unit" } },
+      {
+        extends: true,
+        // Each story renders in Chromium and runs its play function and the axe checks.
+        plugins: [storybookTest({ configDir: ".storybook" })],
+        test: {
+          name: "storybook",
+          css: true,
+          browser: { enabled: true, headless: true, provider: playwright(), instances: [{ browser: "chromium" }] },
+        },
+      },
+    ],
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

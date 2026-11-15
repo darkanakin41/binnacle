@@ -1,0 +1,111 @@
+.rgroup,
+.ritems {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ritems[hidden] {
+  display: none;
+}
+
+.rhead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 var(--s2) 0 var(--s1);
+  border-radius: var(--r1);
+  color: var(--fg);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.rhead:hover {
+  background: var(--bg2);
+}
+
+.rhead .ico {
+  color: var(--fg3);
+}
+
+.rhead .chev {
+  transition: transform 0.15s;
+}
+
+.rhead[aria-expanded="true"] .chev {
+  transform: rotate(90deg);
+}
+
+.rhead .tl,
+.ritem .tl {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ritem {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: 26px;
+  padding: 0 var(--s2) 0 42px;
+  border-radius: var(--r1);
+  color: var(--fg2);
+  text-align: left;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ritem:hover {
+  background: var(--bg2);
+  color: var(--fg);
+}
+
+.ritem[aria-current="page"] {
+  background: var(--soft-accent);
+  color: var(--fg);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.ritem.locked {
+  color: var(--fg3);
+}
+
+.rgroup .n {
+  color: var(--fg3);
+  font-size: var(--t12);
+  font-weight: 400;
+  flex: none;
+}
+
+.rgroup .n.bad {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-weight: 600;
+}
+
+.rgroup .n.bad .ico {
+  width: 12px;
+  height: 12px;
+}
+
+.n.bad.pend,
+.n.bad.limit {
+  color: var(--pend);
+}
+
+.n.bad.fail {
+  color: var(--fail);
+}
+
+.n.bad.term {
+  color: var(--term);
+}
+
+.n.bad.unk {
+  color: var(--unk);
+}

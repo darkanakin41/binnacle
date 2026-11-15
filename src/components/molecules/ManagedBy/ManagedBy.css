@@ -1,0 +1,98 @@
+.prov {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s1) var(--s3);
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--bg2);
+  font-size: var(--t12);
+  align-items: center;
+}
+
+/* The wrapper keeps each dt with its dd for assistive tech; the grid lays them out as if it were not there. */
+.prov-row {
+  display: contents;
+}
+
+.prov dt {
+  color: var(--fg3);
+  white-space: nowrap;
+}
+
+.prov dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.pchain {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.pchain .arr {
+  color: var(--fg3);
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  height: 22px;
+  padding: 0 var(--s2);
+  border-radius: var(--r1);
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--fg);
+  font: var(--t12) var(--mono);
+  white-space: nowrap;
+}
+
+.link:hover {
+  border-color: var(--accent);
+}
+
+.link .k {
+  font-family: var(--sans);
+  font-size: var(--t11);
+  color: var(--fg3);
+}
+
+.conf {
+  margin-left: auto;
+  font-size: var(--t11);
+  color: var(--fg3);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.conf::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  border: 1.5px solid var(--fg3);
+}
+
+.conf.high::before {
+  background: var(--fg2);
+  border-color: var(--fg2);
+}
+
+.conf.med::before {
+  background: linear-gradient(90deg, var(--fg2) 50%, transparent 50%);
+}
+
+.conf.low::before {
+  border-style: dashed;
+}

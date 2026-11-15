@@ -9,7 +9,8 @@ Prerequisites on the host: the [Tauri prerequisites](https://tauri.app/start/pre
 ```sh
 make        # list the targets
 make dev    # open the app with hot reload
-make test   # run the Rust and frontend tests in Docker Compose
+make storybook  # browse the components on http://localhost:6006
+make test   # run the Rust, frontend and Storybook tests in Docker Compose
 make ci     # run what CI runs: format check, lint, licences, tests
 make cluster  # create a local k3d cluster, kubectl context k3d-binnacle
 ```

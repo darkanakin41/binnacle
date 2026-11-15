@@ -1,9 +1,11 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev test lint fmt fmt-check licences ci dev-image cluster cluster-delete
+.PHONY: help dev storybook test lint fmt fmt-check licences ci dev-image cluster cluster-delete
 
 export UID := $(shell id -u)
 export GID := $(shell id -g)
+# The dev image installs the browser build that this Playwright version drives.
+export PLAYWRIGHT_VERSION := $(shell sed -n 's/.*"playwright": "\(.*\)".*/\1/p' package.json)
 
 COMPOSE := docker compose
 RUN := $(COMPOSE) run --rm dev
@@ -18,8 +20,12 @@ dev: ## Run the desktop app on the host with hot reload
 	$(INSTALL)
 	$(PNPM) tauri dev
 
+storybook: dev-image ## Run Storybook on http://localhost:6006
+	@mkdir -p node_modules
+	$(COMPOSE) run --rm -p 127.0.0.1:6006:6006 dev sh -c '$(INSTALL) && $(PNPM) exec storybook dev --port 6006 --host 0.0.0.0 --no-open'
+
 # An existing node_modules mount point keeps Docker from creating a root-owned one on the host.
-test: dev-image ## Run the Rust and frontend tests
+test: dev-image ## Run the Rust and frontend tests, and the Storybook interaction and accessibility tests
 	@mkdir -p node_modules
 	$(RUN) sh -c '$(INSTALL) && $(PNPM) test && cargo test --workspace --locked'
 

@@ -1,0 +1,45 @@
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  overflow: hidden;
+}
+
+.seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  height: 26px;
+  padding: 0 var(--s2);
+  color: var(--fg2);
+  border-right: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.seg button:last-child {
+  border-right: 0;
+}
+
+.seg button:hover:enabled {
+  background: var(--bg2);
+  color: var(--fg);
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--bg3);
+  color: var(--fg);
+}
+
+.seg button:focus-visible {
+  outline-offset: -2px;
+}
+
+.seg button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.seg .n {
+  color: var(--fg3);
+  font-size: var(--t12);
+}

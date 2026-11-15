@@ -1,0 +1,88 @@
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  height: 28px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--line2);
+  border-radius: var(--r2);
+  background: var(--bg2);
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.btn:hover:enabled {
+  background: var(--bg3);
+}
+
+.btn.sm {
+  height: 24px;
+  padding: 0 var(--s2);
+  font-size: var(--t12);
+}
+
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accentfg);
+  font-weight: 600;
+}
+
+.btn.primary:hover:enabled {
+  filter: brightness(1.08);
+}
+
+.btn.ghost {
+  background: none;
+  border-color: transparent;
+  color: var(--fg2);
+}
+
+.btn.ghost:hover:enabled {
+  background: var(--bg2);
+  color: var(--fg);
+}
+
+.btn.danger {
+  color: var(--fail);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn[aria-busy="true"] {
+  cursor: progress;
+}
+
+.btn[aria-busy="true"]::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn[aria-busy="true"]::before {
+    animation: btn-spin 0.8s linear infinite;
+  }
+}
+
+@keyframes btn-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.btn .kbd {
+  margin-left: var(--s1);
+}
+
+.btn.primary .kbd {
+  background: transparent;
+  color: var(--accentfg);
+  border-color: color-mix(in srgb, var(--accentfg) 40%, transparent);
+}

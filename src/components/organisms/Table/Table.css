@@ -1,0 +1,90 @@
+table.grid {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.grid th {
+  position: sticky;
+  top: 0;
+  background: var(--bg1);
+  font: 500 var(--t12) / 1 var(--sans);
+  color: var(--fg3);
+  text-align: left;
+  height: 30px;
+  padding: 0 var(--s2);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.grid td {
+  height: var(--row);
+  padding: 0 var(--s2);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg2);
+}
+
+.grid td.name {
+  color: var(--fg);
+  font: var(--t12) var(--mono);
+}
+
+.grid .num {
+  text-align: right;
+}
+
+.grid tbody tr[tabindex] {
+  cursor: default;
+}
+
+.grid tbody tr[tabindex]:hover td {
+  background: var(--bg2);
+}
+
+.grid tr[aria-selected="true"] td {
+  background: var(--soft-accent);
+}
+
+.grid tr[aria-selected="true"] td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* The row cursor: the prototypes draw it as a hover-coloured row, with the focus ring for the keyboard. */
+.grid tbody tr:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.grid tbody tr:focus-visible:not([aria-selected="true"]) td {
+  background: var(--bg2);
+}
+
+.grid td:first-child,
+.grid th:first-child {
+  padding-left: var(--s4);
+}
+
+.grid td:last-child,
+.grid th:last-child {
+  padding-right: var(--s4);
+}
+
+.grid .num .skel {
+  margin-left: auto;
+  width: 24px;
+}
+
+.grid td .skel {
+  max-width: 70%;
+}
+
+.grid td.msg {
+  height: auto;
+  padding: var(--s12) var(--s6);
+  text-align: center;
+  white-space: normal;
+}

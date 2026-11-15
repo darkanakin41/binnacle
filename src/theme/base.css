@@ -1,0 +1,113 @@
+/* Values derived from the scheme tokens, and the base styles the components share. */
+:root {
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s6: 24px;
+  --s12: 48px;
+  --r1: 4px;
+  --r2: 6px;
+  --r3: 8px;
+  --t11: 11px;
+  --t12: 12px;
+  --t13: 13px;
+  --t14: 14px;
+  --t16: 16px;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
+  --row: 28px;
+}
+
+/* A custom property that reads another resolves where it is declared, so a nested scheme must declare these again. */
+:root,
+[data-scheme] {
+  --soft-accent: color-mix(in srgb, var(--accent) 18%, transparent);
+  --soft-fail: color-mix(in srgb, var(--fail) 14%, transparent);
+  --soft-pend: color-mix(in srgb, var(--pend) 14%, transparent);
+  --soft-ok: color-mix(in srgb, var(--ok) 12%, transparent);
+  --soft-term: color-mix(in srgb, var(--term) 14%, transparent);
+  --soft-prod: color-mix(in srgb, var(--prod) 16%, transparent);
+  --hatch: repeating-linear-gradient(135deg, var(--prod) 0 6px, transparent 6px 12px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg1);
+  color: var(--fg);
+  font: 400 var(--t13) / 1.45 var(--sans);
+  font-feature-settings: "tnum" 1, "cv11" 1;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: var(--r1);
+}
+
+.ico {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  display: inline-block;
+  vertical-align: -3px;
+}
+
+.ico.sm {
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+}
+
+.faint {
+  color: var(--fg3);
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.skel {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, var(--bg2) 0%, var(--bg3) 50%, var(--bg2) 100%);
+  background-size: 200% 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .skel {
+    animation: skel 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes skel {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}

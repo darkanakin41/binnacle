@@ -4,6 +4,8 @@ services:
     build:
       context: docker
       dockerfile: dev.Dockerfile
+      args:
+        PLAYWRIGHT_VERSION: ${PLAYWRIGHT_VERSION:-}
     user: "${UID:-1000}:${GID:-1000}"
     working_dir: /app
     volumes:

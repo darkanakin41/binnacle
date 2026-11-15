@@ -1,0 +1,95 @@
+.dlg {
+  width: 400px;
+  max-width: calc(100% - 2 * var(--s6));
+  padding: var(--s4);
+  background: var(--bg2);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: var(--r3);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.dlg::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.dlg.prod {
+  border: 2px solid var(--prod);
+  padding-top: calc(var(--s4) + 4px);
+}
+
+.dlg.prod::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 4px;
+  background: var(--hatch);
+}
+
+.dlg form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.dlg h2 {
+  margin: 0;
+  font-size: var(--t16);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.dlg p {
+  margin: 0;
+  color: var(--fg2);
+  line-height: 1.5;
+}
+
+.dlg .dlg-where {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--fg);
+}
+
+.dlg-l {
+  font-size: var(--t12);
+  color: var(--fg2);
+  margin-bottom: calc(-1 * var(--s2));
+}
+
+.dlg-l .mono {
+  font: 600 var(--t12) var(--mono);
+  color: var(--fg);
+}
+
+.dlg .dlg-error {
+  color: var(--fail);
+  font-size: var(--t12);
+}
+
+.dlg-acts {
+  display: flex;
+  gap: var(--s2);
+  justify-content: flex-end;
+  margin-top: var(--s1);
+}
+
+.env {
+  font: 600 10px / 16px var(--mono);
+  letter-spacing: 0.06em;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--line2);
+  color: var(--fg2);
+}
+
+.env.prod {
+  background: var(--prod);
+  border-color: var(--prod);
+  color: var(--prodfg);
+}

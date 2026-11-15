@@ -1,0 +1,32 @@
+.input {
+  height: 28px;
+  width: 100%;
+  padding: 0 var(--s2);
+  border: 1px solid var(--line2);
+  border-radius: var(--r2);
+  background: var(--bg1);
+  color: var(--fg);
+  font: var(--t12) var(--mono);
+}
+
+.input::placeholder {
+  color: var(--fg3);
+}
+
+.input:hover:enabled {
+  border-color: var(--fg3);
+}
+
+.input:focus-visible {
+  outline-offset: 0;
+  border-color: var(--accent);
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--fail);
+}
+
+.input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
