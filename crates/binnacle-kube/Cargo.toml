@@ -1,0 +1,6 @@
+[package]
+name = "binnacle-kube"
+description = "Kubernetes client layer of Binnacle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
