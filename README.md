@@ -4,14 +4,16 @@ A fast desktop IDE for Kubernetes, built with Tauri, Rust and React.
 
 ## Run
 
-Prerequisites on the host: the [Tauri prerequisites](https://tauri.app/start/prerequisites/) (Rust toolchain and system webview libraries), Node.js 24 with Corepack, and Docker.
+Prerequisites on the host: the [Tauri prerequisites](https://tauri.app/start/prerequisites/) (Rust toolchain and system webview libraries), Node.js 24 with Corepack, and Docker. `make cluster` also needs [k3d](https://k3d.io).
 
 ```sh
 make        # list the targets
 make dev    # open the app with hot reload
 make test   # run the Rust and frontend tests in Docker Compose
+make ci     # run what CI runs: format check, lint, licences, tests
+make cluster  # create a local k3d cluster, kubectl context k3d-binnacle
 ```
 
 ## Licence
 
-Apache-2.0, see [LICENSE](LICENSE).
+Apache-2.0, see [LICENSE](LICENSE). `make licences` fails on a dependency whose licence is not in the allowlist in `deny.toml` (Rust) and `scripts/check-licences.mjs` (npm).

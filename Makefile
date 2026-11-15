@@ -1,6 +1,6 @@
-# Tests run inside containers; `make dev` runs on the host because it needs the desktop session.
+# Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev test dev-image
+.PHONY: help dev test lint fmt fmt-check licences ci dev-image cluster cluster-delete
 
 export UID := $(shell id -u)
 export GID := $(shell id -g)
@@ -8,19 +8,44 @@ export GID := $(shell id -g)
 COMPOSE := docker compose
 RUN := $(COMPOSE) run --rm dev
 PNPM := corepack pnpm
+INSTALL := $(PNPM) install --frozen-lockfile
+CLUSTER := binnacle
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 dev: ## Run the desktop app on the host with hot reload
-	$(PNPM) install --frozen-lockfile
+	$(INSTALL)
 	$(PNPM) tauri dev
 
 # An existing node_modules mount point keeps Docker from creating a root-owned one on the host.
 test: dev-image ## Run the Rust and frontend tests
 	@mkdir -p node_modules
-	$(RUN) sh -c '$(PNPM) install --frozen-lockfile && $(PNPM) test && cargo test --workspace --locked'
+	$(RUN) sh -c '$(INSTALL) && $(PNPM) test && cargo test --workspace --locked'
+
+lint: dev-image ## Run clippy with warnings as errors and the TypeScript check
+	@mkdir -p node_modules
+	$(RUN) sh -c '$(INSTALL) && $(PNPM) exec tsc --noEmit && cargo clippy --workspace --all-targets --locked -- -D warnings'
+
+fmt: ## Format the Rust code
+	$(RUN) cargo fmt --all
+
+fmt-check:
+	$(RUN) cargo fmt --all -- --check
+
+licences: dev-image ## Fail on a dependency whose licence is not in the allowlist
+	@mkdir -p node_modules
+	$(RUN) sh -c 'cargo deny check && $(INSTALL) && $(PNPM) licenses list --json --prod | node scripts/check-licences.mjs'
+
+ci: dev-image fmt-check lint licences test ## Run what CI runs: fmt check, lint, licences, test
 
 # compose run reuses an existing image, so a Dockerfile change would otherwise go untested.
 dev-image:
 	$(COMPOSE) build dev
+
+# The cluster runs on the host Docker. Not switching the current context keeps kubectl off it unless asked: `--context k3d-binnacle`.
+cluster: ## Create the local k3d cluster if it does not exist
+	k3d cluster list $(CLUSTER) >/dev/null 2>&1 || k3d cluster create $(CLUSTER) --kubeconfig-switch-context=false
+
+cluster-delete: ## Delete the local k3d cluster
+	k3d cluster delete $(CLUSTER)

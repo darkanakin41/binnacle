@@ -3,10 +3,14 @@ ARG REGISTRY=harbor.local.darkanakin41.com/docker-hub/library
 FROM ${REGISTRY}/node:24-bookworm-slim AS node
 
 FROM ${REGISTRY}/rust:1-bookworm
+ARG CARGO_DENY_VERSION=0.20.2
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential \
     && rm -rf /var/lib/apt/lists/*
+RUN rustup component add rustfmt clippy \
+    && curl -fsSL "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+        | tar -xz --strip-components=1 -C /usr/local/bin "cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny"
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack

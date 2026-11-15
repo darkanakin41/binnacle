@@ -1,0 +1,28 @@
+[graph]
+all-features = true
+
+[advisories]
+ignore = [
+    # proc-macro-error is unmaintained; tauri pulls it through gtk-rs 0.18 and has no newer gtk binding yet.
+    { id = "RUSTSEC-2024-0370", reason = "transitive through tauri's gtk 0.18" },
+]
+
+# Keep in step with the allowlist in scripts/check-licences.mjs.
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "MPL-2.0",
+]
+# One allowlist serves both Rust and npm dependencies, so some entries match nothing on one side.
+unused-allowed-license = "allow"
+
+[bans]
+# Tauri's tree holds many duplicate versions we cannot unify.
+multiple-versions = "allow"
