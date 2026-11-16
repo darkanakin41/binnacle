@@ -11,7 +11,9 @@ COMPOSE := docker compose
 RUN := $(COMPOSE) run --rm dev
 PNPM := corepack pnpm
 INSTALL := $(PNPM) install --frozen-lockfile
-CLUSTER := binnacle
+# Override per checkout (`make ci CLUSTER=binnacle-11`) so parallel worktrees do not share one cluster.
+CLUSTER ?= binnacle
+BENCH_CLUSTER ?= binnacle-bench
 E2E_KUBECONFIG := target/e2e/kubeconfig
 
 help: ## List the targets
@@ -34,7 +36,7 @@ test: dev-image ## Run the Rust and frontend tests, and the Storybook interactio
 e2e: dev-image cluster ## Run the end-to-end tests on the built app against the k3d cluster
 	@mkdir -p node_modules $(dir $(E2E_KUBECONFIG))
 	(umask 077 && k3d kubeconfig get $(CLUSTER) > $(E2E_KUBECONFIG))
-	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig -e BINNACLE_APP=/cargo-target/debug/binnacle dev \
+	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle dev \
 		sh -c '$(INSTALL) && $(PNPM) tauri build --debug --no-bundle && xvfb-run -a node --test "e2e/*.e2e.mjs"'
 
 lint: dev-image ## Run clippy with warnings as errors and the TypeScript check
@@ -64,10 +66,10 @@ cluster: ## Create the local k3d cluster if it does not exist
 cluster-delete: ## Delete the local k3d cluster
 	k3d cluster delete $(CLUSTER)
 
-# A cluster of its own keeps the benchmarks off the `binnacle` cluster that tests use; delete it with
-# `make cluster-delete CLUSTER=binnacle-bench`.
-bench: dev-image ## Run the benchmark scenarios on the k3d cluster binnacle-bench and write target/bench/results.json
-	CLUSTER=binnacle-bench scripts/bench/run.sh
+# A cluster of its own keeps the benchmarks off the cluster that tests use; delete it with
+# `make cluster-delete CLUSTER=$(BENCH_CLUSTER)`.
+bench: dev-image ## Run the benchmark scenarios on the k3d cluster $(BENCH_CLUSTER) and write target/bench/results.json
+	CLUSTER=$(BENCH_CLUSTER) scripts/bench/run.sh
 
 bench-check: bench ## Run the benchmarks, then fail when a metric regresses past scripts/bench/baseline.json
 	$(RUN) node scripts/bench/check.mjs scripts/bench/baseline.json target/bench/results.json
