@@ -16,6 +16,15 @@ services:
       - cargo-target:/cargo-target
       - corepack:/opt/corepack
 
+  # The benchmarks run on the host network to reach the API port k3d publishes on the Docker host.
+  bench:
+    extends: dev
+    # The image `make dev-image` builds, rather than a second build of the same Dockerfile.
+    image: ${COMPOSE_PROJECT_NAME}-dev
+    network_mode: host
+    environment:
+      KUBECONFIG: /app/target/bench/kubeconfig
+
 volumes:
   node-modules:
   cargo-registry:

@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Runs the benchmark scenarios on a dedicated k3d cluster with kwok fake pods, then writes target/bench/results.json.
+# Steps run in order; pass step names to run only those, e.g. `scripts/bench/run.sh core`.
+set -euo pipefail
+
+CLUSTER=${CLUSTER:-binnacle-bench}
+KWOK_URL=https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0
+OUT=target/bench
+# The core bench runs in the dev image on the host network, so it reaches the API port k3d publishes on the Docker host.
+BENCH="docker compose run --rm -T bench cargo run --quiet --release --locked -p binnacle-kube --example table_bench --"
+
+# kubectl from the server container works the same on a desktop and in docker-in-docker CI, and never reads ~/.kube.
+kubectl() { docker exec -i "k3d-$CLUSTER-server-0" kubectl "$@"; }
+
+cluster() {
+  k3d cluster list "$CLUSTER" >/dev/null 2>&1 && return
+  # The default SQLite store locks under 50,000 writes, and the default client QPS (20) takes minutes for 6,000 pods.
+  # etcd without fsync is fine for a throwaway cluster.
+  k3d cluster create "$CLUSTER" --kubeconfig-update-default=false --kubeconfig-switch-context=false --no-lb --wait \
+    --k3s-arg '--cluster-init@server:0' --k3s-arg '--etcd-arg=unsafe-no-fsync=true@server:0' \
+    --k3s-arg '--disable=traefik,servicelb,metrics-server@server:0' \
+    --k3s-arg '--kube-controller-manager-arg=kube-api-qps=1000@server:0' \
+    --k3s-arg '--kube-controller-manager-arg=kube-api-burst=2000@server:0' \
+    --k3s-arg '--kube-scheduler-arg=kube-api-qps=1000@server:0' \
+    --k3s-arg '--kube-scheduler-arg=kube-api-burst=2000@server:0'
+}
+
+kwok() {
+  kubectl apply -f "$KWOK_URL/kwok.yaml" >/dev/null
+  kubectl wait --for condition=established crd/stages.kwok.x-k8s.io
+  kubectl apply -f "$KWOK_URL/stage-fast.yaml" >/dev/null
+  kubectl -n kube-system rollout status deploy/kwok-controller --timeout=180s
+  kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: Node
+metadata:
+  name: kwok-node-0
+  annotations: { node.alpha.kubernetes.io/ttl: "0", kwok.x-k8s.io/node: fake }
+  labels: { type: kwok }
+spec:
+  taints: [{ key: kwok.x-k8s.io/node, value: fake, effect: NoSchedule }]
+status:
+  allocatable: { cpu: "1000", memory: 4Ti, pods: "20000" }
+  capacity: { cpu: "1000", memory: 4Ti, pods: "20000" }
+EOF
+}
+
+# deployment <namespace> <replicas>: fake pods that kwok marks Running on the fake node.
+deployment() {
+  kubectl create namespace "$1" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl apply -f - <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: fake, namespace: $1 }
+spec:
+  replicas: $2
+  selector: { matchLabels: { app: fake } }
+  template:
+    metadata: { labels: { app: fake } }
+    spec:
+      nodeSelector: { type: kwok }
+      tolerations: [{ key: kwok.x-k8s.io/node, operator: Exists, effect: NoSchedule }]
+      containers: [{ name: fake, image: fake }]
+EOF
+  kubectl -n "$1" rollout status deploy/fake --timeout=600s
+}
+
+scenarios() {
+  deployment bench-rollout 1000
+  deployment bench-5k 5000
+  # 50 namespaces x 1,000 ConfigMaps; kwok is not needed for objects without a node.
+  local pids=()
+  for ns in $(seq -f 'bench-objects-%02g' 1 50); do
+    # 1,000 plus the kube-root-ca.crt ConfigMap every namespace gets.
+    (($(kubectl -n "$ns" get configmaps --no-headers 2>/dev/null | wc -l) > 1000)) && continue
+    {
+      echo "{\"apiVersion\":\"v1\",\"kind\":\"Namespace\",\"metadata\":{\"name\":\"$ns\"}}"
+      for i in $(seq 1 1000); do
+        echo "{\"apiVersion\":\"v1\",\"kind\":\"ConfigMap\",\"metadata\":{\"name\":\"cm-$i\",\"namespace\":\"$ns\"},\"data\":{\"key\":\"value-$i\"}}"
+      done
+    } | kubectl apply --server-side -f - >/dev/null &
+    pids+=($!)
+  done
+  for pid in "${pids[@]}"; do wait "$pid"; done
+}
+
+core() {
+  mkdir -p "$OUT"
+  # 127.0.0.1 is the published API port on the Docker host, local or docker-in-docker; k3d may name another host.
+  local port=$(docker port "k3d-$CLUSTER-server-0" 6443/tcp | head -1 | cut -d: -f2)
+  (umask 077 && k3d kubeconfig get "$CLUSTER" | sed "s#server: .*#server: https://127.0.0.1:$port#" >"$OUT/kubeconfig")
+  $BENCH /api/v1/namespaces/bench-5k/pods >"$OUT/pods-5000.json"
+  $BENCH /api/v1/configmaps >"$OUT/objects-50k.json"
+  # The bench lists, prints `watching` on stderr, then counts watch events until the rollout has been quiet for 15 s;
+  # a 5 s wait once ended the watch after 553 of the 6,000 events of a rollout on a loaded host.
+  $BENCH /api/v1/namespaces/bench-rollout/pods --watch-until-idle 15 >"$OUT/rollout.json" 2>"$OUT/rollout.log" &
+  local pid=$!
+  until grep -q watching "$OUT/rollout.log"; do
+    kill -0 "$pid" || { cat "$OUT/rollout.log"; return 1; }
+    sleep 0.2
+  done
+  kubectl -n bench-rollout rollout restart deploy/fake
+  kubectl -n bench-rollout rollout status deploy/fake --timeout=600s
+  wait "$pid"
+}
+
+app() {
+  mkdir -p "$OUT"
+  docker compose run --rm -T bench sh -c 'corepack pnpm install --frozen-lockfile && corepack pnpm build && cargo build --quiet --release --locked -p binnacle --features tauri/custom-protocol' >&2
+  # The dev service has a network namespace of its own, so its Xvfb cannot collide with a display on the host.
+  # The app lists the contexts of the bench kubeconfig.
+  docker compose run --rm -T -e KUBECONFIG=/app/$OUT/kubeconfig dev scripts/bench/app.sh Binnacle /cargo-target/release/binnacle >"$OUT/app.json"
+}
+
+report() {
+  docker compose run --rm -T dev node -e '
+    const read = (name) => JSON.parse(require("fs").readFileSync(`target/bench/${name}.json`, "utf8"));
+    const core = { rollout: read("rollout"), "pods-5000": read("pods-5000"), "objects-50k": read("objects-50k") };
+    console.log(JSON.stringify({ app: read("app"), core }, null, 2));
+  ' >"$OUT/results.json"
+  cat "$OUT/results.json"
+}
+
+for step in "${@:-cluster kwok scenarios core app report}"; do
+  for s in $step; do "$s"; done
+done

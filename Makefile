@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev storybook test e2e lint fmt fmt-check licences ci dev-image cluster cluster-delete
+.PHONY: help dev storybook test e2e lint fmt fmt-check licences ci dev-image cluster cluster-delete bench bench-check
 
 export UID := $(shell id -u)
 export GID := $(shell id -g)
@@ -63,3 +63,11 @@ cluster: ## Create the local k3d cluster if it does not exist
 
 cluster-delete: ## Delete the local k3d cluster
 	k3d cluster delete $(CLUSTER)
+
+# A cluster of its own keeps the benchmarks off the `binnacle` cluster that tests use; delete it with
+# `make cluster-delete CLUSTER=binnacle-bench`.
+bench: dev-image ## Run the benchmark scenarios on the k3d cluster binnacle-bench and write target/bench/results.json
+	CLUSTER=binnacle-bench scripts/bench/run.sh
+
+bench-check: bench ## Run the benchmarks, then fail when a metric regresses past scripts/bench/baseline.json
+	$(RUN) node scripts/bench/check.mjs scripts/bench/baseline.json target/bench/results.json

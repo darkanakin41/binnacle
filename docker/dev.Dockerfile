@@ -8,7 +8,7 @@ ARG TAURI_DRIVER_VERSION=2.1.0
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential \
-        webkit2gtk-driver xvfb xauth \
+        webkit2gtk-driver xvfb xauth x11-utils procps \
     && rm -rf /var/lib/apt/lists/*
 RUN rustup component add rustfmt clippy \
     && cargo install tauri-driver --locked --version "${TAURI_DRIVER_VERSION}" \
