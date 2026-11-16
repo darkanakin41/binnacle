@@ -1,4 +1,5 @@
 mod client;
+pub mod store;
 mod watch;
 
 pub use client::{ConnectError, ConnectionOverride, client};

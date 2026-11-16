@@ -1,21 +1,24 @@
 //! Benchmark, not product code: KUBECONFIG=<file> cargo run --release --example table_bench -- <collection-path> [--watch-until-idle <seconds>]
 //! Lists the collection as Table pages (includeObject=Metadata), then optionally watches it, and prints one JSON object
 //! with the time to the first page and to all rows, and the CPU time and allocations per watch event.
+//! Rows go through the app's store, and each batch of watch events ends with the update the webview would get.
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
+use binnacle_kube::store::{Sent, Table, TableStore};
 use futures::TryStreamExt;
 use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::core::WatchEvent;
 use kube::{Client, Config};
-use serde_json::{Value, json};
+use serde_json::json;
 
 const ACCEPT_TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1,application/json";
 const PAGE_SIZE: usize = 500;
 // The app batches watch events every 100 ms before they reach the webview.
 const BATCH: Duration = Duration::from_millis(100);
+// The visible rows plus overscan of a list view.
+const WINDOW: usize = 100;
 
 struct CountingAlloc;
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
@@ -46,20 +49,6 @@ fn usage() -> (Duration, u64) {
     )
 }
 
-/// Keeps rows by uid like the app's store will: cells plus metadata, without managedFields.
-fn store(rows: &mut HashMap<String, Value>, mut row: Value, deleted: bool) {
-    let meta = &mut row["object"]["metadata"];
-    let uid = meta["uid"].as_str().unwrap_or_default().to_owned();
-    if let Some(meta) = meta.as_object_mut() {
-        meta.remove("managedFields");
-    }
-    if deleted {
-        rows.remove(&uid);
-    } else {
-        rows.insert(uid, row);
-    }
-}
-
 fn table_request(uri: &str) -> anyhow::Result<http::Request<Vec<u8>>> {
     Ok(http::Request::get(uri)
         .header(http::header::ACCEPT, ACCEPT_TABLE)
@@ -81,35 +70,26 @@ async fn main() -> anyhow::Result<()> {
     // The PRD target is on a warm connection: open it before the clock starts.
     client.apiserver_version().await?;
 
-    let mut rows = HashMap::new();
+    let mut store = TableStore::default();
     let allocated = ALLOCATED_BYTES.load(Relaxed);
     let start = Instant::now();
     let mut first_page = None;
     let mut next = String::new();
     let resource_version = loop {
         let uri = format!("{path}?limit={PAGE_SIZE}&includeObject=Metadata&continue={next}");
-        let mut page: Value = client.request(table_request(&uri)?).await?;
-        if let Value::Array(page_rows) = page["rows"].take() {
-            page_rows
-                .into_iter()
-                .for_each(|row| store(&mut rows, row, false));
-        }
+        let mut page: Table = client.request(table_request(&uri)?).await?;
+        next = std::mem::take(&mut page.metadata.next);
+        let resource_version = std::mem::take(&mut page.metadata.resource_version);
+        store.apply_page(page);
         first_page.get_or_insert(start.elapsed());
-        next = page["metadata"]["continue"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
         if next.is_empty() {
-            break page["metadata"]["resourceVersion"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
+            break resource_version;
         }
     };
     let all_rows = start.elapsed();
     let ms = |d: Duration| d.as_millis() as u64;
     let mut report = json!({
-        "rows": rows.len(),
+        "rows": store.total(),
         "first_page_ms": ms(first_page.unwrap_or_default()),
         "all_rows_ms": ms(all_rows),
         "list_alloc_mb": (ALLOCATED_BYTES.load(Relaxed) - allocated) / 1_000_000,
@@ -119,9 +99,11 @@ async fn main() -> anyhow::Result<()> {
         let uri = format!(
             "{path}?watch=true&allowWatchBookmarks=true&includeObject=Metadata&resourceVersion={resource_version}"
         );
-        let mut events = Box::pin(client.request_events::<Value>(table_request(&uri)?).await?);
+        let mut events = Box::pin(client.request_events::<Table>(table_request(&uri)?).await?);
         eprintln!("watching");
         let (mut events_seen, mut batches, mut batch_end) = (0u64, 0u64, Instant::now());
+        let mut sent = Sent::default();
+        store.window(0, WINDOW, &mut sent);
         let snapshot = || {
             (
                 usage().0,
@@ -133,23 +115,21 @@ async fn main() -> anyhow::Result<()> {
         // The first event waits for the rollout to start; later ones end the watch once it has been quiet.
         let mut wait = Duration::from_secs(120);
         while let Ok(event) = tokio::time::timeout(wait, events.try_next()).await {
-            let (mut table, deleted) = match event? {
-                Some(WatchEvent::Added(t) | WatchEvent::Modified(t)) => (t, false),
-                Some(WatchEvent::Deleted(t)) => (t, true),
+            match event? {
                 Some(WatchEvent::Bookmark(_)) => continue,
                 Some(WatchEvent::Error(e)) => anyhow::bail!("watch error: {e:?}"),
+                Some(event) => store.apply_event(event),
                 None => break,
-            };
-            if let Value::Array(event_rows) = table["rows"].take() {
-                event_rows
-                    .into_iter()
-                    .for_each(|row| store(&mut rows, row, deleted));
             }
             events_seen += 1;
             let now = Instant::now();
             if now >= batch_end {
                 batches += 1;
                 batch_end = now + BATCH;
+                // What the app sends on the view's channel.
+                if let Some(update) = store.update(&mut sent) {
+                    std::hint::black_box(serde_json::to_string(&update)?);
+                }
             }
             after = snapshot();
             wait = idle;

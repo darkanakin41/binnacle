@@ -1,0 +1,878 @@
+//! Rows of one list view, kept in Rust so the webview only receives the window it shows.
+//! Input is Table JSON as the API server sends it (`as=Table`, `includeObject=Metadata`).
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::fmt;
+
+use kube::core::WatchEvent;
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+
+/// A list page or a watch event as the API server sends it. Deserializing into it skips managedFields
+/// and the rest of the metadata without allocating them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Table {
+    pub metadata: ListMeta,
+    /// Watch events after the first one send `null`.
+    #[serde(deserialize_with = "nullable")]
+    column_definitions: Vec<Column>,
+    #[serde(deserialize_with = "nullable")]
+    rows: Vec<TableRow>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ListMeta {
+    pub resource_version: String,
+    #[serde(rename = "continue")]
+    pub next: String,
+    pub remaining_item_count: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct TableRow {
+    #[serde(deserialize_with = "nullable")]
+    cells: Vec<Value>,
+    object: RowObject,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct RowObject {
+    metadata: RowMeta,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RowMeta {
+    name: String,
+    namespace: String,
+    uid: String,
+    creation_timestamp: String,
+    #[serde(deserialize_with = "pairs")]
+    labels: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Column {
+    pub name: String,
+    /// The OpenAPI type of the cells: number, integer, date, string or boolean.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub format: String,
+    /// 0 for the columns `kubectl get` shows, higher for the `-o wide` ones.
+    #[serde(default)]
+    pub priority: i64,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Row {
+    /// The uid, or namespace/name when the server sends none.
+    pub key: String,
+    pub namespace: String,
+    pub name: String,
+    /// creationTimestamp; the server renders the Age cell when it sends the row, so the cell goes stale.
+    pub created: String,
+    pub cells: Vec<Value>,
+    #[serde(skip)]
+    labels: Vec<(String, String)>,
+    #[serde(skip)]
+    rev: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Sort {
+    pub column: String,
+    #[serde(default)]
+    pub descending: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Filter {
+    /// Case-insensitive substring of the name, the namespace or a cell `kubectl get` shows.
+    pub text: String,
+    /// Empty means every namespace.
+    pub namespaces: Vec<String>,
+    /// Equality-based label selector: `a=b,c!=d,e,!f`.
+    pub labels: String,
+    /// The cell of this column equals one of the values, e.g. a Status column.
+    pub column: Option<ColumnFilter>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ColumnFilter {
+    pub name: String,
+    pub values: Vec<String>,
+}
+
+/// What the webview receives: the rows of the requested window and the count of rows that pass the filter.
+/// On updates, `columns` and `rows` are left out when they have not changed.
+/// It borrows the rows, so serializing it does not copy them first.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Window<'a> {
+    pub total: usize,
+    pub offset: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<&'a [Column]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rows: Option<Vec<&'a Row>>,
+}
+
+/// What a webview last received, to tell whether a batch of changes touches it.
+#[derive(Debug, Default)]
+pub struct Sent {
+    offset: usize,
+    limit: usize,
+    total: usize,
+    columns_rev: u64,
+    revs: Vec<u64>,
+}
+
+enum Label {
+    Equals(String, String),
+    NotEquals(String, String),
+    Exists(String),
+    Missing(String),
+}
+
+#[derive(Default)]
+pub struct TableStore {
+    columns: Vec<Column>,
+    columns_rev: u64,
+    /// Slots; `ids` maps a key to its slot, and freed slots are reused.
+    rows: Vec<Option<Row>>,
+    free: Vec<u32>,
+    ids: HashMap<String, u32>,
+    /// The slots that pass the filter, in sort order. The order is total, so a row is found by binary search.
+    view: Vec<u32>,
+    sort: Sort,
+    filter: Filter,
+    labels: Vec<Label>,
+    /// The indexes of the columns that `sort` and `filter` name, resolved once per rebuild.
+    sort_index: Option<usize>,
+    filter_index: Option<usize>,
+    rev: u64,
+}
+
+impl TableStore {
+    pub fn total(&self) -> usize {
+        self.view.len()
+    }
+
+    /// Bumped by every change, so a caller can skip a flush when nothing happened.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// Adds the rows of one page of a list; each page carries the column definitions.
+    pub fn apply_page(&mut self, table: Table) {
+        // Sizing the store from the first page avoids regrowing it on every later one.
+        if let Some(remaining) = table.metadata.remaining_item_count {
+            let rows = table.rows.len() + remaining as usize;
+            self.rows.reserve(rows);
+            self.ids.reserve(rows);
+        }
+        self.apply_rows(table);
+    }
+
+    /// Applies one watch event; each event is a Table of one row, with column definitions only in the first one.
+    pub fn apply_event(&mut self, event: WatchEvent<Table>) {
+        match event {
+            WatchEvent::Added(table) | WatchEvent::Modified(table) => self.apply_rows(table),
+            WatchEvent::Deleted(table) => {
+                for row in table.rows {
+                    self.remove(&Row::from(row).key);
+                }
+            }
+            WatchEvent::Bookmark(_) | WatchEvent::Error(_) => {}
+        }
+    }
+
+    fn apply_rows(&mut self, table: Table) {
+        self.set_columns(table.column_definitions);
+        for row in table.rows {
+            self.upsert(row.into());
+        }
+    }
+
+    /// Re-filters and re-sorts every row when the query changed.
+    pub fn set_query(&mut self, sort: Sort, filter: Filter) -> Result<(), String> {
+        if sort == self.sort && filter == self.filter {
+            return Ok(());
+        }
+        if filter.labels != self.filter.labels {
+            self.labels = parse_selector(&filter.labels)?;
+        }
+        self.sort = sort;
+        self.filter = filter;
+        self.rebuild();
+        Ok(())
+    }
+
+    /// The rows from `offset` (clamped to the total) up to `limit` of them, and records them as sent.
+    pub fn window(&self, offset: usize, limit: usize, sent: &mut Sent) -> Window<'_> {
+        let offset = offset.min(self.view.len());
+        let slots = &self.view[offset..(offset + limit).min(self.view.len())];
+        *sent = Sent {
+            offset,
+            limit,
+            total: self.view.len(),
+            columns_rev: self.columns_rev,
+            revs: slots.iter().map(|&slot| self.row(slot).rev).collect(),
+        };
+        Window {
+            total: self.view.len(),
+            offset,
+            columns: Some(&self.columns),
+            rows: Some(slots.iter().map(|&slot| self.row(slot)).collect()),
+        }
+    }
+
+    /// The changes since `sent`, or None when no change touches the sent window, the count or the columns.
+    /// Several changes to one object between two calls reach the webview as one row.
+    pub fn update(&self, sent: &mut Sent) -> Option<Window<'_>> {
+        let offset = sent.offset.min(self.view.len());
+        let slots = &self.view[offset..(offset + sent.limit).min(self.view.len())];
+        let rows_changed = offset != sent.offset
+            || slots.len() != sent.revs.len()
+            || slots
+                .iter()
+                .zip(&sent.revs)
+                .any(|(&slot, &rev)| self.row(slot).rev != rev);
+        let columns_changed = self.columns_rev != sent.columns_rev;
+        if !rows_changed && !columns_changed && self.view.len() == sent.total {
+            return None;
+        }
+        let limit = sent.limit;
+        let mut window = self.window(offset, limit, sent);
+        if !rows_changed {
+            window.rows = None;
+        }
+        if !columns_changed {
+            window.columns = None;
+        }
+        Some(window)
+    }
+
+    fn set_columns(&mut self, columns: Vec<Column>) {
+        if !columns.is_empty() && columns != self.columns {
+            self.columns = columns;
+            self.rev += 1;
+            self.columns_rev = self.rev;
+            // The sort and the filter name columns, whose index may have moved.
+            self.rebuild();
+        }
+    }
+
+    fn upsert(&mut self, mut row: Row) {
+        self.rev += 1;
+        row.rev = self.rev;
+        let slot = match self.ids.get(&row.key) {
+            Some(&slot) => {
+                self.unview(slot);
+                slot
+            }
+            None => {
+                let slot = self.free.pop().unwrap_or_else(|| {
+                    self.rows.push(None);
+                    (self.rows.len() - 1) as u32
+                });
+                self.ids.insert(row.key.clone(), slot);
+                slot
+            }
+        };
+        let visible = self.matches(&row);
+        self.rows[slot as usize] = Some(row);
+        if visible {
+            let at = self
+                .view
+                .partition_point(|&other| self.compare(other, slot).is_lt());
+            self.view.insert(at, slot);
+        }
+    }
+
+    fn remove(&mut self, key: &str) {
+        let Some(slot) = self.ids.remove(key) else {
+            return;
+        };
+        self.rev += 1;
+        self.unview(slot);
+        self.rows[slot as usize] = None;
+        self.free.push(slot);
+    }
+
+    fn unview(&mut self, slot: u32) {
+        if let Ok(at) = self
+            .view
+            .binary_search_by(|&other| self.compare(other, slot))
+        {
+            self.view.remove(at);
+        }
+    }
+
+    fn rebuild(&mut self) {
+        let column = |name: &str| self.columns.iter().position(|column| column.name == name);
+        let sort_index = column(&self.sort.column);
+        let filter_index = self
+            .filter
+            .column
+            .as_ref()
+            .and_then(|wanted| column(&wanted.name));
+        (self.sort_index, self.filter_index) = (sort_index, filter_index);
+        let mut view: Vec<u32> = (0..self.rows.len() as u32)
+            .filter(|&slot| matches!(&self.rows[slot as usize], Some(row) if self.matches(row)))
+            .collect();
+        view.sort_unstable_by(|&a, &b| self.compare(a, b));
+        self.view = view;
+    }
+
+    fn row(&self, slot: u32) -> &Row {
+        self.rows[slot as usize]
+            .as_ref()
+            .expect("the view holds live slots only")
+    }
+
+    /// Sort column first, empty cells last in both directions, then namespace/name and key, so the order is total.
+    fn compare(&self, a: u32, b: u32) -> Ordering {
+        let (a, b) = (self.row(a), self.row(b));
+        let by_column = self.sort_index.map_or(Ordering::Equal, |index| {
+            let column = &self.columns[index];
+            match (sort_key(a, column, index), sort_key(b, column, index)) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(_), None) => Ordering::Less,
+                (Some(x), Some(y)) => {
+                    let ordering = x.compare(&y);
+                    // Age ascending is the newest first.
+                    if self.sort.descending != (column.name == "Age") {
+                        ordering.reverse()
+                    } else {
+                        ordering
+                    }
+                }
+            }
+        });
+        by_column
+            .then_with(|| a.namespace.cmp(&b.namespace))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.key.cmp(&b.key))
+    }
+
+    fn matches(&self, row: &Row) -> bool {
+        let filter = &self.filter;
+        (filter.namespaces.is_empty() || filter.namespaces.contains(&row.namespace))
+            && self.labels.iter().all(|label| label.matches(&row.labels))
+            && filter.column.as_ref().is_none_or(|wanted| {
+                self.filter_index
+                    .and_then(|index| row.cells.get(index))
+                    .is_some_and(|cell| {
+                        wanted
+                            .values
+                            .iter()
+                            .any(|value| cell.as_str() == Some(value))
+                    })
+            })
+            && (filter.text.is_empty()
+                || contains(&row.name, &filter.text)
+                || contains(&row.namespace, &filter.text)
+                || self.columns.iter().zip(&row.cells).any(|(column, cell)| {
+                    column.priority == 0
+                        && cell
+                            .as_str()
+                            .is_some_and(|text| contains(text, &filter.text))
+                }))
+    }
+}
+
+enum SortKey<'a> {
+    Number(f64),
+    Text(&'a str),
+}
+
+impl SortKey<'_> {
+    fn compare(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (SortKey::Number(a), SortKey::Number(b)) => a.total_cmp(b),
+            (SortKey::Text(a), SortKey::Text(b)) => a.cmp(b),
+            (SortKey::Number(_), SortKey::Text(_)) => Ordering::Less,
+            (SortKey::Text(_), SortKey::Number(_)) => Ordering::Greater,
+        }
+    }
+}
+
+fn sort_key<'a>(row: &'a Row, column: &Column, index: usize) -> Option<SortKey<'a>> {
+    if column.name == "Age" {
+        return (!row.created.is_empty()).then_some(SortKey::Text(&row.created));
+    }
+    match row.cells.get(index)? {
+        Value::Number(number) => number.as_f64().map(SortKey::Number),
+        Value::Bool(flag) => Some(SortKey::Number(*flag as u8 as f64)),
+        Value::String(text) => match column.kind.as_str() {
+            "number" | "integer" => text.parse().ok().map(SortKey::Number),
+            // The server renders date cells as a duration since then, like `3d4h`.
+            "date" => duration_secs(text).map(SortKey::Number),
+            _ => Some(SortKey::Text(text)),
+        },
+        _ => None,
+    }
+}
+
+/// Seconds in a Kubernetes human duration such as `2y10d`, `5h30m` or `45s`.
+fn duration_secs(text: &str) -> Option<f64> {
+    let (mut total, mut number) = (0.0, None::<f64>);
+    for c in text.chars() {
+        if let Some(digit) = c.to_digit(10) {
+            number = Some(number.unwrap_or(0.0) * 10.0 + digit as f64);
+            continue;
+        }
+        let unit = match c {
+            'y' => 365.0 * 86400.0,
+            'd' => 86400.0,
+            'h' => 3600.0,
+            'm' => 60.0,
+            's' => 1.0,
+            _ => return None,
+        };
+        total += number.take()? * unit;
+    }
+    number.is_none().then_some(total)
+}
+
+/// shortcut: ASCII case folding only, which covers Kubernetes names; non-ASCII text matches case-sensitively.
+fn contains(haystack: &str, needle: &str) -> bool {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+impl Label {
+    fn matches(&self, labels: &[(String, String)]) -> bool {
+        let get = |key: &str| {
+            labels
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.as_str())
+        };
+        match self {
+            Label::Equals(key, value) => get(key) == Some(value),
+            Label::NotEquals(key, value) => get(key) != Some(value),
+            Label::Exists(key) => get(key).is_some(),
+            Label::Missing(key) => get(key).is_none(),
+        }
+    }
+}
+
+/// shortcut: equality-based selectors only; add `in`/`notin` when a view needs set-based ones.
+fn parse_selector(selector: &str) -> Result<Vec<Label>, String> {
+    selector
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let label = if let Some((key, value)) = part.split_once("!=") {
+                Label::NotEquals(key.trim().into(), value.trim().into())
+            } else if let Some((key, value)) =
+                part.split_once("==").or_else(|| part.split_once('='))
+            {
+                Label::Equals(key.trim().into(), value.trim().into())
+            } else if let Some(key) = part.strip_prefix('!') {
+                Label::Missing(key.trim().into())
+            } else {
+                Label::Exists(part.into())
+            };
+            match &label {
+                Label::Equals(key, _)
+                | Label::NotEquals(key, _)
+                | Label::Exists(key)
+                | Label::Missing(key)
+                    if key.is_empty() || key.contains([' ', '(', ')', '!', '=']) =>
+                {
+                    Err(format!("invalid label selector: {part}"))
+                }
+                _ => Ok(label),
+            }
+        })
+        .collect()
+}
+
+impl From<TableRow> for Row {
+    fn from(row: TableRow) -> Self {
+        let RowMeta {
+            name,
+            namespace,
+            uid,
+            creation_timestamp,
+            labels,
+        } = row.object.metadata;
+        Row {
+            key: if uid.is_empty() {
+                format!("{namespace}/{name}")
+            } else {
+                uid
+            },
+            namespace,
+            name,
+            created: creation_timestamp,
+            cells: row.cells,
+            labels,
+            rev: 0,
+        }
+    }
+}
+
+fn nullable<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(
+    deserializer: D,
+) -> Result<T, D::Error> {
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// Reads a JSON object of strings, or null, as pairs: a few labels fit a Vec better than a map.
+fn pairs<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<(String, String)>, D::Error> {
+    struct Pairs;
+    impl<'de> Visitor<'de> for Pairs {
+        type Value = Vec<(String, String)>;
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a map of strings")
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut pairs = Vec::with_capacity(map.size_hint().unwrap_or(0));
+            while let Some(pair) = map.next_entry()? {
+                pairs.push(pair);
+            }
+            Ok(pairs)
+        }
+    }
+    deserializer.deserialize_any(Pairs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn pod(namespace: &str, name: &str, status: &str, restarts: i64, age: &str) -> Value {
+        json!({
+            "cells": [name, status, restarts, "5m", format!("10.0.0.{restarts}")],
+            "object": { "metadata": {
+                "namespace": namespace, "name": name, "uid": format!("uid-{namespace}-{name}"),
+                "creationTimestamp": age, "labels": { "app": namespace, "tier": "web" },
+                "managedFields": [{ "manager": "kubectl" }],
+            }},
+        })
+    }
+
+    fn page(rows: Vec<Value>) -> Table {
+        table(json!({
+            "kind": "Table",
+            "columnDefinitions": [
+                { "name": "Name", "type": "string", "format": "name", "priority": 0 },
+                { "name": "Status", "type": "string", "priority": 0 },
+                { "name": "Restarts", "type": "integer", "priority": 0 },
+                { "name": "Age", "type": "string", "priority": 0 },
+                { "name": "IP", "type": "string", "priority": 1 },
+            ],
+            "rows": rows,
+        }))
+    }
+
+    fn table(json: Value) -> Table {
+        serde_json::from_value(json).unwrap()
+    }
+
+    fn event(row: Value) -> Table {
+        table(json!({ "kind": "Table", "rows": [row] }))
+    }
+
+    fn store(rows: Vec<Value>) -> TableStore {
+        let mut store = TableStore::default();
+        store.apply_page(page(rows));
+        store
+    }
+
+    fn names(store: &TableStore) -> Vec<String> {
+        let window = store.window(0, usize::MAX, &mut Sent::default());
+        window
+            .rows
+            .unwrap()
+            .into_iter()
+            .map(|row| format!("{}/{}", row.namespace, row.name))
+            .collect()
+    }
+
+    fn sorted(column: &str, descending: bool) -> Sort {
+        Sort {
+            column: column.into(),
+            descending,
+        }
+    }
+
+    fn sample() -> TableStore {
+        store(vec![
+            pod("b", "web", "Running", 2, "2026-01-02T00:00:00Z"),
+            pod("a", "db", "Pending", 0, "2026-01-03T00:00:00Z"),
+            pod("a", "web", "Running", 2, "2026-01-01T00:00:00Z"),
+        ])
+    }
+
+    #[test]
+    fn keeps_cells_and_the_metadata_a_list_needs() {
+        let store = store(vec![pod("a", "web", "Running", 1, "2026-01-01T00:00:00Z")]);
+        let window = store.window(0, 10, &mut Sent::default());
+
+        assert_eq!(window.columns.unwrap().len(), 5);
+        let row = &window.rows.unwrap()[0];
+        assert_eq!(
+            (
+                row.key.as_str(),
+                row.created.as_str(),
+                row.cells[1].as_str()
+            ),
+            ("uid-a-web", "2026-01-01T00:00:00Z", Some("Running"))
+        );
+        assert_eq!(
+            row.labels,
+            vec![("app".into(), "a".into()), ("tier".into(), "web".into())]
+        );
+    }
+
+    #[test]
+    fn reads_the_nulls_of_later_watch_events() {
+        let mut store = store(vec![]);
+        let mut row = pod("a", "web", "Running", 1, "");
+        row["object"]["metadata"]["labels"] = Value::Null;
+        store.apply_event(WatchEvent::Added(table(
+            json!({ "columnDefinitions": null, "rows": [row] }),
+        )));
+        assert_eq!(names(&store), ["a/web"]);
+    }
+
+    #[test]
+    fn keys_rows_without_uid_by_namespace_and_name() {
+        let mut row = pod("a", "web", "Running", 1, "");
+        row["object"]["metadata"]
+            .as_object_mut()
+            .unwrap()
+            .remove("uid");
+        let mut store = store(vec![row.clone()]);
+        store.apply_event(WatchEvent::Deleted(event(row)));
+        assert_eq!(store.total(), 0);
+    }
+
+    #[test]
+    fn sorts_by_namespace_and_name_by_default() {
+        assert_eq!(names(&sample()), ["a/db", "a/web", "b/web"]);
+    }
+
+    #[test]
+    fn sorts_integer_columns_as_numbers_and_breaks_ties_by_namespace_and_name() {
+        let mut store = sample();
+        store.apply_page(page(vec![pod("c", "x", "Running", 10, "")]));
+        store
+            .set_query(sorted("Restarts", false), Filter::default())
+            .unwrap();
+        assert_eq!(names(&store), ["a/db", "a/web", "b/web", "c/x"]);
+
+        store
+            .set_query(sorted("Restarts", true), Filter::default())
+            .unwrap();
+        assert_eq!(names(&store), ["c/x", "a/web", "b/web", "a/db"]);
+    }
+
+    #[test]
+    fn sorts_age_by_creation_timestamp_newest_first() {
+        let mut store = sample();
+        store
+            .set_query(sorted("Age", false), Filter::default())
+            .unwrap();
+        assert_eq!(names(&store), ["a/db", "b/web", "a/web"]);
+    }
+
+    #[test]
+    fn puts_empty_cells_last_in_both_directions() {
+        let mut store = sample();
+        let mut empty = pod("a", "aaa", "Running", 0, "");
+        empty["cells"][2] = Value::Null;
+        store.apply_page(page(vec![empty]));
+        for descending in [false, true] {
+            store
+                .set_query(sorted("Restarts", descending), Filter::default())
+                .unwrap();
+            assert_eq!(names(&store).last().unwrap(), "a/aaa");
+        }
+    }
+
+    #[test]
+    fn sorts_date_columns_by_the_duration_they_render() {
+        let mut store = TableStore::default();
+        let row = |name: &str, since: &str| json!({ "cells": [name, since], "object": { "metadata": { "name": name } } });
+        store.apply_page(table(json!({
+            "columnDefinitions": [{ "name": "Name", "type": "string" }, { "name": "Expires", "type": "date" }],
+            "rows": [row("a", "2d"), row("b", "5h30m"), row("c", "1y"), row("d", "<unknown>")],
+        })));
+        store
+            .set_query(sorted("Expires", false), Filter::default())
+            .unwrap();
+        assert_eq!(names(&store), ["/b", "/a", "/c", "/d"]);
+    }
+
+    #[test]
+    fn parses_kubernetes_durations() {
+        assert_eq!(duration_secs("1y2d"), Some(367.0 * 86400.0));
+        assert_eq!(duration_secs("5h30m15s"), Some(19815.0));
+        assert_eq!(duration_secs("<invalid>"), None);
+        assert_eq!(duration_secs("5"), None);
+    }
+
+    #[test]
+    fn filters_text_case_insensitively_over_name_namespace_and_visible_cells() {
+        let mut store = sample();
+        let text = |text: &str| Filter {
+            text: text.into(),
+            ..Filter::default()
+        };
+        store.set_query(Sort::default(), text("WEB")).unwrap();
+        assert_eq!(names(&store), ["a/web", "b/web"]);
+        store.set_query(Sort::default(), text("pend")).unwrap();
+        assert_eq!(names(&store), ["a/db"]);
+        // IP is a wide column, which the list does not show.
+        store.set_query(Sort::default(), text("10.0.0")).unwrap();
+        assert_eq!(names(&store), Vec::<String>::new());
+    }
+
+    #[test]
+    fn filters_by_namespace_label_and_status_column() {
+        let mut store = sample();
+        let filter = Filter {
+            namespaces: vec!["a".into()],
+            labels: "tier=web,app!=b,app,!missing".into(),
+            column: Some(ColumnFilter {
+                name: "Status".into(),
+                values: vec!["Running".into()],
+            }),
+            ..Filter::default()
+        };
+        store.set_query(Sort::default(), filter).unwrap();
+        assert_eq!(names(&store), ["a/web"]);
+
+        let labels = |labels: &str| Filter {
+            labels: labels.into(),
+            ..Filter::default()
+        };
+        store.set_query(Sort::default(), labels("app==b")).unwrap();
+        assert_eq!(names(&store), ["b/web"]);
+        assert!(
+            store
+                .set_query(Sort::default(), labels("app in (a)"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn keeps_sort_and_filter_up_to_date_on_watch_events() {
+        let mut store = sample();
+        let filter = Filter {
+            column: Some(ColumnFilter {
+                name: "Status".into(),
+                values: vec!["Running".into()],
+            }),
+            ..Filter::default()
+        };
+        store.set_query(sorted("Restarts", false), filter).unwrap();
+        assert_eq!(names(&store), ["a/web", "b/web"]);
+
+        store.apply_event(WatchEvent::Modified(event(pod(
+            "a", "db", "Running", 5, "",
+        ))));
+        store.apply_event(WatchEvent::Added(event(pod("c", "new", "Running", 1, ""))));
+        store.apply_event(WatchEvent::Added(event(pod(
+            "c", "hidden", "Pending", 1, "",
+        ))));
+        store.apply_event(WatchEvent::Modified(event(pod(
+            "b", "web", "Failed", 2, "",
+        ))));
+        assert_eq!(names(&store), ["c/new", "a/web", "a/db"]);
+
+        store.apply_event(WatchEvent::Deleted(event(pod(
+            "a", "web", "Running", 2, "",
+        ))));
+        assert_eq!(names(&store), ["c/new", "a/db"]);
+        // The hidden row is still stored and shows when the filter changes.
+        store
+            .set_query(sorted("Restarts", false), Filter::default())
+            .unwrap();
+        assert_eq!(names(&store), ["c/hidden", "c/new", "b/web", "a/db"]);
+    }
+
+    #[test]
+    fn clamps_the_window_to_the_rows() {
+        let store = sample();
+        let window = store.window(1, 10, &mut Sent::default());
+        assert_eq!(
+            (window.total, window.offset, window.rows.unwrap().len()),
+            (3, 1, 2)
+        );
+        let window = store.window(7, 10, &mut Sent::default());
+        assert_eq!(
+            (window.total, window.offset, window.rows.unwrap().len()),
+            (3, 3, 0)
+        );
+    }
+
+    #[test]
+    fn sends_an_update_only_when_a_change_touches_the_window_or_the_count() {
+        let mut store = sample();
+        let mut sent = Sent::default();
+        store.window(0, 2, &mut sent);
+        assert_eq!(store.update(&mut sent), None);
+
+        // b/web is below the window: nothing to send.
+        store.apply_event(WatchEvent::Modified(event(pod(
+            "b", "web", "Failed", 3, "",
+        ))));
+        assert_eq!(store.update(&mut sent), None);
+
+        // A row added below the window changes the count only.
+        store.apply_event(WatchEvent::Added(event(pod("c", "x", "Running", 0, ""))));
+        let update = store.update(&mut sent).unwrap();
+        assert_eq!((update.total, update.rows, update.columns), (4, None, None));
+
+        // Two changes to one row in the window collapse into its latest state.
+        store.apply_event(WatchEvent::Modified(event(pod(
+            "a", "db", "Running", 1, "",
+        ))));
+        store.apply_event(WatchEvent::Modified(event(pod("a", "db", "Failed", 4, ""))));
+        let rows = store.update(&mut sent).unwrap().rows.unwrap();
+        assert_eq!(rows[0].cells[1], "Failed");
+        assert_eq!(store.update(&mut sent), None);
+
+        // A row added above the window shifts it.
+        store.apply_event(WatchEvent::Added(event(pod(
+            "0", "first", "Running", 0, "",
+        ))));
+        let rows = store.update(&mut sent).unwrap().rows.unwrap();
+        assert_eq!(rows[0].name, "first");
+    }
+
+    #[test]
+    fn sends_the_columns_when_they_arrive_after_the_window_was_requested() {
+        let mut store = TableStore::default();
+        let mut sent = Sent::default();
+        assert_eq!(store.window(0, 50, &mut sent).columns, Some(&[][..]));
+
+        store.apply_page(page(vec![pod("a", "web", "Running", 0, "")]));
+        let update = store.update(&mut sent).unwrap();
+        assert_eq!(
+            (update.columns.unwrap().len(), update.rows.unwrap().len()),
+            (5, 1)
+        );
+    }
+}
