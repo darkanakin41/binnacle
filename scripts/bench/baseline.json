@@ -6,5 +6,6 @@
   "core.objects-50k.all_rows_ms": { "value": 1850, "max_ratio": 1.5 },
   "core.objects-50k.list_alloc_mb": { "value": 326, "max_ratio": 1.1 },
   "core.rollout.cpu_us_per_event": { "value": 145, "max_ratio": 2 },
-  "core.rollout.alloc_bytes_per_event": { "value": 26100, "max_ratio": 1.2 }
+  "core.rollout.alloc_bytes_per_event": { "value": 26100, "max_ratio": 1.2 },
+  "watches.left_open": { "value": 0, "max_ratio": 1 }
 }

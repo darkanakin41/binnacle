@@ -104,6 +104,11 @@ core() {
   wait "$pid"
 }
 
+# Views open and close through the watch manager; no watch may stay open on the server after the linger time.
+watches() {
+  docker compose run --rm -T bench cargo run --quiet --release --locked -p binnacle-kube --example watch_bench >"$OUT/watches.json"
+}
+
 app() {
   mkdir -p "$OUT"
   docker compose run --rm -T bench sh -c 'corepack pnpm install --frozen-lockfile && corepack pnpm build && cargo build --quiet --release --locked -p binnacle --features tauri/custom-protocol' >&2
@@ -116,11 +121,11 @@ report() {
   docker compose run --rm -T dev node -e '
     const read = (name) => JSON.parse(require("fs").readFileSync(`target/bench/${name}.json`, "utf8"));
     const core = { rollout: read("rollout"), "pods-5000": read("pods-5000"), "objects-50k": read("objects-50k") };
-    console.log(JSON.stringify({ app: read("app"), core }, null, 2));
+    console.log(JSON.stringify({ app: read("app"), core, watches: read("watches") }, null, 2));
   ' >"$OUT/results.json"
   cat "$OUT/results.json"
 }
 
-for step in "${@:-cluster kwok scenarios core app report}"; do
+for step in "${@:-cluster kwok scenarios core watches app report}"; do
   for s in $step; do "$s"; done
 done

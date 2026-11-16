@@ -14,7 +14,7 @@ pub struct ConnectionOverride {
 }
 
 /// Why the app could not reach a context.
-#[derive(Debug, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ConnectError {
     /// The exec credential plugin failed, for example on an expired login; `message` is what it printed on stderr.

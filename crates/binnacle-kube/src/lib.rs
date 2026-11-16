@@ -1,7 +1,9 @@
 mod client;
+mod watch;
 
 pub use client::{ConnectError, ConnectionOverride, client};
 pub use kube::config::Kubeconfig;
+pub use watch::{Kind, Subscription, Update, WatchManager, WatchSettings};
 
 /// A kubeconfig context, as listed on the cluster list.
 #[derive(Debug, PartialEq, serde::Serialize)]
