@@ -70,7 +70,7 @@ dev-image:
 
 # The cluster runs on the host Docker. Not switching the current context keeps kubectl off it unless asked: `--context k3d-binnacle`.
 cluster: ## Create the local k3d cluster if it does not exist
-	k3d cluster list $(CLUSTER) >/dev/null 2>&1 || k3d cluster create $(CLUSTER) --kubeconfig-switch-context=false
+	k3d cluster list $(CLUSTER) >/dev/null 2>&1 || k3d cluster create $(CLUSTER) --kubeconfig-update-default=false --kubeconfig-switch-context=false
 
 cluster-delete: ## Delete the local k3d cluster
 	k3d cluster delete $(CLUSTER)
