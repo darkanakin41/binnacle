@@ -1,0 +1,10 @@
+{
+  "app.cold_start_ms": { "value": 220, "max_ratio": 3 },
+  "app.idle_pss_mb": { "value": 298, "max_ratio": 1.2 },
+  "core.pods-5000.all_rows_ms": { "value": 300, "max_ratio": 2 },
+  "core.pods-5000.list_alloc_mb": { "value": 124, "max_ratio": 1.1 },
+  "core.objects-50k.all_rows_ms": { "value": 1850, "max_ratio": 1.5 },
+  "core.objects-50k.list_alloc_mb": { "value": 326, "max_ratio": 1.1 },
+  "core.rollout.cpu_us_per_event": { "value": 145, "max_ratio": 2 },
+  "core.rollout.alloc_bytes_per_event": { "value": 26100, "max_ratio": 1.2 }
+}
