@@ -16,8 +16,7 @@ anyhow = "1"
 futures = "0.3"
 http = "1"
 k8s-openapi = { version = "0.29", features = ["v1_33"] }
-# rustls-tls would pull webpki-root-certs, whose CDLA-Permissive-2.0 licence the gate does not allow.
-kube = { version = "5.1", default-features = false, features = ["openssl-tls"] }
+kube = "5.1"
 libc = "0.2"
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

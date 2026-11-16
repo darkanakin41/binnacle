@@ -18,6 +18,8 @@ allow = [
     "ISC",
     "Zlib",
     "Unicode-3.0",
+    # webpki-root-certs (Mozilla CA bundle as data), pulled by kube's rustls TLS.
+    "CDLA-Permissive-2.0",
 ]
 # MPL-2.0 is weak copyleft, so it is allowed only for the crates the Tauri tree needs.
 exceptions = [

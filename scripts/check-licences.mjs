@@ -13,6 +13,7 @@ const ALLOWED = new Set([
   "ISC",
   "Zlib",
   "Unicode-3.0",
+  "CDLA-Permissive-2.0",
 ]);
 
 // shortcut: drops parentheses, so "A AND (B OR C)" reads as "(A AND B) OR C"; parse SPDX properly if a dependency uses such a form.
