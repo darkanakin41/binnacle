@@ -6,17 +6,18 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-kube = { version = "5.1", default-features = false, features = ["config"] }
+kube = { version = "5.1", features = ["oidc", "proxy"] }
 serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt"] }
 
 # k8s-openapi wants its Kubernetes version picked by the final binary; tests build without one.
-# The others serve the table_bench example only; see scripts/bench.
+# The others serve the table_bench example (see scripts/bench) and the integration tests (`make it`).
 [dev-dependencies]
 anyhow = "1"
+base64 = "0.23"
 futures = "0.3"
 http = "1"
 k8s-openapi = { version = "0.29", features = ["v1_33"] }
-kube = "5.1"
 libc = "0.2"
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev storybook test e2e lint fmt fmt-check licences ci dev-image cluster cluster-delete bench bench-check
+.PHONY: help dev storybook test it e2e lint fmt fmt-check licences ci dev-image cluster cluster-delete bench bench-check
 
 export UID := $(shell id -u)
 export GID := $(shell id -g)
@@ -15,6 +15,7 @@ INSTALL := $(PNPM) install --frozen-lockfile
 CLUSTER ?= binnacle
 BENCH_CLUSTER ?= binnacle-bench
 E2E_KUBECONFIG := target/e2e/kubeconfig
+IT_KUBECONFIG := target/it/kubeconfig
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -31,6 +32,14 @@ storybook: dev-image ## Run Storybook on http://localhost:6006
 test: dev-image ## Run the Rust and frontend tests, and the Storybook interaction and accessibility tests
 	@mkdir -p node_modules
 	$(RUN) sh -c '$(INSTALL) && $(PNPM) test && cargo test --workspace --locked'
+
+# The tests get a kubeconfig with only the k3d cluster, at 127.0.0.1: the API port k3d publishes on the Docker host,
+# local or docker-in-docker, where k3d may name another host. Add more with `#[ignore]` tests in crates/binnacle-kube/tests.
+it: dev-image cluster ## Run the Rust integration tests against the k3d cluster
+	@mkdir -p $(dir $(IT_KUBECONFIG))
+	(umask 077 && k3d kubeconfig get $(CLUSTER) | sed 's#server: https://[^:]*:#server: https://127.0.0.1:#' > $(IT_KUBECONFIG))
+	$(COMPOSE) run --rm -v $(CURDIR)/$(IT_KUBECONFIG):/kubeconfig:ro -e BINNACLE_IT_KUBECONFIG=/kubeconfig it \
+		cargo test -p binnacle-kube --locked --test '*' -- --ignored
 
 # The app under test gets a kubeconfig with only the k3d cluster, so it never sees the host one.
 e2e: dev-image cluster ## Run the end-to-end tests on the built app against the k3d cluster
@@ -53,7 +62,7 @@ licences: dev-image ## Fail on a dependency whose licence is not in the allowlis
 	@mkdir -p node_modules
 	$(RUN) sh -c 'cargo deny check && $(INSTALL) && $(PNPM) licenses list --json --prod | node scripts/check-licences.mjs'
 
-ci: dev-image fmt-check lint licences test e2e ## Run what CI runs: fmt check, lint, licences, test, e2e
+ci: dev-image fmt-check lint licences test it e2e ## Run what CI runs: fmt check, lint, licences, test, integration tests, e2e
 
 # compose run reuses an existing image, so a Dockerfile change would otherwise go untested.
 dev-image:

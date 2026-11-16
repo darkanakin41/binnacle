@@ -25,6 +25,12 @@ services:
     environment:
       KUBECONFIG: /app/target/bench/kubeconfig
 
+  # The integration tests reach the API port k3d publishes on the Docker host, like the benchmarks.
+  it:
+    extends: dev
+    image: ${COMPOSE_PROJECT_NAME}-dev
+    network_mode: host
+
 volumes:
   node-modules:
   cargo-registry:

@@ -34,3 +34,11 @@ h1 {
 [role="alert"] {
   color: var(--fail);
 }
+
+.cluster-list li .btn {
+  margin-left: auto;
+}
+
+.cluster-version {
+  color: var(--fg2);
+}

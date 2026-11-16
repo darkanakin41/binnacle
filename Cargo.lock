@@ -138,6 +138,7 @@ version = "0.1.0"
 dependencies = [
  "binnacle-kube",
  "k8s-openapi",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]
@@ -147,6 +148,7 @@ name = "binnacle-kube"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "futures",
  "http",
  "k8s-openapi",
@@ -1915,6 +1917,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "either",
+ "form_urlencoded",
  "futures",
  "http",
  "http-body",
@@ -1923,6 +1926,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-timeout",
  "hyper-util",
+ "ipnet",
  "jiff",
  "jsonpath-rust",
  "k8s-openapi",

@@ -1,3 +1,6 @@
+mod client;
+
+pub use client::{ConnectError, ConnectionOverride, client};
 pub use kube::config::Kubeconfig;
 
 /// A kubeconfig context, as listed on the cluster list.
