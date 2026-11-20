@@ -46,7 +46,7 @@ e2e: dev-image cluster ## Run the end-to-end tests on the built app against the 
 	@mkdir -p node_modules $(dir $(E2E_KUBECONFIG))
 	(umask 077 && k3d kubeconfig get $(CLUSTER) > $(E2E_KUBECONFIG))
 	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle dev \
-		sh -c '$(INSTALL) && $(PNPM) tauri build --debug --no-bundle && xvfb-run -a node --test "e2e/*.e2e.mjs"'
+		sh -c '$(INSTALL) && $(PNPM) tauri build --debug --no-bundle && xvfb-run -a node --test --test-concurrency=1 "e2e/*.e2e.mjs"'
 
 lint: dev-image ## Run clippy with warnings as errors and the TypeScript check
 	@mkdir -p node_modules
