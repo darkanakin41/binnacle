@@ -1,0 +1,173 @@
+.ws {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg0);
+}
+
+.ws-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: 32px;
+  padding: 0 var(--s2);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg1);
+}
+
+.ws-bar .chip {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  height: 24px;
+  padding: 0 var(--s2);
+  border-radius: var(--r2);
+  color: var(--fg2);
+}
+
+.ws-bar .chip:hover {
+  background: var(--bg2);
+  color: var(--fg);
+}
+
+.ws-bar .chip b {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.ws-bar .menu {
+  /* top and left come from the chip when the menu opens */
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  width: 280px;
+  padding: var(--s1) 0;
+  background: var(--bg2);
+  border: 1px solid var(--line2);
+  border-radius: var(--r3);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  color: var(--fg2);
+}
+
+.ws-bar .mi {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--s3);
+  text-align: left;
+}
+
+.ws-bar .mi .t {
+  flex: 1;
+  color: var(--fg);
+}
+
+.ws-bar button.mi:hover {
+  background: var(--bg3);
+}
+
+.ws-bar .mi[aria-current="true"] {
+  background: var(--soft-accent);
+}
+
+.ws-bar .menu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: var(--s1) 0;
+}
+
+.ws-dock {
+  flex: 1;
+  min-height: 0;
+}
+
+.ws-view {
+  height: 100%;
+  overflow: auto;
+}
+
+.ws-action {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 4px;
+  border-radius: var(--r1);
+  color: var(--fg3);
+}
+
+.ws-action:hover {
+  background: var(--bg2);
+  color: var(--fg);
+}
+
+.ws-tab {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  white-space: nowrap;
+}
+
+.ws-tab-close {
+  display: grid;
+  opacity: 0.55;
+}
+
+.ws-tab-close:hover {
+  opacity: 1;
+}
+
+/* The dockview theme, from the scheme tokens; see the prototype dock workspace and drag screens. */
+.dockview-theme-binnacle {
+  --dv-group-view-background-color: var(--bg1);
+  --dv-tabs-and-actions-container-background-color: var(--bg0);
+  --dv-tabs-and-actions-container-height: 33px;
+  --dv-tabs-and-actions-container-font-size: var(--t13);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bg1);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--bg0);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg1);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--bg0);
+  --dv-activegroup-visiblepanel-tab-color: var(--fg);
+  --dv-activegroup-hiddenpanel-tab-color: var(--fg3);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--fg2);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--fg3);
+  --dv-tab-divider-color: var(--line);
+  --dv-separator-border: var(--line);
+  --dv-paneview-header-border-color: var(--line);
+  --dv-icon-hover-background-color: var(--bg2);
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: var(--line2);
+  --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  --dv-drag-over-border-color: var(--accent);
+  --dv-drag-over-border: 2px solid var(--accent);
+  --dv-border-radius: var(--r2);
+  --dv-tab-font-size: var(--t13);
+  --dv-tabs-container-scrollbar-color: var(--line2);
+  --dv-floating-box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  --dv-floating-border: 1px solid var(--line2);
+}
+
+.dockview-theme-binnacle .dv-groupview {
+  border: 1px solid var(--line);
+}
+
+.dockview-theme-binnacle .dv-tab {
+  border-right: 1px solid var(--line);
+}
+
+.dockview-theme-binnacle .dv-groupview.dv-active-group .dv-tab.dv-active-tab {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.dockview-theme-binnacle .dv-groupview.dv-inactive-group .dv-tab.dv-active-tab {
+  box-shadow: inset 0 2px 0 var(--line2);
+}
+
+.dockview-theme-binnacle .dv-drop-target-anchor,
+.dockview-theme-binnacle .dv-drop-target-selection {
+  border-radius: var(--r2);
+}

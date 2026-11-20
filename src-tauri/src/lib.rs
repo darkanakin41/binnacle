@@ -101,6 +101,33 @@ fn theme_script(app: &tauri::App) -> String {
     )
 }
 
+/// The workspace layouts from `layouts.json` in the app config directory, or null before the first save. The webview
+/// owns their shape.
+#[tauri::command]
+fn load_layouts(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let path = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join("layouts.json");
+    match std::fs::read(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Value::Null),
+        Err(error) => Err(error.to_string()),
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+    }
+}
+
+/// Not async, so it runs on the main thread and saves land in the order the webview sends them.
+#[tauri::command]
+fn save_layouts(app: tauri::AppHandle, layouts: serde_json::Value) -> Result<(), String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Written aside then renamed, so a crash mid-write keeps the previous layouts.
+    let partial = dir.join("layouts.json.partial");
+    std::fs::write(&partial, layouts.to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&partial, dir.join("layouts.json")).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -125,6 +152,8 @@ pub fn run() {
             connect_cluster,
             sidebar_kinds,
             save_theme,
+            load_layouts,
+            save_layouts,
             table::open_table,
             table::table_window,
             table::close_table

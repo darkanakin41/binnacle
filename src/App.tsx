@@ -4,6 +4,7 @@ import { Button } from "./components/atoms/Button/Button";
 import { ClusterSidebar } from "./ClusterSidebar";
 import { ThemePicker } from "./components/molecules/ThemePicker/ThemePicker";
 import { applyTheme, followSystem, storedTheme } from "./theme/theme";
+import { Workspace, type SavedLayouts } from "./components/organisms/Workspace/Workspace";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null };
@@ -38,6 +39,12 @@ export function ClusterList({ clusters, connections, onConnect }: Props) {
   );
 }
 
+let saving = Promise.resolve();
+// One save at a time, so an older layout never lands after a newer one.
+function saveLayouts(layouts: SavedLayouts) {
+  saving = saving.then(() => invoke<void>("save_layouts", { layouts })).catch((reason) => console.error(reason));
+}
+
 export default function App() {
   const [clusters, setClusters] = useState<ClusterEntry[]>([]);
   const [connections, setConnections] = useState<Record<string, Connection>>({});
@@ -45,11 +52,20 @@ export default function App() {
   const [connected, setConnected] = useState<string>();
   const [settings, setSettings] = useState(false);
   const [theme, setTheme] = useState(storedTheme);
+  const [layouts, setLayouts] = useState<SavedLayouts>();
 
   useEffect(() => followSystem(theme), [theme]);
 
   useEffect(() => {
     invoke<ClusterEntry[]>("list_clusters").then(setClusters, (reason) => setError(String(reason)));
+    // shortcut: unreadable layouts start over and the next save replaces the file; keep a copy if users lose layouts.
+    invoke<SavedLayouts | null>("load_layouts").then(
+      (saved) => setLayouts(saved ?? {}),
+      (reason) => {
+        setError(`Saved layouts unreadable: ${reason}`);
+        setLayouts({});
+      },
+    );
   }, []);
 
   const connect = (context: string) => {
@@ -86,9 +102,25 @@ export default function App() {
           </>
         ) : (
           <>
-            <h1>Clusters</h1>
             {error && <p role="alert">{error}</p>}
-            <ClusterList clusters={clusters} connections={connections} onConnect={connect} />
+            {layouts && (
+              <Workspace
+                // The layouts belong to the last cluster connected; "" before any.
+                cluster={connected ?? ""}
+                saved={layouts}
+                onSave={(saved) => {
+                  // Kept here too, so the workspace comes back as it was after the settings.
+                  setLayouts(saved);
+                  saveLayouts(saved);
+                }}
+                views={{
+                  clusters: {
+                    title: "Clusters",
+                    content: <ClusterList clusters={clusters} connections={connections} onConnect={connect} />,
+                  },
+                }}
+              />
+            )}
           </>
         )}
       </main>

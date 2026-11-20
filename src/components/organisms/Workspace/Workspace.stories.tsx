@@ -1,0 +1,93 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fn, userEvent, waitFor } from "storybook/test";
+import { Workspace } from "./Workspace";
+
+const meta = {
+  title: "Organisms/Workspace",
+  component: Workspace,
+  args: {
+    cluster: "homelab",
+    views: {
+      pods: { title: "Pods", content: <p style={{ padding: 16 }}>64 pods</p> },
+      logs: { title: "Logs", content: <p style={{ padding: 16 }}>open-webui logs</p> },
+    },
+    saved: {},
+    onSave: fn(),
+  },
+  decorators: [(Story) => <div style={{ height: 480 }}>{Story()}</div>],
+} satisfies Meta<typeof Workspace>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+const groups = (root: HTMLElement) => root.querySelectorAll(".dv-groupview");
+
+// Dockview reads the dragged panel from its own state, so plain drag events stand in for the mouse.
+function drag(target: Element, type: string, dataTransfer: DataTransfer, at: "center" | "bottom" = "center") {
+  const box = target.getBoundingClientRect();
+  const clientX = box.left + box.width / 2;
+  const clientY = at === "bottom" ? box.bottom - box.height / 8 : box.top + box.height / 2;
+  target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX, clientY, dataTransfer }));
+}
+
+export const Default: Story = {
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText("64 pods")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Layout Default" })).toBeVisible();
+  },
+};
+
+/** A tab dragged over the bottom of a pane: the overlay shows where it will land. */
+export const DropZoneOverlay: Story = {
+  play: async ({ canvas, canvasElement, args }) => {
+    await canvas.findByText("64 pods");
+    await userEvent.click(canvas.getByRole("button", { name: "Split right" }));
+    await waitFor(() => expect(groups(canvasElement)).toHaveLength(2));
+
+    const [left, right] = groups(canvasElement);
+    const tab = right.querySelector(".dv-tab")!;
+    const content = left.querySelector(".dv-content-container")!;
+    const dataTransfer = new DataTransfer();
+    drag(tab, "dragstart", dataTransfer);
+    drag(content, "dragenter", dataTransfer, "bottom");
+    drag(content, "dragover", dataTransfer, "bottom");
+
+    const overlay = left.querySelector<HTMLElement>(".dv-drop-target-selection");
+    await expect(overlay).toBeVisible();
+    await expect(getComputedStyle(overlay!).borderTopStyle).toBe("solid");
+
+    drag(content, "drop", dataTransfer, "bottom");
+    drag(tab, "dragend", dataTransfer);
+    await waitFor(() => expect(left.querySelector(".dv-drop-target-selection")).toBeNull());
+    // Dropped below the left pane: the two panes now stack.
+    const [top, bottom] = [...groups(canvasElement)].map((g) => g.getBoundingClientRect());
+    await expect(bottom.top).toBeGreaterThanOrEqual(top.bottom);
+    await expect(args.onSave).toHaveBeenCalled();
+  },
+};
+
+/** Named layouts: save a copy, split it, then switch with Alt+1 and Alt+2. */
+export const Layouts: Story = {
+  play: async ({ canvas, canvasElement, args }) => {
+    await canvas.findByText("64 pods");
+    await userEvent.click(canvas.getByRole("button", { name: "Layout Default" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Save current layout as..." }));
+    await userEvent.type(canvas.getByRole("textbox", { name: "Layout name" }), "Debug{Enter}");
+    await expect(canvas.getByRole("button", { name: "Layout Debug" })).toBeVisible();
+    // The active layout keeps each change, so the split lands in Debug only.
+    await userEvent.click(canvas.getByRole("button", { name: "Split right" }));
+    await waitFor(() => expect(groups(canvasElement)).toHaveLength(2));
+
+    await userEvent.keyboard("{Alt>}1{/Alt}");
+    await waitFor(() => expect(groups(canvasElement)).toHaveLength(1));
+    await expect(canvas.getByRole("button", { name: "Layout Default" })).toBeVisible();
+    await userEvent.keyboard("{Alt>}2{/Alt}");
+    await waitFor(() => expect(groups(canvasElement)).toHaveLength(2));
+
+    await expect(args.onSave).toHaveBeenLastCalledWith({
+      homelab: {
+        active: 1,
+        layouts: [expect.objectContaining({ name: "Default" }), expect.objectContaining({ name: "Debug" })],
+      },
+    });
+  },
+};
