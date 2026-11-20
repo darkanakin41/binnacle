@@ -26,10 +26,18 @@ before(async () => {
     assert.ok(attempt < 50, "tauri-driver did not listen on 4444");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  driver = await new Builder()
-    .withCapabilities({ browserName: "wry", "tauri:options": { application } })
-    .usingServer("http://127.0.0.1:4444/")
-    .build();
+  // tauri-driver listens before WebKitWebDriver behind it does, so the first sessions can be refused.
+  for (let attempt = 1; !driver; attempt++) {
+    try {
+      driver = await new Builder()
+        .withCapabilities({ browserName: "wry", "tauri:options": { application } })
+        .usingServer("http://127.0.0.1:4444/")
+        .build();
+    } catch (error) {
+      if (attempt >= 20) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
 });
 
 after(async () => {
