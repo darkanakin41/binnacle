@@ -50,3 +50,11 @@ h1 {
 .cluster-version {
   color: var(--fg2);
 }
+
+.settings-toggle {
+  float: right;
+}
+
+.lead {
+  color: var(--fg2);
+}

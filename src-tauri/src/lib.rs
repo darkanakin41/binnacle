@@ -72,6 +72,35 @@ fn connection_overrides(
     }
 }
 
+/// Saves the Settings > Appearance theme to `theme.json` in the app config directory.
+#[tauri::command]
+fn save_theme(app: tauri::AppHandle, theme: String) -> Result<(), String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let json = serde_json::to_vec(&theme).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join(THEME_FILE), json).map_err(|error| error.to_string())
+}
+
+const THEME_FILE: &str = "theme.json";
+
+/// Hands the saved theme to the page before its own scripts run, so index.html applies it before the first paint.
+/// Serialising it as JSON keeps the file content from becoming code.
+fn theme_script(app: &tauri::App) -> String {
+    let saved = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .and_then(|dir| std::fs::read(dir.join(THEME_FILE)).ok())
+        .and_then(|bytes| serde_json::from_slice::<String>(&bytes).ok());
+    format!(
+        "window.__BINNACLE_THEME__ = {};",
+        serde_json::Value::from(saved)
+    )
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -85,12 +114,17 @@ pub fn run() {
                 connection_overrides(app.handle()).unwrap_or_default(),
                 Default::default(),
             ));
+            // tauri.conf.json leaves the main window to this, as config windows open before setup runs.
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
+                .initialization_script(theme_script(app))
+                .build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             list_clusters,
             connect_cluster,
             sidebar_kinds,
+            save_theme,
             table::open_table,
             table::table_window,
             table::close_table

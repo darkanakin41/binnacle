@@ -4,6 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Binnacle</title>
+    <!-- Applies the saved theme, which the app injects before this runs, ahead of the first paint; see src/theme/theme.ts. -->
+    <script>
+      const theme = window.__BINNACLE_THEME__;
+      const light = matchMedia("(prefers-color-scheme: light)").matches;
+      if (theme === "system") document.documentElement.dataset.scheme = light ? "compass-light" : "compass-dark";
+      else if (theme) document.documentElement.dataset.scheme = theme;
+    </script>
   </head>
 
   <body>

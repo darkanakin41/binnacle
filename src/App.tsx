@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { Button } from "./components/atoms/Button/Button";
 import { ClusterSidebar } from "./ClusterSidebar";
+import { ThemePicker } from "./components/molecules/ThemePicker/ThemePicker";
+import { applyTheme, followSystem, storedTheme } from "./theme/theme";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null };
@@ -41,6 +43,10 @@ export default function App() {
   const [connections, setConnections] = useState<Record<string, Connection>>({});
   const [error, setError] = useState<string>();
   const [connected, setConnected] = useState<string>();
+  const [settings, setSettings] = useState(false);
+  const [theme, setTheme] = useState(storedTheme);
+
+  useEffect(() => followSystem(theme), [theme]);
 
   useEffect(() => {
     invoke<ClusterEntry[]>("list_clusters").then(setClusters, (reason) => setError(String(reason)));
@@ -58,13 +64,33 @@ export default function App() {
     );
   };
 
+  const chooseTheme = (choice: typeof theme) => {
+    setTheme(choice);
+    applyTheme(choice);
+    invoke("save_theme", { theme: choice });
+  };
+
+  // shortcut: a plain toggle stands in for the settings view until the workspace can open it as a tab.
   return (
     <div className="app">
       {connected && <ClusterSidebar key={connected} context={connected} />}
       <main>
-        <h1>Clusters</h1>
-        {error && <p role="alert">{error}</p>}
-        <ClusterList clusters={clusters} connections={connections} onConnect={connect} />
+        <Button size="sm" className="settings-toggle" onClick={() => setSettings(!settings)}>
+          {settings ? "Close settings" : "Settings"}
+        </Button>
+        {settings ? (
+          <>
+            <h1>Appearance</h1>
+            <p className="lead">Changes apply right away and are saved on this computer.</p>
+            <ThemePicker value={theme} onChange={chooseTheme} />
+          </>
+        ) : (
+          <>
+            <h1>Clusters</h1>
+            {error && <p role="alert">{error}</p>}
+            <ClusterList clusters={clusters} connections={connections} onConnect={connect} />
+          </>
+        )}
       </main>
     </div>
   );
