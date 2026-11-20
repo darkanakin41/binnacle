@@ -31,6 +31,14 @@ services:
     image: ${COMPOSE_PROJECT_NAME}-dev
     network_mode: host
 
+  # The app under test reaches the API port k3d publishes on the Docker host through the host gateway. Unlike the host
+  # network, it keeps tauri-driver's port and the Xvfb display apart from other checkouts running their e2e tests.
+  e2e:
+    extends: dev
+    image: ${COMPOSE_PROJECT_NAME}-dev
+    extra_hosts:
+      - host.docker.internal:host-gateway
+
 volumes:
   node-modules:
   cargo-registry:

@@ -41,11 +41,16 @@ it: dev-image cluster ## Run the Rust integration tests against the k3d cluster
 	$(COMPOSE) run --rm -v $(CURDIR)/$(IT_KUBECONFIG):/kubeconfig:ro -e BINNACLE_IT_KUBECONFIG=/kubeconfig it \
 		cargo test -p binnacle-kube --locked --test '*' -- --ignored
 
-# The app under test gets a kubeconfig with only the k3d cluster, so it never sees the host one.
+# The app under test gets a kubeconfig with only the k3d cluster, so it never sees the host one. It reaches the API
+# through the Docker host gateway, a name the server certificate lacks, so TLS checks the name localhost instead.
+# The kubectl inside the k3d node installs the test CRD, with the cluster's own admin credentials.
 e2e: dev-image cluster ## Run the end-to-end tests on the built app against the k3d cluster
 	@mkdir -p node_modules $(dir $(E2E_KUBECONFIG))
-	(umask 077 && k3d kubeconfig get $(CLUSTER) > $(E2E_KUBECONFIG))
-	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle dev \
+	(umask 077 && k3d kubeconfig get $(CLUSTER) \
+		| sed -e 's#server: https://[^:]*:#server: https://host.docker.internal:#' -e '/server: /a\    tls-server-name: localhost' > $(E2E_KUBECONFIG))
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/widget-crd.yaml
+	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established crd/widgets.e2e.binnacle.dev
+	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle e2e \
 		sh -c '$(INSTALL) && $(PNPM) tauri build --debug --no-bundle && xvfb-run -a node --test --test-concurrency=1 "e2e/*.e2e.mjs"'
 
 lint: dev-image ## Run clippy with warnings as errors and the TypeScript check

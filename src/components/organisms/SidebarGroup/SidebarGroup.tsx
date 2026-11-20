@@ -24,6 +24,8 @@ type Props = {
   currentId?: string;
   onSelect: (id: string) => void;
   problems?: Problems;
+  /** Nested groups, after the items: the API groups of the custom resources. */
+  children?: ReactNode;
 };
 
 function Count({ count, problems }: { count?: number; problems?: Problems }) {
@@ -45,7 +47,7 @@ const LOCK = (
   </svg>
 );
 
-export function SidebarGroup({ title, icon, items, expanded, onToggle, currentId, onSelect, problems }: Props) {
+export function SidebarGroup({ title, icon, items, expanded, onToggle, currentId, onSelect, problems, children }: Props) {
   const id = useId();
   return (
     <div className="rgroup">
@@ -70,6 +72,7 @@ export function SidebarGroup({ title, icon, items, expanded, onToggle, currentId
             {item.locked ? <span className="n">{LOCK}</span> : <Count count={item.count} problems={item.problems} />}
           </button>
         ))}
+        {children}
       </div>
     </div>
   );

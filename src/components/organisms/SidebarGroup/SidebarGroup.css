@@ -70,6 +70,16 @@
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
+.ritems .rhead {
+  padding-left: 24px;
+  color: var(--fg2);
+  font: var(--t11) var(--mono);
+}
+
+.ritems .ritems .ritem {
+  padding-left: 52px;
+}
+
 .ritem.locked {
   color: var(--fg3);
 }

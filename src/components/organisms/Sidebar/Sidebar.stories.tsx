@@ -1,0 +1,133 @@
+import { useState } from "react";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fn, userEvent, within } from "storybook/test";
+import { Sidebar } from "./Sidebar";
+import type { ServedKind } from "./kinds";
+
+// Sample data: the kinds a homelab cluster serves, as `sidebar_kinds` returns them.
+const kind = (group: string, kind: string, plural: string, locked = false): ServedKind => ({ group, kind, plural, locked });
+const KINDS = [
+  kind("", "Node", "nodes"),
+  kind("", "Namespace", "namespaces"),
+  kind("", "Event", "events"),
+  kind("", "Pod", "pods"),
+  kind("apps", "Deployment", "deployments"),
+  kind("apps", "StatefulSet", "statefulsets"),
+  kind("apps", "DaemonSet", "daemonsets"),
+  kind("batch", "Job", "jobs"),
+  kind("", "ConfigMap", "configmaps"),
+  kind("", "Secret", "secrets", true),
+  kind("", "Service", "services"),
+  kind("networking.k8s.io", "Ingress", "ingresses"),
+  kind("", "PersistentVolumeClaim", "persistentvolumeclaims"),
+  kind("rbac.authorization.k8s.io", "ClusterRole", "clusterroles", true),
+  kind("traefik.io", "IngressRoute", "ingressroutes"),
+  kind("traefik.io", "Middleware", "middlewares"),
+  kind("cert-manager.io", "Certificate", "certificates"),
+];
+
+const meta = {
+  title: "Organisms/Sidebar",
+  component: Sidebar,
+  args: {
+    kinds: KINDS,
+    pinned: ["/Pod", "apps/Deployment", "traefik.io/IngressRoute"],
+    open: ["pinned", "workloads", "config", "custom", "crd:traefik.io"],
+    rail: false,
+    currentId: "/Pod",
+    counts: { "/Pod": 64, "apps/Deployment": 31, "/ConfigMap": 71, "traefik.io/IngressRoute": 22 },
+    problems: { "/Pod": { status: "fail", count: 3 }, "/Node": { status: "unk", count: 1 }, "cert-manager.io/Certificate": { status: "fail", count: 1 } },
+    onToggleGroup: fn(),
+    onToggleRail: fn(),
+    onSelect: fn(),
+  },
+  render: function Render(args) {
+    const [open, setOpen] = useState(args.open);
+    const [rail, setRail] = useState(args.rail);
+    const [current, setCurrent] = useState(args.currentId);
+    return (
+      <Sidebar
+        {...args}
+        open={open}
+        rail={rail}
+        currentId={current}
+        onToggleGroup={(id) => {
+          setOpen(open.includes(id) ? open.filter((other) => other !== id) : [...open, id]);
+          args.onToggleGroup(id);
+        }}
+        onToggleRail={() => {
+          setRail(!rail);
+          args.onToggleRail();
+        }}
+        onSelect={(id) => {
+          setCurrent(id);
+          args.onSelect(id);
+        }}
+      />
+    );
+  },
+  decorators: [(Story) => <div style={{ display: "flex", height: 560 }}>{Story()}</div>],
+} satisfies Meta<typeof Sidebar>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Expanded: Story = {
+  play: async ({ canvas }) => {
+    const nav = canvas.getByRole("navigation", { name: "Resources" });
+    await expect(within(nav).getAllByRole("button", { name: "Pods Failed 3" })).toHaveLength(2);
+    await expect(canvas.getByRole("button", { name: "traefik.io" })).toHaveAttribute("aria-expanded", "true");
+    await expect(canvas.getAllByRole("button", { name: "IngressRoutes 22" })).toHaveLength(2);
+    // The Custom resources header counts the problems of every API group, collapsed or not.
+    await expect(canvas.getByRole("button", { name: "Custom resources Failed 1" })).toBeVisible();
+    // Kinds the cluster does not serve are hidden, and so are the groups left empty.
+    await expect(canvas.queryByRole("button", { name: /ReplicaSets/ })).toBeNull();
+    await expect(canvas.queryByRole("button", { name: /^Helm/ })).toBeNull();
+  },
+};
+
+export const Collapsed: Story = {
+  args: { open: [] },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.queryByRole("button", { name: /Deployments/ })).toBeNull();
+    await expect(canvas.getByRole("button", { name: "Workloads Failed 3" })).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(canvas.getByRole("button", { name: "Workloads Failed 3" }));
+    await expect(args.onToggleGroup).toHaveBeenCalledWith("workloads");
+    await expect(canvas.getByRole("button", { name: "Deployments 31" })).toBeVisible();
+  },
+};
+
+export const IconRail: Story = {
+  args: { rail: true },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.queryByRole("button", { name: /Deployments/ })).toBeNull();
+    await expect(canvas.getByRole("button", { name: "Workloads, 3 problems" })).toHaveClass("cur");
+    await userEvent.keyboard("{Control>}b{/Control}");
+    await expect(args.onToggleRail).toHaveBeenCalledOnce();
+    await expect(canvas.getAllByRole("button", { name: "Pods Failed 3" })).toHaveLength(2);
+    await userEvent.keyboard("{Control>}b{/Control}");
+    await expect(canvas.getByRole("button", { name: "Expand sidebar (Ctrl B)" })).toBeVisible();
+  },
+};
+
+export const LockedKind: Story = {
+  args: { open: ["config"], currentId: undefined },
+  play: async ({ canvas, args }) => {
+    const secrets = canvas.getByRole("button", { name: "Secrets no access" });
+    await userEvent.click(secrets);
+    // A locked kind still opens, to say why the user cannot list it.
+    await expect(args.onSelect).toHaveBeenCalledWith("/Secret");
+  },
+};
+
+export const KindFinder: Story = {
+  play: async ({ canvas, args }) => {
+    await userEvent.keyboard(":");
+    const finder = canvas.getByRole("textbox", { name: "Go to kind" });
+    await expect(finder).toHaveFocus();
+    await userEvent.type(finder, "middle");
+    await expect(within(canvas.getByRole("group", { name: "Matching kinds" })).getAllByRole("button")).toHaveLength(1);
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onSelect).toHaveBeenCalledWith("traefik.io/Middleware");
+    await expect(canvas.queryByRole("textbox", { name: "Go to kind" })).toBeNull();
+  },
+};

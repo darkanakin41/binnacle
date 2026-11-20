@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
-use binnacle_kube::{ClusterEntry, ConnectError, ConnectionOverride, Kubeconfig, cluster_entries};
-use tauri::Manager;
+use binnacle_kube::{
+    ClusterEntry, ConnectError, ConnectionOverride, Kubeconfig, WatchManager, cluster_entries,
+};
+use tauri::{Manager, State};
 
 pub mod table;
 
@@ -22,23 +24,51 @@ async fn connect_cluster(app: tauri::AppHandle, context: String) -> Result<Strin
     Ok(client.apiserver_version().await?.git_version)
 }
 
+/// The kinds of a context the sidebar shows: the ones it serves with list and watch, each locked when RBAC denies the
+/// user a list in the namespace of the context.
+#[tauri::command]
+async fn sidebar_kinds(
+    watches: State<'_, WatchManager>,
+    context: String,
+) -> Result<Vec<serde_json::Value>, ConnectError> {
+    let client = watches.client(&context).await?;
+    let kinds = watches.kinds(&context).await?;
+    let allowed =
+        binnacle_kube::access::list_allowed(&client, client.default_namespace(), &kinds).await?;
+    Ok(kinds
+        .iter()
+        .zip(allowed)
+        .map(|(kind, allowed)| {
+            let resource = &kind.resource;
+            serde_json::json!({
+                "group": resource.group,
+                "kind": resource.kind,
+                "plural": resource.plural,
+                "locked": !allowed,
+            })
+        })
+        .collect())
+}
+
 /// The user's overrides for a context, from `connections.json` in the app config directory: an object keyed by
 /// context name. The app never writes them to the kubeconfig.
 fn connection_override(
     app: &tauri::AppHandle,
     context: &str,
 ) -> Result<ConnectionOverride, ConnectError> {
+    Ok(connection_overrides(app)?
+        .remove(context)
+        .unwrap_or_default())
+}
+
+fn connection_overrides(
+    app: &tauri::AppHandle,
+) -> Result<HashMap<String, ConnectionOverride>, ConnectError> {
     let path = app.path().app_config_dir()?.join("connections.json");
     match std::fs::read(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(ConnectionOverride::default())
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
         Err(error) => Err(error.into()),
-        Ok(bytes) => Ok(
-            serde_json::from_slice::<HashMap<String, ConnectionOverride>>(&bytes)?
-                .remove(context)
-                .unwrap_or_default(),
-        ),
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
     }
 }
 
@@ -48,11 +78,19 @@ pub fn run() {
         .manage(table::TableViews::default())
         .setup(|app| {
             table::flush_every_batch(app.handle().clone());
+            // shortcut: the kubeconfig and overrides are read once at start-up, and a broken file leaves them empty
+            // (connect_cluster reports why); rebuild the manager when the settings can change them.
+            app.manage(WatchManager::new(
+                Kubeconfig::read().unwrap_or_default(),
+                connection_overrides(app.handle()).unwrap_or_default(),
+                Default::default(),
+            ));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             list_clusters,
             connect_cluster,
+            sidebar_kinds,
             table::open_table,
             table::table_window,
             table::close_table

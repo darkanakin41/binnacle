@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { Button } from "./components/atoms/Button/Button";
+import { ClusterSidebar } from "./ClusterSidebar";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null };
@@ -39,6 +40,7 @@ export default function App() {
   const [clusters, setClusters] = useState<ClusterEntry[]>([]);
   const [connections, setConnections] = useState<Record<string, Connection>>({});
   const [error, setError] = useState<string>();
+  const [connected, setConnected] = useState<string>();
 
   useEffect(() => {
     invoke<ClusterEntry[]>("list_clusters").then(setClusters, (reason) => setError(String(reason)));
@@ -48,16 +50,22 @@ export default function App() {
     const update = (connection: Connection) => setConnections((all) => ({ ...all, [context]: connection }));
     update({ connecting: true });
     invoke<string>("connect_cluster", { context }).then(
-      (version) => update({ version }),
+      (version) => {
+        update({ version });
+        setConnected(context);
+      },
       (error: ConnectError) => update({ error }),
     );
   };
 
   return (
-    <main>
-      <h1>Clusters</h1>
-      {error && <p role="alert">{error}</p>}
-      <ClusterList clusters={clusters} connections={connections} onConnect={connect} />
-    </main>
+    <div className="app">
+      {connected && <ClusterSidebar key={connected} context={connected} />}
+      <main>
+        <h1>Clusters</h1>
+        {error && <p role="alert">{error}</p>}
+        <ClusterList clusters={clusters} connections={connections} onConnect={connect} />
+      </main>
+    </div>
   );
 }

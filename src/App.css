@@ -5,7 +5,15 @@ body {
   font-family: system-ui, sans-serif;
 }
 
+.app {
+  display: flex;
+  height: 100vh;
+}
+
 main {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
   padding: 16px;
 }
 

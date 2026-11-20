@@ -1,0 +1,20 @@
+# The custom resource the sidebar e2e test expects under its API group; `make e2e` installs it.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: widgets.e2e.binnacle.dev
+spec:
+  group: e2e.binnacle.dev
+  scope: Namespaced
+  names:
+    kind: Widget
+    plural: widgets
+    singular: widget
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true

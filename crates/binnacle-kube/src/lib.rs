@@ -1,3 +1,4 @@
+pub mod access;
 mod client;
 pub mod store;
 mod watch;
