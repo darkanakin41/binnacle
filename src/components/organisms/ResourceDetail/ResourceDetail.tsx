@@ -1,10 +1,14 @@
-import type { ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { ManagedBy } from "../../molecules/ManagedBy/ManagedBy";
+import { Tabs } from "../../molecules/Tabs/Tabs";
 import { DetailHeader } from "../DetailHeader/DetailHeader";
 import { age } from "../ResourceList/columns";
 import { related, summaryStatus, type KubeObject, type Ref } from "./summary";
 import "./ResourceDetail.css";
+
+// The editor loads on the first YAML view, so it stays out of the start-up bundle.
+const YamlView = lazy(() => import("../YamlView/YamlView").then(({ YamlView }) => ({ default: YamlView })));
 
 export type ObjectEvent = { type: string; reason: string; message: string; count: number; last: string };
 /** As `resource_detail` returns it; `events` is null when the user may not list them. */
@@ -29,8 +33,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** The detail of any kind: the shared header, then its conditions, related objects, metadata and events. */
+/** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata, events) or its YAML. */
 export function ResourceDetail({ kind, name, detail, error, onOpen }: Props) {
+  const [view, setView] = useState("overview");
   const object = detail?.object;
   const summary = object && summaryStatus(object);
   const refs = object ? related(object) : [];
@@ -39,7 +44,6 @@ export function ResourceDetail({ kind, name, detail, error, onOpen }: Props) {
   const meta = [object?.metadata.namespace, object?.spec?.nodeName, object?.status?.podIP, created && `created ${age(created)} ago`];
 
   return (
-    // The YAML (#20) and events (#21) views join the overview below as tabs.
     <section className="detail" aria-label={`${kind} ${name}`} data-region="detail">
       <DetailHeader
         kind={kind}
@@ -62,8 +66,31 @@ export function ResourceDetail({ kind, name, detail, error, onOpen }: Props) {
           {error}
         </p>
       )}
-      {detail && <Overview detail={detail} refs={refs} onOpen={onOpen} />}
+      {detail && <Views detail={detail} label={`${kind} ${name}`} refs={refs} view={view} onView={setView} onOpen={onOpen} />}
     </section>
+  );
+}
+
+type ViewsProps = { detail: Detail; label: string; refs: Ref[]; view: string; onView: (view: string) => void; onOpen: (ref: Ref) => void };
+
+/** The views of a loaded object, one tab each: a new view is one more entry. */
+function Views({ detail, label, refs, view, onView, onOpen }: ViewsProps) {
+  const views = [
+    { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} /> },
+    {
+      value: "yaml",
+      label: "YAML",
+      panel: (
+        <Suspense>
+          <YamlView object={detail.object} label={`YAML of ${label}`} />
+        </Suspense>
+      ),
+    },
+  ];
+  return (
+    <Tabs label="Views" tabs={views} value={view} onChange={onView}>
+      {views.find(({ value }) => value === view)?.panel}
+    </Tabs>
   );
 }
 

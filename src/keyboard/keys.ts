@@ -35,7 +35,11 @@ export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
     { keys: ["Enter"], label: "Open" },
     { keys: ["Alt", "1-9"], label: "Layout" },
   ],
-  detail: [{ keys: ["Esc"], label: "Back to the list" }],
+  detail: [
+    { keys: ["Left", "Right"], label: "On the tabs: switch view" },
+    { keys: ["Ctrl", "F"], label: "In the YAML: search" },
+    { keys: ["Esc"], label: "Back to the list" },
+  ],
 };
 
 /** Only the keys the app handles today; add a key here when its handler lands. */
@@ -75,6 +79,16 @@ export const KEYMAP: ShortcutGroup[] = [
       { keys: ["Up", "Down"], label: "Move the row cursor" },
       { keys: ["Home", "End"], label: "First or last row" },
       { keys: ["Enter"], label: "Open the detail of the row beside the list" },
+    ],
+  },
+  {
+    title: "Detail",
+    shortcuts: [
+      { keys: ["Left", "Right"], label: "On the tabs: switch between Overview and YAML" },
+      { keys: ["Ctrl", "F"], label: "In the YAML: search, then Enter for the next match" },
+      { keys: ["Ctrl", "Shift", "["], label: "In the YAML: fold the block at the cursor" },
+      { keys: ["Ctrl", "Shift", "]"], label: "In the YAML: unfold the block at the cursor" },
+      { keys: ["Esc"], label: "In the YAML search: close it" },
     ],
   },
   {

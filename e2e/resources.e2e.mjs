@@ -79,3 +79,21 @@ test("opens the detail of a pod beside the list, which stays visible and selecte
   const [list, pane] = await Promise.all([GRID, `section.detail[aria-label="Pod ${name}"]`].map((css) => driver.findElement(By.css(css)).getRect()));
   assert.ok(pane.x >= list.x + list.width, "the detail sits right of the list");
 });
+
+test("shows the live object of the open pod as YAML, and copies it", async () => {
+  const detail = await driver.findElement(By.css("section.detail"));
+  const uid = await detail.findElement(By.xpath('.//section[@aria-label="Metadata"]//dt[.="UID"]/following-sibling::dd')).getText();
+  await detail.findElement(By.xpath('.//button[@role="tab" and .="YAML"]')).click();
+  const yaml = await driver.wait(until.elementLocated(By.css('section.detail .cm-content[aria-label^="YAML of Pod coredns-"]')), 10_000);
+  const text = await yaml.getText();
+  // WebKitWebDriver reads the editor lines without line breaks.
+  assert.match(text, /^apiVersion: v1\s*kind: Pod\s*metadata:/);
+  assert.match(text, new RegExp(`uid: ${uid}`));
+  assert.match(text, /namespace: kube-system/);
+  assert.doesNotMatch(text, /managedFields/);
+
+  // The webview may refuse the clipboard; the status says which.
+  await detail.findElement(By.xpath('.//button[.="Copy"]')).click();
+  const status = await detail.findElement(By.css('.yaml [role="status"]'));
+  await driver.wait(async () => (await status.getText()) === "Copied", 5_000, "the YAML copied");
+});

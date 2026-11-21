@@ -119,11 +119,23 @@ export const Failed: Story = {
   },
 };
 
-/** The body scrolls and takes the focus, so the keyboard reaches a long object. */
+/** The body scrolls and takes the focus after the tabs, so the keyboard reaches a long object. */
 export const Focus: Story = {
   args: { detail: DEPLOYMENT, kind: "Deployment", name: "forgejo" },
-  play: async ({ canvasElement }) => {
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.tab();
+    await expect(canvas.getByRole("tab", { name: "Overview" })).toHaveFocus();
     await userEvent.tab();
     await expect(canvasElement.querySelector(".dbody")).toHaveFocus();
+  },
+};
+
+/** The YAML tab shows the object the overview read, without a second read. */
+export const Yaml: Story = {
+  play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByRole("tab", { name: "YAML" }));
+    const yaml = await canvas.findByRole("textbox", { name: "YAML of Pod open-webui-6c8d9b7f4-q7m2x" });
+    await expect(yaml).toHaveTextContent("phase: Running");
+    await expect(canvas.queryByRole("region", { name: "Metadata" })).toBeNull();
   },
 };
