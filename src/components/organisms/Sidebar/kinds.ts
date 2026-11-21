@@ -1,7 +1,10 @@
 import type { Problems } from "../../../theme/status";
 
-/** A kind the cluster serves with list and watch, as the `sidebar_kinds` command returns it, with its badge. */
-export type ServedKind = { group: string; kind: string; plural: string; locked: boolean; problems?: Problems | null };
+/**
+ * A kind the cluster serves with list and watch, as the `sidebar_kinds` command returns it, with its badge. `locked`
+ * applies to the namespace a namespaced kind names.
+ */
+export type ServedKind = { group: string; kind: string; plural: string; namespace?: string | null; locked: boolean; problems?: Problems | null };
 
 export type SidebarKind = ServedKind & { id: string; label: string };
 

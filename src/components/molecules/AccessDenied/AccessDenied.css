@@ -1,0 +1,35 @@
+/* Under a disabled action it takes a row of its own in the wrapping action bar. */
+.denied {
+  flex-basis: 100%;
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--bg2);
+  font-size: var(--t12);
+}
+
+.denied.whole {
+  gap: var(--s2);
+  margin: var(--s4);
+  padding: var(--s4);
+  font-size: inherit;
+}
+
+.denied h3,
+.denied p {
+  margin: 0;
+}
+
+.denied code {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.denied-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}

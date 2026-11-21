@@ -1,0 +1,42 @@
+# A read-only user for the RBAC e2e test: the built-in view role in every namespace, which leaves out Secrets and every
+# write, and the nodes the app reads to connect. `make e2e` creates it and writes a kubeconfig with its token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: binnacle-e2e-readonly
+  namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: binnacle-e2e-readonly-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: binnacle-e2e-readonly
+    namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: binnacle-e2e-read-nodes
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: binnacle-e2e-read-nodes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: binnacle-e2e-read-nodes
+subjects:
+  - kind: ServiceAccount
+    name: binnacle-e2e-readonly
+    namespace: default

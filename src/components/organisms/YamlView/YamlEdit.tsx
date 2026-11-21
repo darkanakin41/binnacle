@@ -6,6 +6,7 @@ import { EditorView } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
 import { parse } from "yaml";
 import { Button } from "../../atoms/Button/Button";
+import type { Denial } from "../../../access";
 import { yamlEditor } from "./editor";
 import { problems, type OpenApi } from "./schema";
 
@@ -17,6 +18,8 @@ export type Edit = {
   save: (object: unknown, dryRun: boolean) => Promise<void>;
   /** Reads the live object again. */
   reload: () => void;
+  /** RBAC denies the user an update: Edit shows disabled, with why. */
+  denied?: Denial | null;
 };
 
 type Refusal = { kind: string; message: string };

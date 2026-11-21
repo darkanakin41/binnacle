@@ -1,14 +1,21 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
+import { denial, type Denial } from "./access";
 import type { ConnectError } from "./App";
 import type { Resource } from "./Palette";
+import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
+import type { ServedKind } from "./components/organisms/Sidebar/kinds";
 import { closeTable, entryKey, openTable, tableWindow, type Column, type Entry, type Filter, type Grouping, type Sort } from "./table";
 
 type Shown = { total: number; offset: number; count: number; hidden: number; columns: Column[]; rows: Entry[] };
 
 type Props = { context: string; kind: string; label: string; onOpen: (resource: Resource) => void };
 
-/** The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust. */
+/**
+ * The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust; for a kind
+ * the sidebar locks, why the user may not list it.
+ */
 export function KindList({ context, kind: id, label, onOpen }: Props) {
   const slash = id.lastIndexOf("/");
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
@@ -23,8 +30,34 @@ export function KindList({ context, kind: id, label, onOpen }: Props) {
   const [filter, setFilter] = useState<Filter>(pods ? { hideCompleted: true } : {});
   const [grouping, setGrouping] = useState<Grouping>();
   const [selected, setSelected] = useState<string>();
+  // undefined until the access review answers, null when the user may list the kind.
+  const [locked, setLocked] = useState<{ title: string; denial: Denial } | null>();
 
   useEffect(() => {
+    let current = true;
+    // The sidebar asked the same, so Rust answers from its cache of the review. A failed review opens the list, whose
+    // own error then says what is wrong.
+    invoke<ServedKind[]>("sidebar_kinds", { context }).then(
+      (kinds) => {
+        const served = kinds.find((served) => served.group === group && served.kind === kind);
+        if (!current) return;
+        if (!served?.locked) return setLocked(null);
+        const namespace = served.namespace ?? undefined;
+        setLocked({
+          title: `You cannot list ${label}${namespace ? ` in ${namespace}` : ""}`,
+          denial: denial(context, { verb: "list", group, plural: served.plural, namespace }),
+        });
+      },
+      () => current && setLocked(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [context, group, kind, label]);
+
+  const listable = locked === null;
+  useEffect(() => {
+    if (!listable) return;
     let closed = false;
     let opened: number | undefined;
     openTable(context, group, kind, (update) => {
@@ -44,7 +77,7 @@ export function KindList({ context, kind: id, label, onOpen }: Props) {
       closed = true;
       if (opened !== undefined) closeTable(opened);
     };
-  }, [context, group, kind]);
+  }, [context, group, kind, listable]);
 
   useEffect(() => {
     if (view === undefined || range.limit === 0) return;
@@ -57,6 +90,7 @@ export function KindList({ context, kind: id, label, onOpen }: Props) {
     );
   }, [view, range, sort, filter, grouping]);
 
+  if (locked) return <AccessDenied {...locked} />;
   return (
     <ResourceList
       label={label}

@@ -1,9 +1,11 @@
 import { defaultKeymap } from "@codemirror/commands";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { stringify } from "yaml";
+import type { Denial } from "../../../access";
 import { Button } from "../../atoms/Button/Button";
+import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
 import { yamlEditor } from "./editor";
 import { YamlEdit, type Edit } from "./YamlEdit";
 import "./YamlView.css";
@@ -27,12 +29,13 @@ export function YamlView({ object, label, edit }: Props) {
   return editing && edit ? (
     <YamlEdit text={text} label={label} edit={edit} onClose={() => setEditing(false)} />
   ) : (
-    <Reader text={text} label={label} onEdit={edit && (() => setEditing(true))} />
+    <Reader text={text} label={label} onEdit={edit && (() => setEditing(true))} denied={edit?.denied} />
   );
 }
 
-function Reader({ text, label, onEdit }: { text: string; label: string; onEdit?: () => void }) {
+function Reader({ text, label, onEdit, denied }: { text: string; label: string; onEdit?: () => void; denied?: Denial | null }) {
   const parent = useRef<HTMLDivElement>(null);
+  const reasonId = useId();
   const [copied, setCopied] = useState<"Copied" | "Copy failed">();
 
   useEffect(() => {
@@ -70,13 +73,14 @@ function Reader({ text, label, onEdit }: { text: string; label: string; onEdit?:
           Copy
         </Button>
         {onEdit && (
-          <Button size="sm" onClick={onEdit}>
+          <Button size="sm" onClick={onEdit} disabled={!!denied} aria-describedby={denied ? reasonId : undefined}>
             Edit
           </Button>
         )}
         <span className="faint" role="status">
           {copied}
         </span>
+        {denied && <AccessDenied denial={denied} reasonId={reasonId} />}
       </div>
       <div className="yaml-editor" ref={parent} />
     </div>

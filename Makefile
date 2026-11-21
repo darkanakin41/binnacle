@@ -15,6 +15,7 @@ INSTALL := $(PNPM) install --frozen-lockfile
 CLUSTER ?= binnacle
 BENCH_CLUSTER ?= binnacle-bench
 E2E_KUBECONFIG := target/e2e/kubeconfig
+E2E_READONLY_KUBECONFIG := target/e2e/kubeconfig-readonly
 IT_KUBECONFIG := target/it/kubeconfig
 # The release version comes from the nearest `v*` tag; CI passes the pushed tag as `VERSION=`.
 VERSION ?= $(patsubst v%,%,$(shell git describe --tags --match 'v[0-9]*' 2>/dev/null || echo v0.0.0))
@@ -51,7 +52,8 @@ it: dev-image cluster ## Run the Rust integration tests against the k3d cluster
 # through the Docker host gateway, a name the server certificate lacks, so TLS checks the name localhost instead.
 # The kubectl inside the k3d node installs the test CRD, the unhealthy pod, the pod to delete, the objects of the kind
 # details, the logging pods and the deployment to edit, with the cluster's own admin credentials. The Job is created
-# from the CronJob, so the CronJob owns it.
+# from the CronJob, so the CronJob owns it. The read-only user gets a kubeconfig of its own: the e2e one with its token
+# in place of the admin certificate, and its names suffixed with -readonly.
 # Plain cargo builds the app: tauri-cli starts an inotify watcher, which fails on runners whose inotify instances run out.
 e2e: dev-image cluster ## Run the end-to-end tests on the built app against the k3d cluster
 	@mkdir -p node_modules $(dir $(E2E_KUBECONFIG))
@@ -68,7 +70,12 @@ e2e: dev-image cluster ## Run the end-to-end tests on the built app against the 
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/logger.yaml
 	docker exec k3d-$(CLUSTER)-server-0 kubectl rollout status deploy/e2e-logger --timeout=180s
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/edit-deployment.yaml
-	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle e2e \
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/readonly-user.yaml
+	(umask 077 && token=$$(docker exec k3d-$(CLUSTER)-server-0 kubectl create token binnacle-e2e-readonly --duration=2h) \
+		&& grep -v client-key-data $(E2E_KUBECONFIG) \
+		| sed -e "s#client-certificate-data: .*#token: $$token#" -e 's#k3d-$(CLUSTER)#k3d-$(CLUSTER)-readonly#g' > $(E2E_READONLY_KUBECONFIG))
+	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig \
+		-v $(CURDIR)/$(E2E_READONLY_KUBECONFIG):/kubeconfig-readonly:ro -e E2E_READONLY_KUBECONFIG=/kubeconfig-readonly -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle e2e \
 		sh -c '$(INSTALL) && $(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol && xvfb-run -a node --test --test-concurrency=1 --test-force-exit "e2e/*.e2e.mjs"'
 
 lint: dev-image ## Run clippy with warnings as errors and the TypeScript check

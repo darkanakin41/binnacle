@@ -1,6 +1,7 @@
 import { EditorView } from "@codemirror/view";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, spyOn, userEvent, waitFor } from "storybook/test";
+import { denial } from "../../../access";
 import { YamlView } from "./YamlView";
 
 // A large pod: 40 containers with 25 variables each, about 3,000 lines of YAML.
@@ -127,6 +128,15 @@ function change(canvasElement: HTMLElement, from: string, to: string) {
 }
 
 const editArgs = { object: DEPLOYMENT, label: "YAML of Deployment web" };
+
+export const EditDenied: Story = {
+  args: { ...editArgs, edit: { ...edit(), denied: denial("work-prod", { verb: "update", group: "apps", plural: "deployments", namespace: "apps", name: "web" }) } },
+  play: async ({ canvas }) => {
+    const button = canvas.getByRole("button", { name: "Edit" });
+    await expect(button).toBeDisabled();
+    await expect(button).toHaveAccessibleDescription("Your user on work-prod may not update deployments.apps/web in apps.");
+  },
+};
 
 export const Edit: Story = {
   args: { ...editArgs, edit: edit() },

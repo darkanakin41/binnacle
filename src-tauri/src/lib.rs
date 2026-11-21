@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+mod access;
 pub mod logs;
 pub mod table;
 
@@ -94,8 +95,10 @@ fn list_clusters(
 async fn connect_cluster(
     app: tauri::AppHandle,
     snapshots: State<'_, Snapshots>,
+    reviews: State<'_, access::Reviews>,
     context: String,
 ) -> Result<Snapshot, ConnectError> {
+    reviews.forget(&context);
     let overrides = connection_override(&app, &context)?;
     let kubeconfig = kubeconfig(&app).map_err(|message| ConnectError::Failed { message })?;
     let client = binnacle_kube::client(&kubeconfig, &context, &overrides).await?;
@@ -163,19 +166,24 @@ fn save_favourites(app: tauri::AppHandle, favourites: Vec<String>) -> Result<(),
 }
 
 /// The kinds of a context the sidebar shows: the ones it serves with list and watch, each locked when RBAC denies the
-/// user a list in the namespace of the context, with the badge of its snapshot, so the sidebar and Home agree.
+/// user a list in the namespace of the context, which a namespaced kind names, with the badge of its snapshot, so the
+/// sidebar and Home agree.
 /// shortcut: the badges are as of the last connection; make them live when a cluster watch of the checked kinds is
 /// affordable.
 #[tauri::command]
 async fn sidebar_kinds(
     watches: State<'_, WatchManager>,
     snapshots: State<'_, Snapshots>,
+    reviews: State<'_, access::Reviews>,
     context: String,
 ) -> Result<Vec<serde_json::Value>, ConnectError> {
-    let client = watches.client(&context).await?;
+    let namespace = watches
+        .client(&context)
+        .await?
+        .default_namespace()
+        .to_string();
     let kinds = watches.kinds(&context).await?;
-    let allowed =
-        binnacle_kube::access::list_allowed(&client, client.default_namespace(), &kinds).await?;
+    let rules = reviews.rules(&watches, &context, &namespace).await?;
     let problems = snapshots
         .0
         .lock()
@@ -185,14 +193,14 @@ async fn sidebar_kinds(
         .unwrap_or_default();
     Ok(kinds
         .iter()
-        .zip(allowed)
-        .map(|(kind, allowed)| {
+        .map(|kind| {
             let resource = &kind.resource;
             serde_json::json!({
                 "group": resource.group,
                 "kind": resource.kind,
                 "plural": resource.plural,
-                "locked": !allowed,
+                "namespace": kind.namespaced.then_some(&namespace),
+                "locked": !rules.allows("list", &resource.group, &resource.plural),
                 "problems": problems.get(&format!("{}/{}", resource.group, resource.kind)),
             })
         })
@@ -464,6 +472,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(table::TableViews::default())
         .manage(logs::LogViews::default())
+        .manage(access::Reviews::default())
         .setup(|app| {
             table::flush_every_batch(app.handle().clone());
             logs::flush_every_batch(app.handle().clone());
@@ -492,6 +501,7 @@ pub fn run() {
             load_favourites,
             save_favourites,
             sidebar_kinds,
+            access::can_i,
             search_resources,
             resource_detail,
             delete_resource,

@@ -1,11 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import type { ConnectError } from "./App";
 import { displayName, environmentOf, type ClusterSettings } from "./clusters";
 import type { Resource } from "./Palette";
+import { useDenial } from "./access";
 import { confirmation } from "./safety";
 import { Button } from "./components/atoms/Button/Button";
 import { TAGS } from "./components/atoms/EnvTag/EnvTag";
+import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
 import { containersOf, selectorOf } from "./logs";
@@ -61,9 +63,13 @@ export function ResourceView({ resource, settings, onOpen, onLogs }: Props) {
   const selector = object && selectorOf(object);
   const label = `${kind.toLowerCase()}/${name}`;
   const logs = object && selector && { context, namespace, label, selector, containers: containersOf(object) };
-  const canDelete = remove?.allowed && detail;
+  // The safety policy hides what it refuses; RBAC disables it, with why.
+  const deleteDenied = useDenial(remove?.allowed ? "delete" : undefined, resource);
+  const canDelete = remove?.allowed && detail && deleteDenied !== undefined;
+  const reasonId = useId();
 
   const readOnly = settings?.safety?.readOnly;
+  const editDenied = useDenial(readOnly ? undefined : "update", resource);
   // Apply always goes through the diff and the dry run of the YAML view, as production requires.
   const edit = useMemo<Edit | undefined>(
     () =>
@@ -77,8 +83,9 @@ export function ResourceView({ resource, settings, onOpen, onLogs }: Props) {
                 if (!dryRun) setReads((count) => count + 1);
               }),
             reload: () => setReads((count) => count + 1),
+            denied: editDenied,
           },
-    [readOnly, context, group, kind, namespace, name],
+    [readOnly, editDenied, context, group, kind, namespace, name],
   );
 
   const confirmDelete = () => {
@@ -118,10 +125,11 @@ export function ResourceView({ resource, settings, onOpen, onLogs }: Props) {
                   </Button>
                 )}
                 {canDelete && (
-                  <Button size="sm" variant="danger" onClick={() => setDeleting({})}>
+                  <Button size="sm" variant="danger" onClick={() => setDeleting({})} disabled={!!deleteDenied} aria-describedby={deleteDenied ? reasonId : undefined}>
                     Delete
                   </Button>
                 )}
+                {canDelete && deleteDenied && <AccessDenied denial={deleteDenied} reasonId={reasonId} />}
               </>
             )
           )
