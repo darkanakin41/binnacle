@@ -8,6 +8,7 @@ type Props = {
   title: string;
   /** Where the action lands, such as "Pod in apps on homelab". */
   where: ReactNode;
+  /** The environment tag, such as PROD; empty shows none. */
   env: string;
   prod?: boolean;
   /** What the action does. */
@@ -62,7 +63,7 @@ export function ConfirmDialog(props: Props) {
       >
         <h2 id={`${id}-title`}>{title}</h2>
         <p className="dlg-where">
-          {where} <span className={prod ? "env prod" : "env"}>{env}</span>
+          {where} {env && <span className={prod ? "env prod" : "env"}>{env}</span>}
         </p>
         <p>{children}</p>
         {typeToConfirm !== undefined && (
