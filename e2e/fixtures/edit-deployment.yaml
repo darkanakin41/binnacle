@@ -1,0 +1,21 @@
+# The deployment the edit e2e test scales from 1 to 2 replicas; `make e2e` sets it back to 1 before each run.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-edit-me
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: e2e-edit-me
+  template:
+    metadata:
+      labels:
+        app: e2e-edit-me
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: main
+          # Never pulled: uppercase is not valid in an image reference.
+          image: e2e/INVALID

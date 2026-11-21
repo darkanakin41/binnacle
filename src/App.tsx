@@ -20,7 +20,7 @@ import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
 // A `login` error comes from the exec credential plugin; connecting again runs the plugin again.
-export type ConnectError = { kind: "login" | "failed"; message: string };
+export type ConnectError = { kind: "login" | "failed" | "conflict"; message: string };
 export type Connection = { connecting?: boolean; version?: string; error?: ConnectError };
 
 let saving = Promise.resolve();

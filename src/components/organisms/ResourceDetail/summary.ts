@@ -12,6 +12,7 @@ export type KubeObject = {
     name: string;
     namespace?: string;
     uid?: string;
+    resourceVersion?: string;
     creationTimestamp?: string;
     deletionTimestamp?: string;
     labels?: Record<string, string>;

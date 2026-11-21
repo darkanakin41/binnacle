@@ -50,8 +50,8 @@ it: dev-image cluster ## Run the Rust integration tests against the k3d cluster
 # The app under test gets a kubeconfig with only the k3d cluster, so it never sees the host one. It reaches the API
 # through the Docker host gateway, a name the server certificate lacks, so TLS checks the name localhost instead.
 # The kubectl inside the k3d node installs the test CRD, the unhealthy pod, the pod to delete, the objects of the kind
-# details and the logging pods, with the cluster's own admin credentials. The Job is created from the CronJob, so the
-# CronJob owns it.
+# details, the logging pods and the deployment to edit, with the cluster's own admin credentials. The Job is created
+# from the CronJob, so the CronJob owns it.
 # Plain cargo builds the app: tauri-cli starts an inotify watcher, which fails on runners whose inotify instances run out.
 e2e: dev-image cluster ## Run the end-to-end tests on the built app against the k3d cluster
 	@mkdir -p node_modules $(dir $(E2E_KUBECONFIG))
@@ -67,6 +67,7 @@ e2e: dev-image cluster ## Run the end-to-end tests on the built app against the 
 		| docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f -
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/logger.yaml
 	docker exec k3d-$(CLUSTER)-server-0 kubectl rollout status deploy/e2e-logger --timeout=180s
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/edit-deployment.yaml
 	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle e2e \
 		sh -c '$(INSTALL) && $(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol && xvfb-run -a node --test --test-concurrency=1 --test-force-exit "e2e/*.e2e.mjs"'
 

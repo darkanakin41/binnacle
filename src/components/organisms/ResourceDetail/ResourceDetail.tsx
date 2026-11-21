@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import type { Health } from "../../../table";
+import type { Edit } from "../YamlView/YamlView";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { ManagedBy } from "../../molecules/ManagedBy/ManagedBy";
 import { Tabs } from "../../molecules/Tabs/Tabs";
@@ -34,10 +35,12 @@ type Props = {
   actions?: ReactNode;
   /** The panel of a Logs tab, for a pod. */
   logs?: ReactNode;
+  /** Lets the user edit the YAML; absent, it stays read-only. */
+  edit?: Edit;
 };
 
 /** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its events. */
-export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs }: Props) {
+export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs, edit }: Props) {
   const [view, setView] = useState("overview");
   const object = detail?.object;
   // The list's health shows when the object reports no status of its own, such as an HPA at its maximum.
@@ -72,7 +75,7 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
           {error}
         </p>
       )}
-      {detail && <Views detail={detail} label={`${kind} ${name}`} refs={refs} view={view} onView={setView} onOpen={onOpen} logs={logs} />}
+      {detail && <Views detail={detail} label={`${kind} ${name}`} refs={refs} view={view} onView={setView} onOpen={onOpen} logs={logs} edit={edit} />}
     </section>
   );
 }
@@ -85,10 +88,11 @@ type ViewsProps = {
   onView: (view: string) => void;
   onOpen: (ref: Ref) => void;
   logs?: ReactNode;
+  edit?: Edit;
 };
 
 /** The views of a loaded object, one tab each: a new view is one more entry. */
-function Views({ detail, label, refs, view, onView, onOpen, logs }: ViewsProps) {
+function Views({ detail, label, refs, view, onView, onOpen, logs, edit }: ViewsProps) {
   const views = [
     { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} /> },
     ...(detail.object.kind === "Node" && detail.object.apiVersion === "v1"
@@ -111,7 +115,8 @@ function Views({ detail, label, refs, view, onView, onOpen, logs }: ViewsProps) 
       label: "YAML",
       panel: (
         <Suspense>
-          <YamlView object={detail.object} label={`YAML of ${label}`} />
+          {/* A new version of the object ends an edit. */}
+          <YamlView key={detail.object.metadata.resourceVersion} object={detail.object} label={`YAML of ${label}`} edit={edit} />
         </Suspense>
       ),
     },

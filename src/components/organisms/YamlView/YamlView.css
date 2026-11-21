@@ -18,3 +18,24 @@
   min-height: 0;
   border-top: 1px solid var(--line);
 }
+
+.yaml-editor > .cm-mergeView {
+  height: 100%;
+  overflow: auto;
+}
+
+.yaml-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--line);
+  color: var(--fg2);
+  font-size: var(--t11);
+}
+
+.yaml-sides > span {
+  padding: var(--s1) var(--s4);
+}
+
+.yaml-refused {
+  color: var(--fail);
+}

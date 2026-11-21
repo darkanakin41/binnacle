@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ConnectError } from "./App";
 import { displayName, environmentOf, type ClusterSettings } from "./clusters";
 import type { Resource } from "./Palette";
@@ -10,6 +10,7 @@ import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialo
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
 import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
+import type { Edit } from "./components/organisms/YamlView/YamlView";
 
 const PREFIX = "resource:";
 
@@ -39,6 +40,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs }: Props) {
   const [error, setError] = useState<string>();
   const [deleting, setDeleting] = useState<{ busy?: boolean; error?: string }>();
   const [deleted, setDeleted] = useState(false);
+  const [reads, setReads] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -49,7 +51,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs }: Props) {
     return () => {
       current = false;
     };
-  }, [context, group, kind, namespace, name]);
+  }, [context, group, kind, namespace, name, reads]);
 
   const cluster = displayName(context, settings);
   const environment = environmentOf(context, settings);
@@ -60,6 +62,24 @@ export function ResourceView({ resource, settings, onOpen, onLogs }: Props) {
   const label = `${kind.toLowerCase()}/${name}`;
   const logs = object && selector && { context, namespace, label, selector, containers: containersOf(object) };
   const canDelete = remove?.allowed && detail;
+
+  const readOnly = settings?.safety?.readOnly;
+  // Apply always goes through the diff and the dry run of the YAML view, as production requires.
+  const edit = useMemo<Edit | undefined>(
+    () =>
+      readOnly
+        ? undefined
+        : {
+            schema: () => invoke("resource_schema", { context, group, kind }),
+            save: (object, dryRun) =>
+              // Read again after an apply, so the health and the related objects follow the change too.
+              invoke<void>("apply_resource", { context, group, kind, namespace, name, object, dryRun }).then(() => {
+                if (!dryRun) setReads((count) => count + 1);
+              }),
+            reload: () => setReads((count) => count + 1),
+          },
+    [readOnly, context, group, kind, namespace, name],
+  );
 
   const confirmDelete = () => {
     setDeleting({ busy: true });
@@ -85,6 +105,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs }: Props) {
           group === "" &&
           kind === "Pod" && <PodLogs context={context} namespace={namespace} label={label} pod={name} containers={containersOf(object)} settings={settings?.logs} />
         }
+        edit={edit}
         actions={
           deleted ? (
             <span role="status">Deleted</span>

@@ -1,5 +1,6 @@
+import { EditorView } from "@codemirror/view";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, spyOn, userEvent, waitFor } from "storybook/test";
+import { expect, fn, spyOn, userEvent, waitFor } from "storybook/test";
 import { YamlView } from "./YamlView";
 
 // A large pod: 40 containers with 25 variables each, about 3,000 lines of YAML.
@@ -21,7 +22,7 @@ const POD = {
   status: { phase: "Running", podIP: "10.42.2.118" },
 };
 
-// Read-only: no disabled or error state. The copy reports a failure, covered below.
+// Read-only without `edit`: no disabled or error state. The copy reports a failure, and the edit stories cover the rest.
 const meta = {
   title: "Organisms/YamlView",
   component: YamlView,
@@ -91,5 +92,99 @@ export const CopyFailed: Story = {
     spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
     await userEvent.click(canvas.getByRole("button", { name: "Copy" }));
     await expect(canvas.getByRole("status")).toHaveTextContent("Copy failed");
+  },
+};
+
+const DEPLOYMENT = {
+  apiVersion: "apps/v1",
+  kind: "Deployment",
+  metadata: { name: "web", namespace: "apps", resourceVersion: "4815162" },
+  spec: { replicas: 1, selector: { matchLabels: { app: "web" } } },
+};
+const SCHEMA = {
+  components: {
+    schemas: {
+      Deployment: {
+        type: "object",
+        properties: {
+          apiVersion: { type: "string" },
+          kind: { type: "string" },
+          metadata: { type: "object", "x-kubernetes-preserve-unknown-fields": true },
+          spec: { type: "object", properties: { replicas: { type: "integer" }, selector: { type: "object", "x-kubernetes-preserve-unknown-fields": true } } },
+        },
+        "x-kubernetes-group-version-kind": [{ group: "apps", version: "v1", kind: "Deployment" }],
+      },
+    },
+  },
+};
+const edit = (save = fn(() => Promise.resolve())) => ({ schema: () => Promise.resolve(SCHEMA), save, reload: fn() });
+
+/** Replaces `from` with `to` in the editor, as typing would. */
+function change(canvasElement: HTMLElement, from: string, to: string) {
+  const view = EditorView.findFromDOM(editor(canvasElement))!;
+  const at = view.state.doc.toString().indexOf(from);
+  view.dispatch({ changes: { from: at, to: at + from.length, insert: to } });
+}
+
+const editArgs = { object: DEPLOYMENT, label: "YAML of Deployment web" };
+
+export const Edit: Story = {
+  args: { ...editArgs, edit: edit() },
+  play: async ({ args, canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web" })).not.toHaveAttribute("aria-readonly");
+    change(canvasElement, "replicas: 1", "replicas: 3");
+    await userEvent.click(canvas.getByRole("button", { name: "Review changes" }));
+
+    await expect(await canvas.findByText("Server dry run passed.")).toBeVisible();
+    await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web, on the cluster" })).toHaveTextContent("replicas: 1");
+    await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web, your version" })).toHaveTextContent("replicas: 3");
+    const object = expect.objectContaining({ spec: expect.objectContaining({ replicas: 3 }) });
+    await expect(args.edit!.save).toHaveBeenCalledWith(object, true);
+    await userEvent.click(canvas.getByRole("button", { name: "Apply" }));
+    await expect(args.edit!.save).toHaveBeenLastCalledWith(object, false);
+    // Applied, the view is read-only again.
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Edit" })).toBeVisible());
+  },
+};
+
+export const EditProblems: Story = {
+  args: { ...editArgs, edit: edit() },
+  play: async ({ args, canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Review changes" }));
+    await expect(canvas.getByRole("status")).toHaveTextContent("Nothing changed yet.");
+    change(canvasElement, "replicas: 1", "replicas: three");
+    await userEvent.click(canvas.getByRole("button", { name: "Review changes" }));
+    await expect(canvas.getByRole("status")).toHaveTextContent("Fix 1 problem first.");
+    await expect(args.edit!.save).not.toHaveBeenCalled();
+    // The linter marks the field in the editor too.
+    await waitFor(() => expect(canvasElement.querySelector(".cm-lintRange-error")).toHaveTextContent("three"));
+  },
+};
+
+export const DryRunRefused: Story = {
+  args: { ...editArgs, edit: edit(fn(() => Promise.reject({ kind: "failed", message: 'Deployment.apps "web" is invalid: spec.replicas: Invalid value: -1' }))) },
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    change(canvasElement, "replicas: 1", "replicas: -1");
+    await userEvent.click(canvas.getByRole("button", { name: "Review changes" }));
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("spec.replicas: Invalid value: -1");
+    await expect(canvas.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await userEvent.click(canvas.getByRole("button", { name: "Back to edit" }));
+    await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web" })).toHaveTextContent("replicas: -1");
+  },
+};
+
+export const Conflict: Story = {
+  args: { ...editArgs, edit: edit(fn(() => Promise.reject({ kind: "conflict", message: "the object has been modified" }))) },
+  play: async ({ args, canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    change(canvasElement, "replicas: 1", "replicas: 2");
+    await userEvent.click(canvas.getByRole("button", { name: "Review changes" }));
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("Changed on the cluster since you opened it, so nothing was applied.");
+    await expect(canvas.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await userEvent.click(canvas.getByRole("button", { name: "Reload" }));
+    await expect(args.edit!.reload).toHaveBeenCalled();
   },
 };
