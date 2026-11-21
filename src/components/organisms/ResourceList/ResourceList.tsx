@@ -1,0 +1,150 @@
+import { useEffect, useId, useRef } from "react";
+import type { Column as ServerColumn, Filter, Row, Sort } from "../../../table";
+import { Input } from "../../atoms/Input/Input";
+import { FilterChips } from "../../molecules/FilterChips/FilterChips";
+import { ROW_HEIGHT, Table } from "../Table/Table";
+import { listColumns } from "./columns";
+import "./ResourceList.css";
+
+type Props = {
+  /** The kind in the plural, as the sidebar names it. */
+  label: string;
+  columns: ServerColumn[];
+  /** The rows from `offset` of `total`. */
+  rows: Row[];
+  offset: number;
+  total: number;
+  loading?: boolean;
+  error?: string;
+  sort: Sort;
+  onSort: (sort: Sort) => void;
+  filter: Filter;
+  onFilter: (filter: Filter) => void;
+  /** Why the label selector is not valid. */
+  labelError?: string;
+  selectedKey?: string;
+  onSelect: (key: string) => void;
+  /** The rows the list shows next: the visible ones plus overscan. */
+  onRange: (offset: number, limit: number) => void;
+};
+
+// Rows rendered above and below the visible ones; the window moves in steps of STEP rows to ask Rust less often.
+const OVERSCAN = 20;
+const STEP = 10;
+
+/** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
+export function ResourceList(props: Props) {
+  const { label, columns, rows, offset, total, loading, error, sort, onSort, filter, onFilter, labelError, selectedKey, onSelect } = props;
+  const scroller = useRef<HTMLDivElement>(null);
+  const onRange = useRef(props.onRange);
+  onRange.current = props.onRange;
+  const labelErrorId = useId();
+
+  useEffect(() => {
+    const element = scroller.current!;
+    const report = () => {
+      const first = Math.floor(element.scrollTop / ROW_HEIGHT);
+      const start = Math.max(0, Math.floor(first / STEP) * STEP - OVERSCAN);
+      onRange.current(start, first - start + Math.ceil(element.clientHeight / ROW_HEIGHT) + STEP + OVERSCAN);
+    };
+    report();
+    element.addEventListener("scroll", report, { passive: true });
+    const resize = new ResizeObserver(report);
+    resize.observe(element);
+    return () => {
+      element.removeEventListener("scroll", report);
+      resize.disconnect();
+    };
+  }, []);
+
+  const shown = listColumns(columns, rows.some((row) => row.namespace));
+  const sortable = shown.filter((column) => column.sortable);
+  const filtered = !!(filter.text || filter.labels || filter.problems);
+
+  return (
+    <section className="rlist" aria-label={label}>
+      <div className="rlist-bar" data-region="list-toolbar">
+        <Input
+          type="search"
+          className="rlist-text"
+          aria-label={`Filter ${label}`}
+          placeholder="Filter by name, namespace or column"
+          value={filter.text ?? ""}
+          onChange={(e) => onFilter({ ...filter, text: e.target.value })}
+        />
+        <Input
+          className="rlist-labels"
+          aria-label="Label selector"
+          placeholder="app=web,tier!=db"
+          value={filter.labels ?? ""}
+          aria-invalid={!!labelError}
+          aria-describedby={labelError ? labelErrorId : undefined}
+          onChange={(e) => onFilter({ ...filter, labels: e.target.value })}
+        />
+        {columns.some((column) => column.name === "Status") && (
+          <FilterChips
+            label="Status"
+            options={[
+              { value: "all", label: "All" },
+              { value: "problems", label: "Problems", status: "fail" },
+            ]}
+            value={filter.problems ? "problems" : "all"}
+            onChange={(value) => onFilter({ ...filter, problems: value === "problems" })}
+          />
+        )}
+        {/* The headers sort with the mouse; this sorts with the keyboard and keeps the rows first in the list region. */}
+        {sortable.length > 0 && (
+          <select
+            className="rlist-sort"
+            aria-label="Sort by"
+            value={`${sort.column}:${!!sort.descending}`}
+            onChange={(e) => {
+              const [column, descending] = e.target.value.split(":");
+              onSort({ column, descending: descending === "true" });
+            }}
+          >
+            {sortable.flatMap(({ key }) => [
+              <option key={`${key}:false`} value={`${key}:false`}>
+                {key === "Status" ? "Status, problems first" : key}
+              </option>,
+              <option key={`${key}:true`} value={`${key}:true`}>
+                {key === "Status" ? "Status, healthy first" : `${key}, descending`}
+              </option>,
+            ])}
+          </select>
+        )}
+        <span className="rlist-count" aria-live="polite">
+          {loading ? "Loading" : `${total} ${label}`}
+        </span>
+      </div>
+      {labelError && (
+        <p id={labelErrorId} className="rlist-error" role="alert">
+          {labelError}
+        </p>
+      )}
+      {/* A failure after rows arrived keeps them on screen; the watch retries. */}
+      {error && rows.length > 0 && (
+        <p className="rlist-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div ref={scroller} className="rlist-rows" data-region="list">
+        <Table
+          label={label}
+          columns={shown}
+          rows={rows}
+          rowKey={(row) => row.key}
+          selectedKey={selectedKey}
+          onSelect={onSelect}
+          loading={loading}
+          error={rows.length > 0 ? undefined : error}
+          empty={filtered ? `No ${label} match the filters.` : `No ${label} in this cluster.`}
+          sort={{ key: sort.column, descending: sort.descending }}
+          onSort={(column) => onSort({ column, descending: column === sort.column && !sort.descending })}
+          offset={offset}
+          total={total}
+        />
+      </div>
+    </section>
+  );
+}

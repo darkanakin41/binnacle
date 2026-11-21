@@ -1,0 +1,192 @@
+import { useState } from "react";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fn, userEvent, waitFor } from "storybook/test";
+import type { Column, Row } from "../../../table";
+import { ResourceList } from "./ResourceList";
+
+// Sample data: the server's Table columns for pods, and rows as Rust sends them, problems first.
+const COLUMNS: Column[] = [
+  { name: "Name", type: "string", format: "name", priority: 0 },
+  { name: "Ready", type: "string", format: "", priority: 0 },
+  { name: "Status", type: "string", format: "", priority: 0 },
+  { name: "Restarts", type: "string", format: "", priority: 0 },
+  { name: "Age", type: "string", format: "", priority: 0 },
+  { name: "IP", type: "string", format: "", priority: 1 },
+];
+
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const pod = (namespace: string, name: string, ready: string, status: string, restarts: string, minutes: number): Row => ({
+  key: `${namespace}/${name}`,
+  namespace,
+  name,
+  created: ago(minutes),
+  cells: [name, ready, status, restarts, "", "10.42.0.7"],
+});
+
+const PODS: Row[] = [
+  pod("apps", "open-webui-6c8d9b7f4-q7m2x", "1/2", "CrashLoopBackOff", "14 (2m ago)", 3 * 1440),
+  pod("apps", "plex-transcode-5f7b8c9d6-hx4lp", "0/1", "Pending", "0", 6),
+  pod("apps", "paperless-ngx-7d9f6c5b8-2wq9z", "1/1", "Terminating", "0", 12 * 1440),
+  pod("argocd", "argocd-application-controller-0", "1/1", "Running", "0", 9 * 1440),
+  pod("monitoring", "grafana-6b7c8d9f5-h2j4k", "3/3", "Running", "0", 14 * 1440),
+];
+
+const meta = {
+  title: "Organisms/ResourceList",
+  component: ResourceList,
+  args: {
+    label: "Pods",
+    columns: COLUMNS,
+    rows: PODS,
+    offset: 0,
+    total: PODS.length,
+    sort: { column: "Status" },
+    onSort: fn(),
+    filter: {},
+    onFilter: fn(),
+    onSelect: fn(),
+    onRange: fn(),
+  },
+  render: function Render(args) {
+    const [sort, setSort] = useState(args.sort);
+    const [filter, setFilter] = useState(args.filter);
+    const [selected, setSelected] = useState(args.selectedKey);
+    return (
+      <ResourceList
+        {...args}
+        sort={sort}
+        onSort={(next) => {
+          setSort(next);
+          args.onSort(next);
+        }}
+        filter={filter}
+        onFilter={(next) => {
+          setFilter(next);
+          args.onFilter(next);
+        }}
+        selectedKey={selected}
+        onSelect={(key) => {
+          setSelected(key);
+          args.onSelect(key);
+        }}
+      />
+    );
+  },
+  decorators: [(Story) => <div style={{ height: 360 }}>{Story()}</div>],
+} satisfies Meta<typeof ResourceList>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Default: Story = {
+  play: async ({ canvas }) => {
+    const grid = canvas.getByRole("grid", { name: "Pods" });
+    await expect(grid).toHaveAttribute("aria-rowcount", "6");
+    await expect(canvas.getByRole("columnheader", { name: /Status/ })).toHaveAttribute("aria-sort", "ascending");
+    // The server's priority 1 columns are the `-o wide` ones, left out; the namespace joins after the name.
+    await expect(canvas.queryByRole("columnheader", { name: "IP" })).toBeNull();
+    await expect(canvas.getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
+      "Name",
+      "Namespace",
+      "Ready",
+      "Status ↑",
+      "Restarts",
+      "Age",
+    ]);
+    await expect(canvas.getByRole("row", { name: /plex-transcode/ })).toHaveTextContent("6m");
+    await expect(canvas.getByText("5 Pods")).toBeVisible();
+  },
+};
+
+export const Loading: Story = {
+  args: { columns: [], rows: [], total: 0, loading: true },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("grid")).toHaveAttribute("aria-busy", "true");
+    await expect(canvas.getByText("Loading")).toBeVisible();
+  },
+};
+
+export const Empty: Story = {
+  args: { rows: [], total: 0 },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("No Pods in this cluster.")).toBeVisible();
+  },
+};
+
+export const NoResults: Story = {
+  args: { rows: [], total: 0, filter: { text: "nginx" } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("searchbox", { name: "Filter Pods" })).toHaveValue("nginx");
+    await expect(canvas.getByText("No Pods match the filters.")).toBeVisible();
+  },
+};
+
+export const WithError: Story = {
+  args: { columns: [], rows: [], total: 0, error: 'pods is forbidden: User "dev" cannot list resource "pods" at the cluster scope' },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("alert")).toHaveTextContent("forbidden");
+  },
+};
+
+/** A watch failure after the rows arrived keeps them on screen. */
+export const ErrorAfterRows: Story = {
+  args: { error: "the API server did not answer in 10 s" },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("alert")).toHaveTextContent("did not answer");
+    await expect(canvas.getByRole("row", { name: /grafana/ })).toBeVisible();
+  },
+};
+
+export const Filters: Story = {
+  args: { labelError: 'unexpected "(" in the label selector' },
+  play: async ({ canvas, args }) => {
+    await userEvent.type(canvas.getByRole("searchbox", { name: "Filter Pods" }), "web");
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ text: "web" });
+    await userEvent.click(canvas.getByRole("button", { name: "Problems" }));
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ text: "web", problems: true });
+    const labels = canvas.getByRole("textbox", { name: "Label selector" });
+    await expect(labels).toHaveAttribute("aria-invalid", "true");
+    await expect(labels).toHaveAccessibleDescription('unexpected "(" in the label selector');
+  },
+};
+
+export const Sorting: Story = {
+  play: async ({ canvas, args }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Name" }));
+    await expect(args.onSort).toHaveBeenLastCalledWith({ column: "Name", descending: false });
+    await userEvent.click(canvas.getByRole("button", { name: "Name" }));
+    await expect(args.onSort).toHaveBeenLastCalledWith({ column: "Name", descending: true });
+    await expect(canvas.getByRole("columnheader", { name: "Name" })).toHaveAttribute("aria-sort", "descending");
+    await userEvent.selectOptions(canvas.getByRole("combobox", { name: "Sort by" }), "Status, problems first");
+    await expect(args.onSort).toHaveBeenLastCalledWith({ column: "Status", descending: false });
+  },
+};
+
+export const Keyboard: Story = {
+  play: async ({ canvas, args }) => {
+    canvas.getByRole("row", { name: /open-webui/ }).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    const pending = canvas.getByRole("row", { name: /plex-transcode/ });
+    await expect(pending).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onSelect).toHaveBeenCalledWith("apps/plex-transcode-5f7b8c9d6-hx4lp");
+    await expect(pending).toHaveAttribute("aria-selected", "true");
+  },
+};
+
+const MANY = Array.from({ length: 60 }, (_, i) => pod("load", `worker-${String(i).padStart(4, "0")}`, "1/1", "Running", "0", i));
+
+/** 5,000 pods: only the window Rust sent is rendered, and spacers stand in for the rest. */
+export const ManyRows: Story = {
+  args: { rows: MANY, total: 5000, sort: { column: "Name" } },
+  play: async ({ canvas, canvasElement, args }) => {
+    await expect(args.onRange).toHaveBeenCalledWith(0, expect.any(Number));
+    await expect(canvas.getAllByRole("row")).toHaveLength(61);
+    const row = canvas.getByRole("row", { name: /worker-0001/ });
+    // The spacers assume this height.
+    await expect(row.getBoundingClientRect().height).toBe(28);
+    const scroller = canvasElement.querySelector<HTMLElement>("[data-region=list]")!;
+    await expect(scroller.scrollHeight).toBeGreaterThan(5000 * 28);
+    scroller.scrollTop = 2000 * 28;
+    await waitFor(() => expect(args.onRange).toHaveBeenLastCalledWith(1980, expect.any(Number)));
+  },
+};

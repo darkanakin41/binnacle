@@ -1,5 +1,6 @@
 // The contract of the list views whose rows live in Rust, see src-tauri/src/table.rs.
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { ConnectError } from "./App";
 
 export type Column = { name: string; type: string; format: string; priority: number };
 
@@ -17,12 +18,18 @@ export type Filter = {
   // Equality-based label selector: `a=b,c!=d,e,!f`.
   labels?: string;
   column?: { name: string; values: string[] };
+  /** Only the rows whose Status is not a healthy one. */
+  problems?: boolean;
 };
 
-export function openTable(onUpdate: (update: Window) => void): Promise<number> {
-  const updates = new Channel<Window>();
+/** A watch failure leaves the rows as they are; the watch retries. */
+export type Failure = { error: ConnectError };
+
+/** Every `group`/`kind` object of `context`, in all namespaces. Rejects with a ConnectError. */
+export function openTable(context: string, group: string, kind: string, onUpdate: (update: Window | Failure) => void): Promise<number> {
+  const updates = new Channel<Window | Failure>();
   updates.onmessage = onUpdate;
-  return invoke("open_table", { updates });
+  return invoke("open_table", { context, group, kind, updates });
 }
 
 // `limit` is the visible rows plus overscan.

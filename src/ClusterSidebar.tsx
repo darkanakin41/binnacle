@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { Sidebar } from "./components/organisms/Sidebar/Sidebar";
-import type { ServedKind } from "./components/organisms/Sidebar/kinds";
+import { groupKinds, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
 import type { ConnectError } from "./App";
 import { DEFAULT_OPEN, DEFAULT_PINNED, type ClusterSettings } from "./clusters";
 
@@ -19,7 +19,15 @@ function stored(key: string, open: string[]): Layout {
 }
 
 /** The sidebar of a connected cluster; mount it with `key={context}` so each cluster keeps its own layout. */
-export function ClusterSidebar({ context, settings }: { context: string; settings?: ClusterSettings }) {
+export function ClusterSidebar({
+  context,
+  settings,
+  onOpen,
+}: {
+  context: string;
+  settings?: ClusterSettings;
+  onOpen: (kind: SidebarKind) => void;
+}) {
   const key = `binnacle.sidebar.${context}`;
   const [layout, setLayout] = useState(() => stored(key, settings?.open ?? DEFAULT_OPEN));
   const [kinds, setKinds] = useState<ServedKind[]>([]);
@@ -43,7 +51,11 @@ export function ClusterSidebar({ context, settings }: { context: string; setting
         rail={layout.rail}
         onToggleRail={() => setLayout((all) => ({ ...all, rail: !all.rail }))}
         currentId={current}
-        onSelect={setCurrent}
+        onSelect={(id) => {
+          setCurrent(id);
+          const kind = groupKinds(kinds).all.find((kind) => kind.id === id);
+          if (kind) onOpen(kind);
+        }}
       />
       {error && <p role="alert">{error}</p>}
     </>

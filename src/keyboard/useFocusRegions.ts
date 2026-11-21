@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { REGIONS, type Region } from "./keys";
 
-const FOCUSABLE = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+// Controls taken out of the Tab order, like the sort headers of a list, are not where a region starts either.
+const FOCUSABLE = ':is(button, input, select, textarea, a[href], [tabindex]):not([tabindex="-1"])';
 
 const regionOf = (element: EventTarget | null) =>
   element instanceof Element ? (element.closest("[data-region]")?.getAttribute("data-region") as Region | null) ?? undefined : undefined;

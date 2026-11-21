@@ -5,6 +5,7 @@ import { ClusterSidebar } from "./ClusterSidebar";
 import { SettingsView } from "./Settings";
 import { displayName, environmentOf, type AllClusterSettings, type ClusterSettings } from "./clusters";
 import { useHome } from "./useHome";
+import { KindList } from "./KindList";
 import { applyTheme, followSystem, storedTheme, THEMES } from "./theme/theme";
 import { Workspace, type SavedLayouts, type View } from "./components/organisms/Workspace/Workspace";
 import { KeyboardMap } from "./components/organisms/KeyboardMap/KeyboardMap";
@@ -40,7 +41,7 @@ export default function App() {
   const [palette, setPalette] = useState(false);
   // The resources opened from the palette, each a workspace view, and the one to show.
   const [opened, setOpened] = useState<Record<string, View>>({});
-  const [show, setShow] = useState<{ view: string }>();
+  const [show, setShow] = useState<{ view: string; title?: string }>();
   const region = useFocusRegions();
 
   useEffect(() => followSystem(theme), [theme]);
@@ -115,7 +116,14 @@ export default function App() {
     <div className={`app env-frame ${connected ? environmentOf(connected, clusterSettings?.[connected]) : "none"}`}>
       {contexts.length > 0 && <ClusterTabs contexts={contexts} settings={clusterSettings} current={connected} onSelect={setConnected} />}
       <div className="app-body">
-        {connected && <ClusterSidebar key={connected} context={connected} settings={clusterSettings?.[connected]} />}
+        {connected && (
+          <ClusterSidebar
+            key={connected}
+            context={connected}
+            settings={clusterSettings?.[connected]}
+            onOpen={(kind) => setShow({ view: `kind:${kind.id}`, title: kind.label })}
+          />
+        )}
         <main>
           <Button size="sm" className="settings-toggle" onClick={() => setSettings(!settings)}>
             {settings ? "Close settings" : "Settings"}
@@ -149,11 +157,16 @@ export default function App() {
                   views={{
                     clusters: {
                       title: "Home",
-                      content: home.home,
+                      content: <div data-region="list">{home.home}</div>,
                     },
                     ...opened,
                   }}
                   show={show}
+                  // A kind's list, `kind:<API group>/<Kind>`, needs the cluster the layout belongs to.
+                  render={(view, title) =>
+                    connected &&
+                    view.startsWith("kind:") && <KindList key={`${connected} ${view}`} context={connected} kind={view.slice(5)} label={title} />
+                  }
                 />
               )}
             </>

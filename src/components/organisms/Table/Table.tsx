@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import "./Table.css";
 
 export type Column<T> = {
@@ -10,7 +10,11 @@ export type Column<T> = {
   render: (row: T) => ReactNode;
   /** The cell is a resource name, shown in the mono font. */
   name?: boolean;
+  /** The header sorts by this column when the table has `onSort`. */
+  sortable?: boolean;
 };
+
+export type TableSort = { key: string; descending?: boolean };
 
 type Props<T> = {
   label: string;
@@ -22,27 +26,63 @@ type Props<T> = {
   loading?: boolean;
   error?: ReactNode;
   empty: ReactNode;
+  sort?: TableSort;
+  onSort?: (key: string) => void;
+  /**
+   * A virtual table: `rows` are the rows from `offset` of `total`, and spacers of ROW_HEIGHT stand in for the others.
+   * Its parent element scrolls it.
+   */
+  offset?: number;
+  total?: number;
 };
 
 const SKELETON_ROWS = 5;
+/** The height of a row; a virtual table sets `--row` to it, so the spacers match the rows. */
+export const ROW_HEIGHT = 28;
 
 // Arrow keys move a row cursor and Enter or Space selects, as in the prototypes' keyboard model.
-export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, loading, error, empty }: Props<T>) {
+export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, loading, error, empty, sort, onSort, offset = 0, total }: Props<T>) {
   const body = useRef<HTMLTableSectionElement>(null);
   const [cursor, setCursor] = useState(0);
+  // A row the keyboard moved to before its window arrived; it takes the focus once rendered.
+  const pending = useRef<number>(undefined);
+  const count = total ?? rows.length;
+  const rowAt = (index: number) => body.current?.querySelector<HTMLElement>(`tr[aria-rowindex="${index + 2}"]`);
 
-  function onKeyDown(e: KeyboardEvent<HTMLTableRowElement>, i: number) {
-    const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: rows.length - 1 }[e.key];
+  useEffect(() => {
+    if (pending.current === undefined) return;
+    const row = rowAt(pending.current);
+    if (row) {
+      pending.current = undefined;
+      row.focus();
+    }
+  });
+
+  function onKeyDown(e: KeyboardEvent<HTMLTableRowElement>, at: number, key: string) {
+    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: count - 1 }[e.key];
     if (next !== undefined) {
       e.preventDefault();
-      const to = Math.max(0, Math.min(rows.length - 1, next));
+      const to = Math.max(0, Math.min(count - 1, next));
       setCursor(to);
-      body.current?.rows[to]?.focus();
+      const row = rowAt(to);
+      if (row) row.focus();
+      else {
+        pending.current = to;
+        const scroller = body.current?.closest("table")?.parentElement;
+        if (scroller) scroller.scrollTop = to * ROW_HEIGHT;
+      }
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      onSelect(rowKey(rows[i]));
+      onSelect(key);
     }
   }
+
+  const spacer = (key: string, rowCount: number) =>
+    rowCount > 0 && (
+      <tr key={key} aria-hidden="true">
+        <td colSpan={columns.length} style={{ height: rowCount * ROW_HEIGHT }} />
+      </tr>
+    );
 
   const message = (content: ReactNode, role?: "alert") => (
     <tr>
@@ -53,19 +93,42 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
   );
 
   return (
-    <table className="grid" role="grid" aria-label={label} aria-busy={loading || undefined}>
+    <table
+      className="grid"
+      role="grid"
+      aria-label={label}
+      aria-busy={loading || undefined}
+      aria-rowcount={total === undefined ? undefined : total + 1}
+      style={total === undefined ? undefined : ({ "--row": `${ROW_HEIGHT}px` } as CSSProperties)}
+    >
       <colgroup>
         {columns.map((c) => (
           <col key={c.key} style={c.width ? { width: c.width } : undefined} />
         ))}
       </colgroup>
       <thead>
-        <tr>
-          {columns.map((c) => (
-            <th key={c.key} scope="col" className={c.numeric ? "num" : undefined}>
-              {c.header}
-            </th>
-          ))}
+        <tr aria-rowindex={1}>
+          {columns.map((c) => {
+            const sorted = sort?.key === c.key;
+            return (
+              <th
+                key={c.key}
+                scope="col"
+                className={c.numeric ? "num" : undefined}
+                aria-sort={sorted ? (sort.descending ? "descending" : "ascending") : undefined}
+              >
+                {onSort && c.sortable ? (
+                  // Out of the Tab order, so the list region starts on the rows; offer the keyboard another sort control.
+                  <button type="button" className="sort" tabIndex={-1} onClick={() => onSort(c.key)}>
+                    {c.header}
+                    {sorted && <span aria-hidden="true">{sort.descending ? " \u2193" : " \u2191"}</span>}
+                  </button>
+                ) : (
+                  c.header
+                )}
+              </th>
+            );
+          })}
         </tr>
       </thead>
       <tbody ref={body}>
@@ -83,27 +146,35 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
             ? message(error, "alert")
             : rows.length === 0
               ? message(empty)
-              : rows.map((row, i) => {
-                  const key = rowKey(row);
-                  return (
-                    <tr
-                      key={key}
-                      tabIndex={i === Math.min(cursor, rows.length - 1) ? 0 : -1}
-                      aria-selected={key === selectedKey}
-                      onClick={() => {
-                        setCursor(i);
-                        onSelect(key);
-                      }}
-                      onKeyDown={(e) => onKeyDown(e, i)}
-                    >
-                      {columns.map((c) => (
-                        <td key={c.key} className={[c.numeric && "num", c.name && "name"].filter(Boolean).join(" ") || undefined}>
-                          {c.render(row)}
-                        </td>
-                      ))}
-                    </tr>
-                  );
-                })}
+              : [
+                  spacer("before", offset),
+                  ...rows.map((row, i) => {
+                    const key = rowKey(row);
+                    const at = offset + i;
+                    // The cursor row takes the Tab stop; the first rendered one when the cursor is out of the window.
+                    const stop = cursor >= offset && cursor < offset + rows.length ? cursor : offset;
+                    return (
+                      <tr
+                        key={key}
+                        aria-rowindex={at + 2}
+                        tabIndex={at === Math.min(stop, count - 1) ? 0 : -1}
+                        aria-selected={key === selectedKey}
+                        onClick={() => {
+                          setCursor(at);
+                          onSelect(key);
+                        }}
+                        onKeyDown={(e) => onKeyDown(e, at, key)}
+                      >
+                        {columns.map((c) => (
+                          <td key={c.key} className={[c.numeric && "num", c.name && "name"].filter(Boolean).join(" ") || undefined}>
+                            {c.render(row)}
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  }),
+                  spacer("after", count - offset - rows.length),
+                ]}
       </tbody>
     </table>
   );

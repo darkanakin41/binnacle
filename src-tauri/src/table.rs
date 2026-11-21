@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use binnacle_kube::store::{Filter, Sent, Sort, TableStore};
+use binnacle_kube::{ConnectError, Update, WatchManager};
+use tauri::async_runtime::JoinHandle;
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
 use tauri::{AppHandle, Manager, State};
 
@@ -15,8 +17,10 @@ struct View {
     store: TableStore,
     sent: Sent,
     flushed_rev: u64,
-    /// Serialized `Window`s, written straight from the borrowed rows.
+    /// Serialized `Window`s, written straight from the borrowed rows, or `{"error": ConnectError}`.
     updates: Channel<InvokeResponseBody>,
+    /// Feeds the store from the watch; closing the view stops it, which leaves the watch.
+    feed: Option<JoinHandle<()>>,
 }
 
 #[derive(Default)]
@@ -35,6 +39,19 @@ impl TableViews {
             .is_some()
     }
 
+    /// Applies an update of the view's watch, and sends a failure to the webview. Returns false once the view is closed.
+    fn apply(&self, view: u32, update: Update) -> bool {
+        let mut views = self.views.lock().unwrap();
+        let Some(view) = views.get_mut(&view) else {
+            return false;
+        };
+        if let Err(error) = view.store.apply_update(update) {
+            let json = serde_json::json!({ "error": error }).to_string();
+            let _ = view.updates.send(json.into());
+        }
+        true
+    }
+
     fn open(&self, updates: Channel<InvokeResponseBody>) -> u32 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let view = View {
@@ -42,9 +59,17 @@ impl TableViews {
             sent: Sent::default(),
             flushed_rev: 0,
             updates,
+            feed: None,
         };
         self.views.lock().unwrap().insert(id, view);
         id
+    }
+
+    fn set_feed(&self, view: u32, feed: JoinHandle<()>) {
+        match self.views.lock().unwrap().get_mut(&view) {
+            Some(view) => view.feed = Some(feed),
+            None => feed.abort(),
+        }
     }
 
     fn flush(&self) {
@@ -71,10 +96,37 @@ pub fn flush_every_batch(app: AppHandle) {
     });
 }
 
-/// Opens an empty view; its rows come from `with_store`, and its changes go to `updates`.
+/// Opens a view of every `group`/`kind` object of `context`, in all namespaces, fed by the shared watch of the kind.
+/// Its changes go to `updates`.
 #[tauri::command]
-pub fn open_table(views: State<TableViews>, updates: Channel<InvokeResponseBody>) -> u32 {
-    views.open(updates)
+pub async fn open_table(
+    app: AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    group: String,
+    kind: String,
+    updates: Channel<InvokeResponseBody>,
+) -> Result<u32, ConnectError> {
+    let kinds = watches.kinds(&context).await?;
+    let served = kinds
+        .iter()
+        .find(|served| served.resource.group == group && served.resource.kind == kind)
+        .ok_or_else(|| ConnectError::Failed {
+            message: format!("{context} does not serve {kind} in the API group \"{group}\""),
+        })?;
+    let mut watch = watches.subscribe(&context, &served.resource, None).await?;
+    let views = app.state::<TableViews>();
+    let id = views.open(updates);
+    let feeder = app.clone();
+    let feed = tauri::async_runtime::spawn(async move {
+        while let Some(update) = watch.updates.recv().await {
+            if !feeder.state::<TableViews>().apply(id, update) {
+                break;
+            }
+        }
+    });
+    views.set_feed(id, feed);
+    Ok(id)
 }
 
 /// The rows from `offset`, at most `limit` of them (the visible ones plus overscan), after sorting and filtering.
@@ -101,7 +153,10 @@ pub fn table_window(
 
 #[tauri::command]
 pub fn close_table(views: State<TableViews>, view: u32) {
-    views.views.lock().unwrap().remove(&view);
+    let closed = views.views.lock().unwrap().remove(&view);
+    if let Some(feed) = closed.and_then(|view| view.feed) {
+        feed.abort();
+    }
 }
 
 #[cfg(test)]

@@ -30,7 +30,11 @@ export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
     { keys: ["Ctrl", "B"], label: "Collapse" },
     { keys: ["Esc"], label: "Back to the list" },
   ],
-  list: [{ keys: ["Alt", "1-9"], label: "Layout" }],
+  list: [
+    { keys: ["Up", "Down"], label: "Move" },
+    { keys: ["Enter"], label: "Select" },
+    { keys: ["Alt", "1-9"], label: "Layout" },
+  ],
 };
 
 /** Only the keys the app handles today; add a key here when its handler lands. */
@@ -62,6 +66,14 @@ export const KEYMAP: ShortcutGroup[] = [
       { keys: ["ns:"], label: "Before a namespace: search only that namespace" },
       { keys: [">"], label: "First: run a command" },
       { keys: ["Up", "Down"], label: "Move through the results" },
+    ],
+  },
+  {
+    title: "Resource list",
+    shortcuts: [
+      { keys: ["Up", "Down"], label: "Move the row cursor" },
+      { keys: ["Home", "End"], label: "First or last row" },
+      { keys: ["Enter"], label: "Select the row" },
     ],
   },
   {

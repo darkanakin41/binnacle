@@ -26,11 +26,13 @@ type Props = {
   views: Record<string, View>;
   saved: SavedLayouts;
   onSave: (saved: SavedLayouts) => void;
-  /** Shows the tab of this view, and opens one if none is open. A new object asks again. */
-  show?: { view: string };
+  /** Shows the tab of this view, and opens one if none is open, titled `title` or after `views`. A new object asks again. */
+  show?: { view: string; title?: string };
+  /** Renders the views that are not in `views`, such as the ones `show` opens, with the title they opened with. */
+  render?: (view: string, title: string) => ReactNode;
 };
 
-type ViewParams = { view: string };
+type ViewParams = { view: string; title?: string };
 
 const THEME: DockviewTheme = { name: "binnacle", className: "dockview-theme-binnacle", gap: 4 };
 const FIRST_LAYOUT: ClusterLayouts = { active: 0, layouts: [{ name: "Default", layout: null }] };
@@ -39,17 +41,18 @@ const FIRST_LAYOUT: ClusterLayouts = { active: 0, layouts: [{ name: "Default", l
 const shown = new WeakSet<object>();
 
 // Panels render inside DockviewReact's tree, so they read the current views without dockview re-creating them.
-const ViewsContext = createContext<Record<string, View>>({});
+const ViewsContext = createContext<Pick<Props, "views" | "render">>({ views: {} });
 
 function ViewPanel({ params }: IDockviewPanelProps<ViewParams>) {
-  return <div className="ws-view">{useContext(ViewsContext)[params.view]?.content}</div>;
+  const { views, render } = useContext(ViewsContext);
+  return <div className="ws-view">{views[params.view]?.content ?? render?.(params.view, params.title ?? params.view)}</div>;
 }
 
 function openView(api: DockviewApi, view: string, title: string, position?: Parameters<DockviewApi["addPanel"]>[0]["position"]) {
   let n = 1;
   while (api.getPanel(`${view}-${n}`)) n++;
   // Dockview names each pane after its active tab, so copies get a number to keep the names apart.
-  api.addPanel({ id: `${view}-${n}`, component: "view", params: { view }, title: n > 1 ? `${title} ${n}` : title, position });
+  api.addPanel({ id: `${view}-${n}`, component: "view", params: { view, title }, title: n > 1 ? `${title} ${n}` : title, position });
 }
 
 // Without a nested close button, which screen readers cannot reach inside a tab; Delete closes the focused tab.
@@ -75,16 +78,16 @@ function Tab({ api }: IDockviewPanelHeaderProps) {
 }
 
 function SplitRight({ containerApi, activePanel, group }: IDockviewHeaderActionsProps) {
-  const views = useContext(ViewsContext);
+  const { views } = useContext(ViewsContext);
   if (!activePanel) return null;
-  const { view } = activePanel.params as ViewParams;
+  const { view, title } = activePanel.params as ViewParams;
   return (
     <button
       type="button"
       className="ws-action"
       aria-label="Split right"
       title="Split right"
-      onClick={() => openView(containerApi, view, views[view]?.title ?? view, { referenceGroup: group, direction: "right" })}
+      onClick={() => openView(containerApi, view, title ?? views[view]?.title ?? view, { referenceGroup: group, direction: "right" })}
     >
       <svg className="ico sm" viewBox="0 0 16 16" aria-hidden="true">
         <rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
@@ -94,7 +97,7 @@ function SplitRight({ containerApi, activePanel, group }: IDockviewHeaderActions
   );
 }
 
-export function Workspace({ cluster, views, saved, onSave, show }: Props) {
+export function Workspace({ cluster, views, saved, onSave, show, render }: Props) {
   const [api, setApi] = useState<DockviewApi>();
   const [all, setAll] = useState(saved);
   const [naming, setNaming] = useState(false);
@@ -151,7 +154,7 @@ export function Workspace({ cluster, views, saved, onSave, show }: Props) {
     shown.add(show);
     const open = api.panels.find((panel) => (panel.params as ViewParams | undefined)?.view === show.view);
     if (open) open.api.setActive();
-    else openView(api, show.view, live.current.views[show.view]?.title ?? show.view);
+    else openView(api, show.view, show.title ?? live.current.views[show.view]?.title ?? show.view);
   }, [api, show]);
 
   useEffect(() => {
@@ -171,9 +174,8 @@ export function Workspace({ cluster, views, saved, onSave, show }: Props) {
     select(current.layouts.length, [...current.layouts, { name, layout: api.toJSON() }]);
   };
 
-  // The list focus region until the resource list (#16) opens in a pane.
   return (
-    <div className="ws" data-region="list">
+    <div className="ws">
       <div className="ws-bar">
         <button
           type="button"
@@ -224,7 +226,7 @@ export function Workspace({ cluster, views, saved, onSave, show }: Props) {
           </button>
         </div>
       </div>
-      <ViewsContext.Provider value={views}>
+      <ViewsContext.Provider value={{ views, render }}>
         <DockviewReact
           className="ws-dock"
           theme={THEME}

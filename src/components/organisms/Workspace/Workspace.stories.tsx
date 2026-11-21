@@ -100,3 +100,16 @@ export const Layouts: Story = {
     });
   },
 };
+
+/** A view shown by id and title, like a kind's list from the sidebar, renders through `render`. */
+export const RendersAView: Story = {
+  args: {
+    show: { view: "kind:/Pod", title: "Pods" },
+    render: (view, title) => <p style={{ padding: 16 }}>{`${title} from ${view}`}</p>,
+  },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByText("Pods from kind:/Pod")).toBeVisible();
+    // The first view of the new layout, then the opened one.
+    await expect([...canvasElement.querySelectorAll(".dv-tab")].map((tab) => tab.textContent)).toEqual(["Pods", "Pods"]);
+  },
+};

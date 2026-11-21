@@ -88,3 +88,14 @@ table.grid {
   text-align: center;
   white-space: normal;
 }
+
+.grid th .sort {
+  font: inherit;
+  color: inherit;
+  height: 100%;
+}
+
+.grid th .sort:hover,
+.grid th[aria-sort] {
+  color: var(--fg);
+}

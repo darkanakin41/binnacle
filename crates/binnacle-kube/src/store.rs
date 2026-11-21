@@ -9,6 +9,8 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::{ConnectError, Update};
+
 /// A list page or a watch event as the API server sends it. Deserializing into it skips managedFields
 /// and the rest of the metadata without allocating them.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -102,6 +104,8 @@ pub struct Filter {
     pub labels: String,
     /// The cell of this column equals one of the values, e.g. a Status column.
     pub column: Option<ColumnFilter>,
+    /// Only the rows whose Status cell is not a healthy one, see `healthy`.
+    pub problems: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -156,6 +160,7 @@ pub struct TableStore {
     /// The indexes of the columns that `sort` and `filter` name, resolved once per rebuild.
     sort_index: Option<usize>,
     filter_index: Option<usize>,
+    status_index: Option<usize>,
     rev: u64,
 }
 
@@ -191,6 +196,28 @@ impl TableStore {
             }
             WatchEvent::Bookmark(_) | WatchEvent::Error(_) => {}
         }
+    }
+
+    /// Applies what a watch sends. A failed list or watch leaves the rows as they are and returns its error.
+    pub fn apply_update(&mut self, update: Update) -> Result<(), ConnectError> {
+        match update {
+            Update::Page(page) => self.apply_page(serde_json::from_value(page)?),
+            Update::Event(event) => {
+                self.apply_event(serde_json::from_value(serde_json::to_value(event)?)?)
+            }
+            Update::Relisted => self.clear(),
+            Update::Failed(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    /// Drops every row and keeps the columns and the query, for a watch that lists again.
+    pub fn clear(&mut self) {
+        self.rows.clear();
+        self.free.clear();
+        self.ids.clear();
+        self.view.clear();
+        self.rev += 1;
     }
 
     fn apply_rows(&mut self, table: Table) {
@@ -324,6 +351,7 @@ impl TableStore {
             .as_ref()
             .and_then(|wanted| column(&wanted.name));
         (self.sort_index, self.filter_index) = (sort_index, filter_index);
+        self.status_index = column("Status");
         let mut view: Vec<u32> = (0..self.rows.len() as u32)
             .filter(|&slot| matches!(&self.rows[slot as usize], Some(row) if self.matches(row)))
             .collect();
@@ -366,6 +394,11 @@ impl TableStore {
     fn matches(&self, row: &Row) -> bool {
         let filter = &self.filter;
         (filter.namespaces.is_empty() || filter.namespaces.contains(&row.namespace))
+            && (!filter.problems
+                || self
+                    .status_index
+                    .and_then(|index| row.cells.get(index)?.as_str())
+                    .is_some_and(|status| !healthy(status)))
             && self.labels.iter().all(|label| label.matches(&row.labels))
             && filter.column.as_ref().is_none_or(|wanted| {
                 self.filter_index
@@ -409,6 +442,11 @@ fn sort_key<'a>(row: &'a Row, column: &Column, index: usize) -> Option<SortKey<'
     if column.name == "Age" {
         return (!row.created.is_empty()).then_some(SortKey::Text(&row.created));
     }
+    // Problems first: ascending puts every unhealthy status before the healthy ones, by namespace and name.
+    if column.name == "Status" {
+        let status = row.cells.get(index)?.as_str()?;
+        return Some(SortKey::Number(healthy(status) as u8 as f64));
+    }
     match row.cells.get(index)? {
         Value::Number(number) => number.as_f64().map(SortKey::Number),
         Value::Bool(flag) => Some(SortKey::Number(*flag as u8 as f64)),
@@ -420,6 +458,15 @@ fn sort_key<'a>(row: &'a Row, column: &Column, index: usize) -> Option<SortKey<'
         },
         _ => None,
     }
+}
+
+/// The Status cells of the built-in kinds that need no attention. src/components/organisms/ResourceList keeps the
+/// same list to draw the status icons.
+fn healthy(status: &str) -> bool {
+    matches!(
+        status,
+        "Running" | "Completed" | "Succeeded" | "Active" | "Bound" | "Available" | "Ready"
+    )
 }
 
 /// Seconds in a Kubernetes human duration such as `2y10d`, `5h30m` or `45s`.
@@ -773,6 +820,50 @@ mod tests {
             store
                 .set_query(Sort::default(), labels("app in (a)"))
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn sorts_problems_first_and_filters_them() {
+        let mut store = store(vec![
+            pod("a", "web", "Running", 0, ""),
+            pod("b", "api", "CrashLoopBackOff", 3, ""),
+            pod("a", "job", "Completed", 0, ""),
+            pod("a", "db", "Pending", 0, ""),
+        ]);
+        store
+            .set_query(sorted("Status", false), Filter::default())
+            .unwrap();
+        assert_eq!(names(&store), ["a/db", "b/api", "a/job", "a/web"]);
+
+        let problems = Filter {
+            problems: true,
+            ..Filter::default()
+        };
+        store.set_query(sorted("Status", false), problems).unwrap();
+        assert_eq!(names(&store), ["a/db", "b/api"]);
+    }
+
+    #[test]
+    fn applies_the_updates_of_a_watch() {
+        let mut store = TableStore::default();
+        let page = json!({
+            "columnDefinitions": [{ "name": "Name", "type": "string" }],
+            "rows": [pod("a", "web", "Running", 0, "")],
+        });
+        store.apply_update(Update::Page(page)).unwrap();
+        let added = WatchEvent::Added(json!({ "rows": [pod("a", "db", "Running", 0, "")] }));
+        store.apply_update(Update::Event(added)).unwrap();
+        assert_eq!(names(&store), ["a/db", "a/web"]);
+
+        store.apply_update(Update::Relisted).unwrap();
+        assert_eq!((names(&store).len(), store.columns.len()), (0, 1));
+        let failed = ConnectError::Failed {
+            message: "forbidden".into(),
+        };
+        assert_eq!(
+            store.apply_update(Update::Failed(failed.clone())),
+            Err(failed)
         );
     }
 

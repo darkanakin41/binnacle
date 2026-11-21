@@ -36,10 +36,11 @@ async function pressUntil(move, accessibleText) {
 }
 
 test("resets the layout and connects the cluster", async () => {
+  // Home is the list region until a kind's list opens.
   await press(Key.F6);
   assert.equal(await region(), "list");
-  // Start from one pane whatever an earlier run saved.
-  await pressUntil(() => press(Key.TAB), "Layout Default");
+  // Start from one pane whatever an earlier run saved; the layout menu comes before the panes.
+  await pressUntil(() => pressShift(Key.TAB), "Layout Default");
   await press(Key.ENTER);
   await pressUntil(() => press(Key.TAB), "Reset to default");
   await press(Key.ENTER);
@@ -65,14 +66,34 @@ test("moves to the sidebar with F6 and picks a kind", async () => {
   assert.equal(await current.getAttribute("textContent"), "Deployments");
 });
 
-// #16 adds here: the list of the kind opens, and the arrow keys move through its rows.
+const rowIndex = async () => (await focused()).getAttribute("aria-rowindex");
+
+test("opens the list of the kind and moves through its rows", async () => {
+  await driver.wait(until.elementLocated(By.css('[role="grid"][aria-label="Deployments"] tr[aria-rowindex="3"]')), 30_000);
+  for (let i = 0; i < 8 && (await region()) !== "list"; i++) await press(Key.F6);
+  assert.equal(await region(), "list");
+  assert.equal(await rowIndex(), "2", "the first row has the focus");
+
+  await press(Key.ARROW_DOWN);
+  assert.equal(await rowIndex(), "3");
+  await press(Key.ARROW_UP);
+  assert.equal(await rowIndex(), "2");
+  // No detail pane yet (#19): Enter selects the row.
+  await press(Key.ENTER);
+  assert.equal(await (await focused()).getAttribute("aria-selected"), "true");
+});
 
 test("returns to the list with Esc and splits the pane", async () => {
   await press(Key.ESCAPE);
   assert.equal(await region(), "list");
-  await pressUntil(() => press(Key.TAB), "Split right");
+  // The pane's actions come before its toolbar and rows.
+  await pressUntil(() => pressShift(Key.TAB), "Split right");
   await press(Key.ENTER);
   await driver.wait(panes(2), 10_000, "two panes after the split");
+  await press(Key.ESCAPE);
+  assert.equal(await region(), "list");
+  await pressShift(Key.F6);
+  assert.equal(await region(), "list-toolbar");
   await pressShift(Key.F6);
   assert.equal(await region(), "sidebar");
 });
