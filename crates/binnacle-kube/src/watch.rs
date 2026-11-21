@@ -1,6 +1,7 @@
 //! One client and one discovery cache per context, and one shared watch per (context, kind, namespace).
 //! Watches list and stream rows in the Table format (`includeObject=Metadata`), which the views' row stores read.
-use std::collections::HashMap;
+//! Core events come with their whole object, which names the object they are about, and are capped.
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,7 @@ use kube::{Client, Error};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use crate::store::event_last_seen;
 use crate::{ConnectError, ConnectionOverride, client};
 
 const ACCEPT_TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1,application/json";
@@ -29,6 +31,8 @@ pub struct WatchSettings {
     pub page_size: u32,
     /// How long the kinds of a context are reused before discovery runs again.
     pub discovery_refresh: Duration,
+    /// The events a watch keeps, the ones that happened last; a busy cluster sends events without end.
+    pub max_events: usize,
 }
 
 impl Default for WatchSettings {
@@ -37,6 +41,7 @@ impl Default for WatchSettings {
             linger: Duration::from_secs(30),
             page_size: 500,
             discovery_refresh: Duration::from_secs(300),
+            max_events: 2000,
         }
     }
 }
@@ -108,6 +113,9 @@ struct Rows {
     columns: Option<Value>,
     rows: HashMap<String, Value>,
     subscribers: Vec<mpsc::UnboundedSender<Update>>,
+    /// Events only: the most rows kept, and the keys by when the row last happened, the oldest first.
+    cap: Option<usize>,
+    by_time: BTreeSet<(String, String)>,
 }
 
 impl WatchManager {
@@ -220,10 +228,17 @@ impl WatchManager {
         let (sender, updates) = mpsc::unbounded_channel();
         let mut watches = self.inner.watches.lock().unwrap();
         let watch = watches.entry(key.clone()).or_insert_with(|| {
-            let rows = Arc::new(Mutex::new(Rows::default()));
+            let events = resource.group.is_empty() && resource.kind == "Event";
+            let rows = Arc::new(Mutex::new(Rows {
+                cap: events.then_some(self.inner.settings.max_events),
+                ..Rows::default()
+            }));
             let path = DynamicObject::url_path(resource, namespace);
-            let page_size = self.inner.settings.page_size;
-            let task = tokio::spawn(run(client, path, page_size, rows.clone()));
+            let query = Query {
+                page_size: self.inner.settings.page_size,
+                include: if events { "Object" } else { "Metadata" },
+            };
+            let task = tokio::spawn(run(client, path, query, rows.clone()));
             Watch {
                 views: 0,
                 leaves: 0,
@@ -315,7 +330,46 @@ impl Rows {
             if let Some(meta) = row["object"]["metadata"].as_object_mut() {
                 meta.remove("managedFields");
             }
-            self.rows.insert(row_key(row), row.clone());
+            let key = row_key(row);
+            self.remove(&key);
+            if self.cap.is_some() {
+                self.by_time
+                    .insert((event_last_seen(&row["object"]), key.clone()));
+            }
+            self.rows.insert(key, row.clone());
+        }
+    }
+
+    fn remove(&mut self, key: &str) {
+        if let Some(row) = self.rows.remove(key)
+            && self.cap.is_some()
+        {
+            self.by_time
+                .remove(&(event_last_seen(&row["object"]), key.to_owned()));
+        }
+    }
+
+    fn clear(&mut self) {
+        self.rows.clear();
+        self.by_time.clear();
+    }
+
+    /// Drops the rows that happened first while there are more than the cap, as deleted rows for the views.
+    fn evict(&mut self) {
+        let Some(cap) = self.cap else {
+            return;
+        };
+        let mut evicted = Vec::new();
+        while self.rows.len() > cap {
+            let (_, key) = self
+                .by_time
+                .pop_first()
+                .expect("a capped row is in by_time");
+            evicted.extend(self.rows.remove(&key));
+        }
+        if !evicted.is_empty() {
+            let table = json!({ "kind": "Table", "apiVersion": "meta.k8s.io/v1", "metadata": {}, "rows": evicted });
+            self.send(Update::Event(WatchEvent::Deleted(table)));
         }
     }
 }
@@ -344,17 +398,25 @@ fn expired(error: &Error) -> bool {
     matches!(error, Error::Api(status) if status.code == 410)
 }
 
+/// How a watch asks for its rows.
+#[derive(Clone, Copy)]
+struct Query {
+    page_size: u32,
+    /// `includeObject`: Metadata, or Object for the rows whose view reads more.
+    include: &'static str,
+}
+
 /// Lists once, then watches from the last resourceVersion until aborted. It lists again only when that version
 /// expired.
-async fn run(client: Client, path: String, page_size: u32, rows: Arc<Mutex<Rows>>) {
+async fn run(client: Client, path: String, query: Query, rows: Arc<Mutex<Rows>>) {
     let mut version: Option<String> = None;
     let mut retry_delay = Duration::from_secs(1);
     loop {
         let result = match version.as_mut() {
-            None => list(&client, &path, page_size, &rows).await.map(|listed| {
+            None => list(&client, &path, query, &rows).await.map(|listed| {
                 version = Some(listed);
             }),
-            Some(current) => watch(&client, &path, current, &rows).await,
+            Some(current) => watch(&client, &path, query.include, current, &rows).await,
         };
         match result {
             Ok(()) => retry_delay = Duration::from_secs(1),
@@ -368,22 +430,23 @@ async fn run(client: Client, path: String, page_size: u32, rows: Arc<Mutex<Rows>
     }
 }
 
-/// Lists in pages of `page_size` rows and returns the resourceVersion of the list.
+/// Lists in pages and returns the resourceVersion of the list.
 async fn list(
     client: &Client,
     path: &str,
-    page_size: u32,
+    query: Query,
     rows: &Mutex<Rows>,
 ) -> Result<String, Error> {
+    let Query { page_size, include } = query;
     let mut next = String::new();
     let mut first = true;
     loop {
-        let uri = format!("{path}?limit={page_size}&includeObject=Metadata&continue={next}");
+        let uri = format!("{path}?limit={page_size}&includeObject={include}&continue={next}");
         let mut page: Value = client.request(table_request(&uri)).await?;
         let mut rows = rows.lock().unwrap();
         if first {
             if rows.columns.is_some() {
-                rows.rows.clear();
+                rows.clear();
                 rows.send(Update::Relisted);
             }
             rows.columns = Some(page["columnDefinitions"].clone());
@@ -399,6 +462,7 @@ async fn list(
             .unwrap_or_default()
             .to_owned();
         rows.send(Update::Page(page));
+        rows.evict();
         if next.is_empty() {
             return Ok(version);
         }
@@ -410,11 +474,12 @@ async fn list(
 async fn watch(
     client: &Client,
     path: &str,
+    include: &str,
     version: &mut String,
     rows: &Mutex<Rows>,
 ) -> Result<(), Error> {
     let uri = format!(
-        "{path}?watch=true&allowWatchBookmarks=true&includeObject=Metadata&timeoutSeconds={WATCH_TIMEOUT_SECONDS}&resourceVersion={version}"
+        "{path}?watch=true&allowWatchBookmarks=true&includeObject={include}&timeoutSeconds={WATCH_TIMEOUT_SECONDS}&resourceVersion={version}"
     );
     let events = client.request_events::<Value>(table_request(&uri)).await?;
     let mut events = std::pin::pin!(events);
@@ -437,7 +502,7 @@ async fn watch(
             }
             WatchEvent::Deleted(table) => {
                 for row in table["rows"].as_array().into_iter().flatten() {
-                    rows.rows.remove(&row_key(row));
+                    rows.remove(&row_key(row));
                 }
                 WatchEvent::Deleted(table)
             }
@@ -448,6 +513,7 @@ async fn watch(
             set_version(version, table);
         }
         rows.send(Update::Event(event));
+        rows.evict();
     }
     Ok(())
 }
@@ -495,5 +561,46 @@ users:
         );
 
         assert!(manager.client("lab").await.is_err());
+    }
+
+    #[test]
+    fn keeps_the_events_that_happened_last_and_deletes_the_others_from_the_views() {
+        let (sender, mut updates) = mpsc::unbounded_channel();
+        let mut rows = Rows {
+            cap: Some(2),
+            subscribers: vec![sender],
+            ..Rows::default()
+        };
+        let event = |uid: &str, last: &str| json!({ "object": { "metadata": { "uid": uid }, "lastTimestamp": last } });
+        let mut page = json!({ "rows": [
+            event("b", "2026-01-02T00:00:00Z"),
+            event("a", "2026-01-01T00:00:00Z"),
+            event("c", "2026-01-03T00:00:00Z"),
+        ] });
+        rows.upsert(&mut page);
+        rows.evict();
+        // A repeat makes the oldest event the newest one.
+        rows.upsert(&mut json!({ "rows": [event("b", "2026-01-05T00:00:00Z")] }));
+        rows.upsert(&mut json!({ "rows": [event("d", "2026-01-04T00:00:00Z")] }));
+        rows.evict();
+
+        let mut kept: Vec<_> = rows.rows.keys().cloned().collect();
+        kept.sort();
+        assert_eq!(
+            (kept, rows.by_time.len()),
+            (vec!["b".into(), "d".into()], 2)
+        );
+        let deleted: Vec<_> = std::iter::from_fn(|| updates.try_recv().ok())
+            .flat_map(|update| match update {
+                Update::Event(WatchEvent::Deleted(table)) => table["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(row_key)
+                    .collect::<Vec<_>>(),
+                other => panic!("expected deleted rows, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(deleted, ["a", "c"]);
     }
 }

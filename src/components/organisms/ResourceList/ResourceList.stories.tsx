@@ -193,3 +193,35 @@ export const ManyRows: Story = {
     await waitFor(() => expect(args.onRange).toHaveBeenLastCalledWith(1980, expect.any(Number)));
   },
 };
+
+// The server's Table columns for events; Rust sends when each one last happened and the object it is about.
+const EVENT_COLUMNS: Column[] = ["Last Seen", "Type", "Reason", "Object", "Message"].map((name) => ({ name, type: "string", format: "", priority: 0 }));
+const event = (name: string, type: string, reason: string, object: string, message: string, minutes: number): Row => ({
+  key: name,
+  namespace: "apps",
+  name,
+  created: ago(60),
+  cells: ["1h", type, reason, object, message],
+  health: { status: "ok", problem: false },
+  lastSeen: ago(minutes),
+  involved: { apiVersion: "v1", kind: "Pod", namespace: "apps", name: object.split("/")[1] },
+});
+const EVENTS: Row[] = [
+  event("open-webui.1", "Warning", "BackOff", "pod/open-webui-6c8d9b7f4-q7m2x", "Back-off restarting failed container open-webui", 2),
+  event("paperless.1", "Normal", "Killing", "pod/paperless-ngx-7d9f6c5b8-2wq9z", "Stopping container paperless-ngx", 12),
+];
+
+/** Events, newest first: a Warnings filter, and Last Seen rendered from when each one last happened. */
+export const Events: Story = {
+  args: { label: "Events", columns: EVENT_COLUMNS, rows: EVENTS, total: EVENTS.length, sort: { column: "Last Seen" }, warningFilter: true },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Namespace", "Last Seen ↑", "Type", "Reason", "Object", "Message"]);
+    await expect(canvas.getByRole("row", { name: /open-webui/ })).toHaveTextContent("2m");
+    await expect(canvas.queryByRole("button", { name: "Problems" })).toBeNull();
+    await userEvent.click(canvas.getByRole("button", { name: "Warnings" }));
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ column: { name: "Type", values: ["Warning"] } });
+    await expect(canvas.getByRole("button", { name: "Warnings" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(canvas.getByRole("button", { name: "All" }));
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ column: undefined });
+  },
+};

@@ -3,8 +3,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use binnacle_kube::store::{Sent, TableStore};
 use binnacle_kube::{Kubeconfig, Subscription, Update, WatchManager, WatchSettings, client};
-use k8s_openapi::api::core::v1::{ConfigMap, Namespace};
+use k8s_openapi::api::core::v1::{ConfigMap, Event, Namespace};
 use kube::api::{Api, DeleteParams, PostParams};
 use kube::core::{ApiResource, WatchEvent};
 use tokio::net::{TcpListener, TcpStream};
@@ -249,5 +250,85 @@ async fn reconnect_resumes_the_watch_without_listing_again() {
     );
 
     drop(view);
+    delete_namespace(&namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the k3d cluster; run make it"]
+async fn event_churn_keeps_the_rows_within_the_cap() {
+    let namespace = unique("binnacle-it-events");
+    let config_maps = namespace_with_config_maps(&namespace, 0).await;
+    let events = Api::<Event>::namespaced(config_maps.into_client(), &namespace);
+    let (kubeconfig, context) = k3d();
+    let manager = WatchManager::new(
+        kubeconfig,
+        Default::default(),
+        WatchSettings {
+            max_events: 3,
+            ..Default::default()
+        },
+    );
+    let kinds = manager.kinds(&context).await.unwrap();
+    let kind = &kinds
+        .iter()
+        .find(|kind| kind.resource.group.is_empty() && kind.resource.kind == "Event")
+        .expect("discovery lists the core events")
+        .resource;
+    let mut view = manager
+        .subscribe(&context, kind, Some(&namespace))
+        .await
+        .unwrap();
+    // The empty list first, so every event arrives as an added row.
+    let mut store = TableStore::new("Event");
+    match next(&mut view).await {
+        page @ Update::Page(_) => store.apply_update(page).unwrap(),
+        other => panic!("expected the list, got {other:?}"),
+    }
+
+    for i in 0..10 {
+        let event: Event = serde_json::from_value(serde_json::json!({
+            "metadata": { "name": format!("churn-{i}") },
+            "involvedObject": { "apiVersion": "v1", "kind": "Pod", "namespace": namespace, "name": "churn" },
+            "type": "Warning", "reason": "Churn", "message": format!("event {i}"), "count": 1,
+            "source": { "component": "binnacle-it" },
+            "firstTimestamp": format!("2026-01-01T00:00:{i:02}Z"),
+            "lastTimestamp": format!("2026-01-01T00:00:{i:02}Z"),
+        }))
+        .unwrap();
+        events.create(&PostParams::default(), &event).await.unwrap();
+    }
+
+    // The view's rows, fed as the app feeds them, pass the cap by one row at most: the watch sends an added row, then
+    // the row that it evicts for it.
+    let mut seen = 0;
+    while seen < 10 || store.total() > 3 {
+        let update = next(&mut view).await;
+        if let Update::Event(WatchEvent::Added(_)) = update {
+            seen += 1;
+        }
+        store.apply_update(update).unwrap();
+        assert!(store.total() <= 4, "{} rows", store.total());
+    }
+    let window = store.window(0, 10, &mut Sent::default());
+    let mut kept: Vec<_> = window
+        .rows
+        .unwrap()
+        .iter()
+        .map(|row| row.name.clone())
+        .collect();
+    kept.sort();
+    assert_eq!(kept, ["churn-7", "churn-8", "churn-9"]);
+
+    // The watch keeps no more either: a view that joins gets the capped rows.
+    let mut joined = manager
+        .subscribe(&context, kind, Some(&namespace))
+        .await
+        .unwrap();
+    match next(&mut joined).await {
+        Update::Page(table) => assert_eq!(table["rows"].as_array().unwrap().len(), 3),
+        other => panic!("expected the rows so far, got {other:?}"),
+    }
+
+    drop((view, joined));
     delete_namespace(&namespace).await;
 }

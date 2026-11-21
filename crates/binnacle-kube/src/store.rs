@@ -1,5 +1,5 @@
 //! Rows of one list view, kept in Rust so the webview only receives the window it shows.
-//! Input is Table JSON as the API server sends it (`as=Table`, `includeObject=Metadata`).
+//! Input is Table JSON as the API server sends it (`as=Table`, `includeObject=Metadata`, or `Object` for events).
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt;
@@ -45,9 +45,55 @@ struct TableRow {
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-struct RowObject {
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct RowObject {
     metadata: RowMeta,
+    /// The fields of a core event, whose watch sends the whole object.
+    involved_object: Option<Involved>,
+    #[serde(deserialize_with = "nullable")]
+    series: Series,
+    last_timestamp: Option<String>,
+    event_time: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Series {
+    last_observed_time: String,
+}
+
+/// The object an event is about, as its `involvedObject` names it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Involved {
+    pub api_version: String,
+    pub kind: String,
+    /// Empty for a cluster-scoped object.
+    pub namespace: String,
+    pub name: String,
+}
+
+impl RowObject {
+    /// When an event last happened: events of the newer API carry their repeats in `series`, and an event with no
+    /// time at all counts from its creation.
+    fn last_seen(&self) -> &str {
+        [
+            Some(self.series.last_observed_time.as_str()),
+            self.last_timestamp.as_deref(),
+            self.event_time.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|time| !time.is_empty())
+        .unwrap_or(&self.metadata.creation_timestamp)
+    }
+}
+
+/// When the event `object` of a watch row last happened, RFC 3339.
+pub(crate) fn event_last_seen(object: &Value) -> String {
+    RowObject::deserialize(object)
+        .map(|object| object.last_seen().to_owned())
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -84,6 +130,11 @@ pub struct Row {
     pub created: String,
     pub cells: Vec<Value>,
     pub health: Health,
+    /// Events only: the object the event is about, and when it last happened (RFC 3339).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub involved: Option<Involved>,
+    #[serde(rename = "lastSeen", skip_serializing_if = "String::is_empty")]
+    pub last_seen: String,
     #[serde(skip)]
     labels: Vec<(String, String)>,
     #[serde(skip)]
@@ -399,8 +450,10 @@ impl TableStore {
                 (Some(_), None) => Ordering::Less,
                 (Some(x), Some(y)) => {
                     let ordering = x.compare(&y);
-                    // Age ascending is the newest first.
-                    if self.sort.descending != (column.name == "Age") {
+                    // Age ascending is the newest first, and so is an event's Last Seen.
+                    let newest_first = column.name == "Age"
+                        || (column.name == "Last Seen" && self.kind == "Event");
+                    if self.sort.descending != newest_first {
                         ordering.reverse()
                     } else {
                         ordering
@@ -460,6 +513,10 @@ impl SortKey<'_> {
 fn sort_key<'a>(row: &'a Row, column: &Column, index: usize) -> Option<SortKey<'a>> {
     if column.name == "Age" {
         return (!row.created.is_empty()).then_some(SortKey::Text(&row.created));
+    }
+    // The cell is a duration rendered when the row was sent, so it goes stale; the time does not.
+    if column.name == "Last Seen" && !row.last_seen.is_empty() {
+        return Some(SortKey::Text(&row.last_seen));
     }
     // Problems first: ascending puts every unhealthy row before the others, by namespace and name.
     if column.name == "Status" {
@@ -559,6 +616,10 @@ fn parse_selector(selector: &str) -> Result<Vec<Label>, String> {
 
 impl From<TableRow> for Row {
     fn from(row: TableRow) -> Self {
+        let last_seen = match row.object.involved_object {
+            Some(_) => row.object.last_seen().to_owned(),
+            None => String::new(),
+        };
         let RowMeta {
             name,
             namespace,
@@ -577,6 +638,8 @@ impl From<TableRow> for Row {
             created: creation_timestamp,
             cells: row.cells,
             health: Health::default(),
+            involved: row.object.involved_object,
+            last_seen,
             labels,
             rev: 0,
         }
@@ -979,6 +1042,68 @@ mod tests {
         assert_eq!(
             (update.columns.unwrap().len(), update.rows.unwrap().len()),
             (5, 1)
+        );
+    }
+
+    /// A core event row with its whole object, as the events watch sends it.
+    pub(crate) fn event_row(name: &str, last_seen: &str) -> Value {
+        json!({
+            "cells": ["5m", "Warning", "Failed", format!("pod/{name}"), "boom"],
+            "object": {
+                "metadata": { "namespace": "a", "name": format!("{name}.1"), "uid": name, "creationTimestamp": "2026-01-01T00:00:00Z" },
+                "involvedObject": { "apiVersion": "v1", "kind": "Pod", "namespace": "a", "name": name, "uid": "pod-uid" },
+                "lastTimestamp": last_seen,
+                "series": null,
+            },
+        })
+    }
+
+    #[test]
+    fn keeps_the_involved_object_of_an_event_and_sorts_by_when_it_last_happened() {
+        let mut store = TableStore::new("Event");
+        let mut newer = event_row("newer", "");
+        newer["object"]["eventTime"] = json!("2026-01-03T00:00:00.000001Z");
+        let mut repeated = event_row("repeated", "2026-01-01T00:00:00Z");
+        repeated["object"]["series"] =
+            json!({ "count": 3, "lastObservedTime": "2026-01-04T00:00:00.000000Z" });
+        store.apply_page(table(json!({
+            "columnDefinitions": [
+                { "name": "Last Seen", "type": "string", "priority": 0 },
+                { "name": "Type", "type": "string", "priority": 0 },
+                { "name": "Reason", "type": "string", "priority": 0 },
+                { "name": "Object", "type": "string", "priority": 0 },
+                { "name": "Message", "type": "string", "priority": 0 },
+            ],
+            "rows": [event_row("older", "2026-01-02T00:00:00Z"), newer, repeated],
+        })));
+        store
+            .set_query(sorted("Last Seen", false), Filter::default())
+            .unwrap();
+
+        let window = store.window(0, 10, &mut Sent::default());
+        let rows = window.rows.unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.last_seen.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "2026-01-04T00:00:00.000000Z",
+                "2026-01-03T00:00:00.000001Z",
+                "2026-01-02T00:00:00Z"
+            ]
+        );
+        let json = serde_json::to_value(rows[2]).unwrap();
+        assert_eq!(
+            (&json["lastSeen"], &json["involved"]),
+            (
+                &json!("2026-01-02T00:00:00Z"),
+                &json!({ "apiVersion": "v1", "kind": "Pod", "namespace": "a", "name": "older" })
+            )
+        );
+        let pod = serde_json::to_value(sample().window(0, 1, &mut Sent::default()).rows).unwrap();
+        assert!(
+            pod[0].get("involved").is_none() && pod[0].get("lastSeen").is_none(),
+            "other kinds send neither field"
         );
     }
 }

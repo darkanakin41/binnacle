@@ -20,6 +20,8 @@ type Props = {
   onSort: (sort: Sort) => void;
   filter: Filter;
   onFilter: (filter: Filter) => void;
+  /** Offers Warnings and All on the Type column, for events. */
+  warningFilter?: boolean;
   /** Why the label selector is not valid. */
   labelError?: string;
   selectedKey?: string;
@@ -34,7 +36,7 @@ const STEP = 10;
 
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
-  const { label, columns, rows, offset, total, loading, error, sort, onSort, filter, onFilter, labelError, selectedKey, onSelect } = props;
+  const { label, columns, rows, offset, total, loading, error, sort, onSort, filter, onFilter, warningFilter, labelError, selectedKey, onSelect } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const onRange = useRef(props.onRange);
   onRange.current = props.onRange;
@@ -59,7 +61,7 @@ export function ResourceList(props: Props) {
 
   const shown = listColumns(columns, rows.some((row) => row.namespace));
   const sortable = shown.filter((column) => column.sortable);
-  const filtered = !!(filter.text || filter.labels || filter.problems);
+  const filtered = !!(filter.text || filter.labels || filter.problems || filter.column);
 
   return (
     <section className="rlist" aria-label={label}>
@@ -90,6 +92,17 @@ export function ResourceList(props: Props) {
             ]}
             value={filter.problems ? "problems" : "all"}
             onChange={(value) => onFilter({ ...filter, problems: value === "problems" })}
+          />
+        )}
+        {warningFilter && (
+          <FilterChips
+            label="Type"
+            options={[
+              { value: "all", label: "All" },
+              { value: "warnings", label: "Warnings", status: "pend" },
+            ]}
+            value={filter.column ? "warnings" : "all"}
+            onChange={(value) => onFilter({ ...filter, column: value === "warnings" ? { name: "Type", values: ["Warning"] } : undefined })}
           />
         )}
         {/* The headers sort with the mouse; this sorts with the keyboard and keeps the rows first in the list region. */}

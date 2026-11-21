@@ -17,7 +17,8 @@ export function KindList({ context, kind: id, label, onOpen }: Props) {
   const [error, setError] = useState<string>();
   const [labelError, setLabelError] = useState<string>();
   const [range, setRange] = useState({ offset: 0, limit: 0 });
-  const [sort, setSort] = useState<Sort>({ column: "Status" });
+  const events = id === "/Event";
+  const [sort, setSort] = useState<Sort>({ column: events ? "Last Seen" : "Status" });
   const [filter, setFilter] = useState<Filter>({});
   const [selected, setSelected] = useState<string>();
 
@@ -64,12 +65,19 @@ export function KindList({ context, kind: id, label, onOpen }: Props) {
       onSort={setSort}
       filter={filter}
       onFilter={setFilter}
+      warningFilter={events}
       labelError={labelError}
       selectedKey={selected}
       onSelect={(key) => {
         setSelected(key);
         const row = shown.rows.find((row) => row.key === key);
-        if (row) onOpen({ context, group, kind, namespace: row.namespace, name: row.name });
+        if (!row) return;
+        // An event opens the object it is about.
+        const about = row.involved;
+        if (about) {
+          const group = about.apiVersion.includes("/") ? about.apiVersion.split("/")[0] : "";
+          onOpen({ context, group, kind: about.kind, namespace: about.namespace, name: about.name });
+        } else onOpen({ context, group, kind, namespace: row.namespace, name: row.name });
       }}
       onRange={(offset, limit) =>
         setRange((before) => (before.offset === offset && before.limit === limit ? before : { offset, limit }))

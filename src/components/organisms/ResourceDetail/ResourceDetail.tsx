@@ -33,7 +33,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata, events) or its YAML. */
+/** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its events. */
 export function ResourceDetail({ kind, name, detail, error, onOpen }: Props) {
   const [view, setView] = useState("overview");
   const object = detail?.object;
@@ -86,6 +86,7 @@ function Views({ detail, label, refs, view, onView, onOpen }: ViewsProps) {
         </Suspense>
       ),
     },
+    { value: "events", label: "Events", panel: <Events events={detail.events} /> },
   ];
   return (
     <Tabs label="Views" tabs={views} value={view} onChange={onView}>
@@ -94,7 +95,7 @@ function Views({ detail, label, refs, view, onView, onOpen }: ViewsProps) {
   );
 }
 
-function Overview({ detail: { object, events }, refs, onOpen }: { detail: Detail; refs: Ref[]; onOpen: (ref: Ref) => void }) {
+function Overview({ detail: { object }, refs, onOpen }: { detail: Detail; refs: Ref[]; onOpen: (ref: Ref) => void }) {
   const { metadata, status } = object;
   return (
     // Focusable, so the keyboard reaches and scrolls it.
@@ -157,6 +158,13 @@ function Overview({ detail: { object, events }, refs, onOpen }: { detail: Detail
           ))}
         </dl>
       </Section>
+    </div>
+  );
+}
+
+function Events({ events }: { events: Detail["events"] }) {
+  return (
+    <div className="dbody" tabIndex={0}>
       <Section title="Events">
         {events === null ? (
           <p className="faint">You cannot list the events of this object.</p>

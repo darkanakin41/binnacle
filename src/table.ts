@@ -8,8 +8,21 @@ export type Column = { name: string; type: string; format: string; priority: num
 /** Evaluated in Rust, crates/binnacle-kube/src/health.rs: `problem` counts the row as unhealthy. */
 export type Health = { status: Status; problem: boolean };
 
-// `created` is the creationTimestamp: render the Age column from it, as its cell is stale.
-export type Row = { key: string; namespace: string; name: string; created: string; cells: unknown[]; health: Health };
+/** The object an event is about, as its `involvedObject` names it; `namespace` is empty for a cluster-scoped one. */
+export type Involved = { apiVersion: string; kind: string; namespace: string; name: string };
+
+// `created` is the creationTimestamp: render the Age column from it, as its cell is stale. Likewise `lastSeen` (RFC
+// 3339), which only event rows carry, with `involved`.
+export type Row = {
+  key: string;
+  namespace: string;
+  name: string;
+  created: string;
+  cells: unknown[];
+  health: Health;
+  lastSeen?: string;
+  involved?: Involved;
+};
 
 // Updates leave out `columns` and `rows` when they did not change.
 export type Window = { total: number; offset: number; columns?: Column[]; rows?: Row[] };

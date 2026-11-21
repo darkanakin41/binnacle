@@ -22,13 +22,19 @@ const text = (cell: unknown) => (cell == null ? "" : typeof cell === "object" ? 
 
 /**
  * The columns `kubectl get` shows, from the server's column definitions, with a Namespace column after the name for
- * namespaced kinds. The Age cell is rendered from the creation time, as the server's one goes stale.
+ * namespaced kinds. The Age cell is rendered from the creation time, as the server's one goes stale, and so is an
+ * event's Last Seen.
  */
 export function listColumns(columns: ServerColumn[], namespaced: boolean): Column<Row>[] {
   const shown = columns.flatMap(({ name, type, priority }, index): Column<Row>[] => {
     if (priority !== 0) return [];
     if (name === "Name") return [{ key: name, header: name, name: true, sortable: true, render: (row) => row.name }];
     if (name === "Age") return [{ key: name, header: name, width: 64, numeric: true, sortable: true, render: (row) => age(row.created) }];
+    if (name === "Last Seen") {
+      return [
+        { key: name, header: name, width: 80, numeric: true, sortable: true, render: (row) => (row.lastSeen ? age(row.lastSeen) : text(row.cells[index])) },
+      ];
+    }
     if (name === "Status") {
       return [
         {
