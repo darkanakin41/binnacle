@@ -39,7 +39,17 @@ services:
     extra_hosts:
       - host.docker.internal:host-gateway
 
+  # `make release-windows`: the dev volumes, and a cache of the MSVC SDK that cargo-xwin downloads.
+  windows:
+    extends: dev
+    build:
+      dockerfile: windows.Dockerfile
+      args: !reset {}
+    volumes:
+      - xwin-cache:/xwin-cache
+
 volumes:
+  xwin-cache:
   node-modules:
   cargo-registry:
   cargo-target:

@@ -2,6 +2,7 @@ on:
   push:
     tags: ['v*']
 
+# RELEASE_TOKEN: a Forgejo access token with write access to the repository, to create the release and upload files.
 jobs:
   linux:
     runs-on: ubuntu-latest
@@ -17,18 +18,28 @@ jobs:
       - run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential file jq
+            libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential file
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: make release-linux VERSION="${GITHUB_REF_NAME#v}"
-      # RELEASE_TOKEN: a Forgejo access token with write access to the repository.
       - env:
-          TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: scripts/release-upload.sh target/release-linux/*
+
+  # Runs after linux, so only one job creates the release.
+  windows:
+    needs: linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: https://forgejo.local.darkanakin41.com/components/actions/dind-workspace@v1
+      - run: make release-windows VERSION="${GITHUB_REF_NAME#v}"
+      - env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: scripts/release-upload.sh target/release-windows/*
+      # The runner's daemon storage is capped, as in ci.yml: drop the build volumes, the SDK cache among them.
+      - if: always()
         run: |
-          api="$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/releases"
-          id=$(curl -fsS -X POST -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' \
-            -d "{\"tag_name\": \"$GITHUB_REF_NAME\", \"name\": \"$GITHUB_REF_NAME\"}" "$api" | jq -r .id)
-          for file in target/release-linux/*; do
-            curl -fsS -X POST -H "Authorization: token $TOKEN" -F "attachment=@$file" \
-              "$api/$id/assets?name=$(basename "$file")" > /dev/null
-          done
+          docker compose down -v --remove-orphans
+          docker image prune -f
+          docker builder prune -f --keep-storage 3GB

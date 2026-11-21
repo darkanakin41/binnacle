@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev storybook test it e2e lint fmt fmt-check licences ci dev-image cluster cluster-delete bench bench-check release-linux
+.PHONY: help dev storybook test it e2e lint fmt fmt-check licences ci dev-image cluster cluster-delete bench bench-check release-linux release-windows
 
 export UID := $(shell id -u)
 export GID := $(shell id -g)
@@ -19,6 +19,7 @@ IT_KUBECONFIG := target/it/kubeconfig
 # The release version comes from the nearest `v*` tag; CI passes the pushed tag as `VERSION=`.
 VERSION ?= $(patsubst v%,%,$(shell git describe --tags --match 'v[0-9]*' 2>/dev/null || echo v0.0.0))
 RELEASE_DIR := target/release-linux
+WINDOWS_RELEASE_DIR := target/release-windows
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -106,4 +107,14 @@ release-linux: ## Build the Linux AppImage and .deb on the host, with SHA-256 ch
 	$(PNPM) tauri build --bundles appimage,deb --config '{"version":"$(VERSION)"}'
 	rm -rf $(RELEASE_DIR) && mkdir -p $(RELEASE_DIR)
 	cp target/release/bundle/appimage/Binnacle_$(VERSION)_*.AppImage target/release/bundle/deb/Binnacle_$(VERSION)_*.deb $(RELEASE_DIR)/
-	cd $(RELEASE_DIR) && sha256sum * > SHA256SUMS
+	cd $(RELEASE_DIR) && sha256sum * > SHA256SUMS-linux
+
+# Cross-compiles from Linux in Docker: cargo-xwin links against the MSVC SDK it keeps in the xwin-cache volume. Unsigned.
+release-windows: ## Build the Windows NSIS installer in Docker, with its SHA-256 checksum, into target/release-windows
+	@mkdir -p node_modules
+	$(COMPOSE) build windows
+	$(COMPOSE) run --rm windows sh -c '$(INSTALL) \
+		&& $(PNPM) tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis --config "{\"version\":\"$(VERSION)\"}" \
+		&& rm -rf $(WINDOWS_RELEASE_DIR) && mkdir -p $(WINDOWS_RELEASE_DIR) \
+		&& cp /cargo-target/x86_64-pc-windows-msvc/release/bundle/nsis/Binnacle_$(VERSION)_*-setup.exe $(WINDOWS_RELEASE_DIR)/ \
+		&& cd $(WINDOWS_RELEASE_DIR) && sha256sum * > SHA256SUMS-windows'
