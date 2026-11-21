@@ -99,7 +99,17 @@ test("shows the live object of the open pod as YAML, and copies it", async () =>
 });
 
 test("groups the pods by owner, and a group expands to its pods", async () => {
-  await driver.findElement(By.xpath('//*[@role="radiogroup" and @aria-label="View"]//label[normalize-space()="By owner"]')).click();
+  // One pane with only the pod list, whatever the earlier tests left open.
+  await driver.findElement(By.css('button[popovertarget="ws-layouts"]')).click();
+  await driver.findElement(By.xpath('//button[normalize-space()="Reset to default"]')).click();
+  await driver.wait(async () => (await driver.findElements(By.css(".dv-groupview"))).length === 1, 10_000, "one pane after the reset");
+  await driver.findElement(By.xpath('//nav[@aria-label="Resources"]//button[.//span[@class="tl" and .="Pods"]]')).click();
+  const byOwner = await driver.wait(
+    until.elementLocated(By.xpath('//*[@role="radiogroup" and @aria-label="View"]//label[normalize-space()="By owner"]')),
+    10_000,
+  );
+  await driver.wait(until.elementIsVisible(byOwner), 10_000);
+  await byOwner.click();
   const tree = '//*[@role="treegrid" and @aria-label="Pods"]';
   const owner = await driver.wait(until.elementLocated(By.xpath(`${tree}//tr[@aria-level="1"]/td[contains(., "ReplicaSet coredns-")]`)), 10_000);
   await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", owner);
