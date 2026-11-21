@@ -55,7 +55,7 @@ e2e: dev-image cluster ## Run the end-to-end tests on the built app against the 
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for=jsonpath='{.status.containerStatuses[0].state.waiting.reason}'=InvalidImageName pod/e2e-unhealthy
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/delete-pod.yaml
 	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle e2e \
-		sh -c '$(INSTALL) && $(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol && xvfb-run -a node --test --test-concurrency=1 "e2e/*.e2e.mjs"'
+		sh -c '$(INSTALL) && $(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol && xvfb-run -a node --test --test-concurrency=1 --test-force-exit "e2e/*.e2e.mjs"'
 
 lint: dev-image ## Run clippy with warnings as errors and the TypeScript check
 	@mkdir -p node_modules

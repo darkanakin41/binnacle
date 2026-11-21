@@ -18,7 +18,8 @@ function driverListening() {
 }
 
 export async function startApp() {
-  tauriDriver = spawn("tauri-driver", [], { stdio: "inherit" });
+  // A group of its own, so stopApp can stop WebKitWebDriver with it.
+  tauriDriver = spawn("tauri-driver", [], { stdio: "inherit", detached: true });
   for (let attempt = 0; !(await driverListening()); attempt++) {
     assert.ok(attempt < 50, "tauri-driver did not listen on 4444");
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -37,7 +38,27 @@ export async function startApp() {
   }
 }
 
+// A driver left running keeps the port, and node --test, busy after a failed test whose session is gone. The next
+// startApp needs the port free, so this waits for the driver to exit.
 export async function stopApp(driver) {
-  await driver?.quit();
-  tauriDriver?.kill();
+  try {
+    await driver?.quit();
+  } finally {
+    const child = tauriDriver;
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      signalGroup(child, "SIGTERM");
+      const force = setTimeout(() => signalGroup(child, "SIGKILL"), 5_000);
+      await exited;
+      clearTimeout(force);
+    }
+  }
+}
+
+function signalGroup(child, signal) {
+  try {
+    process.kill(-child.pid, signal);
+  } catch {
+    // The group already exited.
+  }
 }
