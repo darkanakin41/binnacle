@@ -6,6 +6,7 @@ pub mod health;
 pub mod logs;
 mod schedule;
 pub mod search;
+pub mod shell;
 pub mod snapshot;
 pub mod store;
 mod watch;

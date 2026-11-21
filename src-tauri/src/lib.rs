@@ -13,6 +13,7 @@ use tauri_plugin_dialog::DialogExt;
 
 mod access;
 pub mod logs;
+pub mod shell;
 pub mod table;
 
 #[derive(Serialize)]
@@ -296,7 +297,7 @@ async fn resource_schema(
     binnacle_kube::detail::schema(&client, &served).await
 }
 
-fn refuse_read_only(app: &tauri::AppHandle, context: &str) -> Result<(), ConnectError> {
+pub(crate) fn refuse_read_only(app: &tauri::AppHandle, context: &str) -> Result<(), ConnectError> {
     let settings =
         load_config(app, CLUSTERS_FILE).map_err(|message| ConnectError::Failed { message })?;
     if read_only(&settings, context) {
@@ -473,6 +474,7 @@ pub fn run() {
         .manage(table::TableViews::default())
         .manage(logs::LogViews::default())
         .manage(access::Reviews::default())
+        .manage(shell::ShellViews::default())
         .setup(|app| {
             table::flush_every_batch(app.handle().clone());
             logs::flush_every_batch(app.handle().clone());
@@ -521,7 +523,11 @@ pub fn run() {
             logs::open_logs,
             logs::log_window,
             logs::save_logs,
-            logs::close_logs
+            logs::close_logs,
+            shell::open_shell,
+            shell::shell_input,
+            shell::resize_shell,
+            shell::close_shell
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
