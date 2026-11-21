@@ -10,6 +10,7 @@ import { StatusBar } from "./components/organisms/StatusBar/StatusBar";
 import { ANYWHERE, editable, KEYMAP, PALETTE_HINTS, REGION_HINTS } from "./keyboard/keys";
 import { useFocusRegions } from "./keyboard/useFocusRegions";
 import { Palette, type Command, type Resource } from "./Palette";
+import { ResourcePlaceholder } from "./components/molecules/ResourcePlaceholder/ResourcePlaceholder";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null };
@@ -123,17 +124,11 @@ export default function App() {
     ...THEMES.map(({ id, label }) => ({ id: `theme:${id}`, label: `Choose theme: ${label}`, run: () => chooseTheme(id) })),
   ];
 
-  // shortcut: a placeholder stands in for the detail view (#19), and resource tabs restored from a saved layout stay
-  // empty after a restart; render the detail from the view id when #19 lands.
+  // shortcut: resource tabs restored from a saved layout stay empty after a restart; render them from the view id
+  // when the detail view (#19) lands.
   const openResource = (resource: Resource) => {
     const view = `resource:${resource.context}/${resource.group}/${resource.kind}/${resource.namespace}/${resource.name}`;
-    const where = resource.namespace ? ` in ${resource.namespace}` : "";
-    const content = (
-      <p className="lead">
-        {resource.kind} <b>{resource.name}</b>
-        {where} on {resource.context}.
-      </p>
-    );
+    const content = <ResourcePlaceholder resource={resource} />;
     setOpened((all) => ({ ...all, [view]: { title: `${resource.kind} ${resource.name}`, content } }));
     setSettings(false);
     setKeys(false);

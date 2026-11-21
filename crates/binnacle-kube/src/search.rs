@@ -4,7 +4,7 @@ use kube::Client;
 use kube::api::{Api, ListParams};
 use kube::core::DynamicObject;
 
-use crate::{ConnectError, Kind};
+use crate::{ConnectError, Kind, access};
 
 /// An object whose name matched, as the palette lists it.
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -17,7 +17,8 @@ pub struct Found {
 }
 
 /// The objects of `kinds` whose name contains `text`, ignoring case: names that start with it first, then shorter
-/// names, at most `limit`. `namespace` narrows the namespaced kinds; `None` searches every namespace.
+/// names, at most `limit`. `namespace` narrows the namespaced kinds; `None` searches every namespace. Kinds that RBAC
+/// denies a list of, in `namespace` or else the context's, are skipped. Lists metadata only and opens no watch.
 // shortcut: lists the metadata of every object of each kind on each search; read the watch rows instead when a view
 // already watches the kind, or page the lists, if large clusters make the palette slow.
 pub async fn find(
@@ -27,6 +28,17 @@ pub async fn find(
     text: &str,
     limit: usize,
 ) -> Result<Vec<Found>, ConnectError> {
+    let allowed = access::list_allowed(
+        client,
+        namespace.unwrap_or(client.default_namespace()),
+        kinds,
+    )
+    .await?;
+    let kinds: Vec<_> = kinds
+        .iter()
+        .zip(allowed)
+        .filter_map(|(kind, allowed)| allowed.then_some(kind))
+        .collect();
     let lists = try_join_all(kinds.iter().map(|kind| {
         let api: Api<DynamicObject> = match namespace {
             Some(namespace) if kind.namespaced => {

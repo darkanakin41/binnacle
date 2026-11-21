@@ -123,7 +123,11 @@ export function Palette({ open, onClose, contexts, commands, onOpen }: Props) {
     if (!resource) return;
     const next = [resource, ...recent.filter((other) => resourceId(other) !== item.id)].slice(0, RECENT_COUNT);
     setRecent(next);
-    localStorage.setItem(RECENT, JSON.stringify(next));
+    try {
+      localStorage.setItem(RECENT, JSON.stringify(next));
+    } catch {
+      // Without storage the recent items last until the app closes.
+    }
     onOpen(resource);
   };
 
