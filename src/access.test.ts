@@ -16,3 +16,9 @@ test("a kind of an API group is named as kubectl names it, and a cluster-scoped 
 test("a context name the shell would split is quoted", () => {
   expect(denial("it's prod", { verb: "list", group: "", plural: "secrets" }).command).toBe(`kubectl auth can-i list secrets --context 'it'\\''s prod'`);
 });
+
+test("a subresource, such as a pod's exec, is checked with --subresource", () => {
+  const { reason, command } = denial("lab", { verb: "create", group: "", plural: "pods", namespace: "default", name: "web", subresource: "exec" });
+  expect(reason).toBe("Your user on lab may not create pods/web/exec in default.");
+  expect(command).toBe("kubectl auth can-i create pods/web --subresource=exec -n default --context lab");
+});

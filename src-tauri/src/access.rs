@@ -46,9 +46,9 @@ impl Reviews {
     }
 }
 
-/// Whether the user may `verb` the object `name` of the `group`/`kind` of a context (every object when empty), in
-/// `namespace` (empty for a cluster-scoped kind), from one SelfSubjectAccessReview: `{allowed, reason, plural}`, the
-/// plural naming the resource as `kubectl auth can-i` does.
+/// Whether the user may `verb` the object `name` of the `group`/`kind` of a context (every object when empty), or its
+/// `subresource` (none when empty), in `namespace` (empty for a cluster-scoped kind), from one
+/// SelfSubjectAccessReview: `{allowed, reason, plural}`, the plural naming the resource as `kubectl auth can-i` does.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn can_i(
@@ -58,6 +58,7 @@ pub async fn can_i(
     verb: String,
     group: String,
     kind: String,
+    subresource: String,
     namespace: String,
     name: String,
 ) -> Result<Value, ConnectError> {
@@ -65,13 +66,15 @@ pub async fn can_i(
     let plural = &served.resource.plural;
     let key = (
         context.clone(),
-        format!("{verb} {group}/{plural} {namespace}/{name}"),
+        format!("{verb} {group}/{plural}/{subresource} {namespace}/{name}"),
     );
     if let Some(verdict) = reviews.verdicts.lock().unwrap().get(&key) {
         return Ok(verdict.clone());
     }
     let client = watches.client(&context).await?;
-    let verdict = binnacle_kube::access::can_i(&client, &verb, &served, &namespace, &name).await?;
+    let verdict =
+        binnacle_kube::access::can_i(&client, &verb, &served, &subresource, &namespace, &name)
+            .await?;
     let verdict = json!({ "allowed": verdict.allowed, "reason": verdict.reason, "plural": plural });
     reviews
         .verdicts

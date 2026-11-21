@@ -54,7 +54,7 @@ test("a kind the user may not list opens on why, with the kubectl check", async 
   assert.ok(await denied.findElement(By.xpath('.//button[.="Copy access request"]')).isEnabled());
 });
 
-test("Delete and Edit YAML of a pod are disabled with the reason RBAC gives", async () => {
+test("Delete, Shell and Edit YAML of a pod are disabled with the reason RBAC gives", async () => {
   await resetLayout();
   await driver.actions().keyDown(Key.CONTROL).sendKeys("k").keyUp(Key.CONTROL).perform();
   await driver.wait(until.elementLocated(By.css('dialog[open] [role="combobox"]')), 10_000);
@@ -66,6 +66,9 @@ test("Delete and Edit YAML of a pod are disabled with the reason RBAC gives", as
   const remove = await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Pod ${POD}"]//button[.="Delete"]`)), 30_000);
   assert.equal(await remove.isEnabled(), false);
   assert.match(await description(remove), new RegExp(`may not delete pods/${POD} in default`));
+  const shell = await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Pod ${POD}"]//button[.="Shell"]`)), 30_000);
+  assert.equal(await shell.isEnabled(), false);
+  assert.match(await description(shell), new RegExp(`may not create pods/${POD}/exec in default`));
 
   await (await detail.findElement(By.xpath('.//*[@role="tab" and .="YAML"]'))).click();
   const edit = await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Pod ${POD}"]//button[.="Edit"]`)), 10_000);

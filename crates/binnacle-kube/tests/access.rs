@@ -157,24 +157,38 @@ async fn the_access_review_of_an_action_denies_a_write_and_allows_a_read() {
     let client = read_only_client().await;
     let pods = kind::<Pod>();
 
-    let delete = can_i(&client, "delete", &pods, NAMESPACE, "any")
+    let delete = can_i(&client, "delete", &pods, "", NAMESPACE, "any")
         .await
         .unwrap();
     assert!(!delete.allowed, "{delete:?}");
     assert!(
-        can_i(&client, "get", &pods, NAMESPACE, "any")
+        can_i(&client, "get", &pods, "", NAMESPACE, "any")
             .await
             .unwrap()
             .allowed
     );
     assert!(
-        !can_i(&client, "update", &kind::<Deployment>(), NAMESPACE, "any")
+        !can_i(
+            &client,
+            "update",
+            &kind::<Deployment>(),
+            "",
+            NAMESPACE,
+            "any"
+        )
+        .await
+        .unwrap()
+        .allowed
+    );
+    // The Role reads pods, but a shell in one is the exec subresource, which it does not grant.
+    assert!(
+        !can_i(&client, "create", &pods, "exec", NAMESPACE, "any")
             .await
             .unwrap()
             .allowed
     );
     assert!(
-        !can_i(&client, "get", &pods, "default", "any")
+        !can_i(&client, "get", &pods, "", "default", "any")
             .await
             .unwrap()
             .allowed

@@ -73,7 +73,10 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Pr
   const readOnly = settings?.safety?.readOnly;
   const editDenied = useDenial(readOnly ? undefined : "update", resource);
   // A shell can change anything, so read-only mode has none; Rust refuses it too.
-  const shell = !readOnly && object && group === "" && kind === "Pod" && { context, namespace, pod: name, containers: containersOf(object) };
+  const pod = !readOnly && group === "" && kind === "Pod";
+  const shellDenied = useDenial(pod ? "create" : undefined, resource, "exec");
+  const shell = pod && object && shellDenied !== undefined && { context, namespace, pod: name, containers: containersOf(object) };
+  const shellReasonId = useId();
   // Apply always goes through the diff and the dry run of the YAML view, as production requires.
   const edit = useMemo<Edit | undefined>(
     () =>
@@ -129,10 +132,11 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Pr
                   </Button>
                 )}
                 {shell && (
-                  <Button size="sm" onClick={() => onShell(shell)}>
+                  <Button size="sm" onClick={() => onShell(shell)} disabled={!!shellDenied} aria-describedby={shellDenied ? shellReasonId : undefined}>
                     Shell
                   </Button>
                 )}
+                {shell && shellDenied && <AccessDenied denial={shellDenied} reasonId={shellReasonId} />}
                 {canDelete && (
                   <Button size="sm" variant="danger" onClick={() => setDeleting({})} disabled={!!deleteDenied} aria-describedby={deleteDenied ? reasonId : undefined}>
                     Delete

@@ -59,11 +59,12 @@ pub struct Verdict {
 }
 
 /// Whether the user may `verb` the object `name` of `kind` (every object when empty) in `namespace` (ignored for a
-/// cluster-scoped kind), from one SelfSubjectAccessReview.
+/// cluster-scoped kind), or its `subresource` (such as `exec`, none when empty), from one SelfSubjectAccessReview.
 pub async fn can_i(
     client: &Client,
     verb: &str,
     kind: &Kind,
+    subresource: &str,
     namespace: &str,
     name: &str,
 ) -> Result<Verdict, ConnectError> {
@@ -71,6 +72,7 @@ pub async fn can_i(
         "verb": verb,
         "group": kind.resource.group,
         "resource": kind.resource.plural,
+        "subresource": subresource,
         "namespace": if kind.namespaced { namespace } else { "" },
         "name": name,
     });
