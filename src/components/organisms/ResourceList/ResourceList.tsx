@@ -1,19 +1,25 @@
 import { useEffect, useId, useRef } from "react";
-import type { Column as ServerColumn, Filter, Row, Sort } from "../../../table";
+import { entryKey, type Entry, type Column as ServerColumn, type Filter, type Sort } from "../../../table";
+import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
 import { FilterChips } from "../../molecules/FilterChips/FilterChips";
+import { Segmented } from "../../molecules/Segmented/Segmented";
 import { ROW_HEIGHT, Table } from "../Table/Table";
-import { listColumns } from "./columns";
+import { entryColumns, listColumns } from "./columns";
 import "./ResourceList.css";
 
 type Props = {
   /** The kind in the plural, as the sidebar names it. */
   label: string;
   columns: ServerColumn[];
-  /** The rows from `offset` of `total`. */
-  rows: Row[];
+  /** The entries from `offset` of `total`. */
+  rows: Entry[];
   offset: number;
   total: number;
+  /** The rows that pass the filter. */
+  count: number;
+  /** The completed pods the filter hides. */
+  hidden?: number;
   loading?: boolean;
   error?: string;
   sort: Sort;
@@ -24,6 +30,9 @@ type Props = {
   warningFilter?: boolean;
   /** Why the label selector is not valid. */
   labelError?: string;
+  /** Pods only: lists them by owner, and offers to hide the completed ones. */
+  grouped?: boolean;
+  onGrouped?: (grouped: boolean) => void;
   selectedKey?: string;
   onSelect: (key: string) => void;
   /** The rows the list shows next: the visible ones plus overscan. */
@@ -36,7 +45,8 @@ const STEP = 10;
 
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
-  const { label, columns, rows, offset, total, loading, error, sort, onSort, filter, onFilter, warningFilter, labelError, selectedKey, onSelect } = props;
+  const { label, columns, rows, offset, total, count, hidden = 0, loading, error, sort, onSort, filter, onFilter, warningFilter, labelError } = props;
+  const { grouped, onGrouped, selectedKey, onSelect } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const onRange = useRef(props.onRange);
   onRange.current = props.onRange;
@@ -59,12 +69,12 @@ export function ResourceList(props: Props) {
     };
   }, []);
 
-  const shown = listColumns(columns, rows.some((row) => row.namespace));
+  const shown = listColumns(columns, rows.some((entry) => ("group" in entry ? entry.group.namespace : entry.namespace)));
   const sortable = shown.filter((column) => column.sortable);
-  const filtered = !!(filter.text || filter.labels || filter.problems || filter.column);
+  const filtered = !!(filter.text || filter.labels || filter.problems || filter.column || (filter.hideCompleted && hidden > 0));
 
   return (
-    <section className="rlist" aria-label={label}>
+    <section className={grouped ? "rlist grouped" : "rlist"} aria-label={label}>
       <div className="rlist-bar" data-region="list-toolbar">
         <Input
           type="search"
@@ -105,6 +115,28 @@ export function ResourceList(props: Props) {
             onChange={(value) => onFilter({ ...filter, column: value === "warnings" ? { name: "Type", values: ["Warning"] } : undefined })}
           />
         )}
+        {onGrouped && (
+          <>
+            <Segmented
+              label="View"
+              options={[
+                { value: "flat", label: "Flat" },
+                { value: "owner", label: "By owner" },
+              ]}
+              value={grouped ? "owner" : "flat"}
+              onChange={(value) => onGrouped(value === "owner")}
+            />
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={!!filter.hideCompleted}
+              onClick={() => onFilter({ ...filter, hideCompleted: !filter.hideCompleted })}
+            >
+              Hide completed
+              {filter.hideCompleted && <span className="rlist-hidden">{hidden} hidden</span>}
+            </Button>
+          </>
+        )}
         {/* The headers sort with the mouse; this sorts with the keyboard and keeps the rows first in the list region. */}
         {sortable.length > 0 && (
           <select
@@ -127,7 +159,7 @@ export function ResourceList(props: Props) {
           </select>
         )}
         <span className="rlist-count" aria-live="polite">
-          {loading ? "Loading" : `${total} ${label}`}
+          {loading ? "Loading" : `${count} ${label}`}
         </span>
       </div>
       {labelError && (
@@ -144,9 +176,10 @@ export function ResourceList(props: Props) {
       <div ref={scroller} className="rlist-rows" data-region="list">
         <Table
           label={label}
-          columns={shown}
+          columns={entryColumns(shown)}
           rows={rows}
-          rowKey={(row) => row.key}
+          rowKey={entryKey}
+          expanded={grouped ? (entry) => ("group" in entry ? entry.group.expanded : undefined) : undefined}
           selectedKey={selectedKey}
           onSelect={onSelect}
           loading={loading}

@@ -1,5 +1,6 @@
-import type { Column as ServerColumn, Row } from "../../../table";
-import { STATUS } from "../../../theme/status";
+import type { ReactNode } from "react";
+import type { Entry, Group, Column as ServerColumn, Row } from "../../../table";
+import { STATUS, type Status } from "../../../theme/status";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import type { Column } from "../Table/Table";
 
@@ -63,4 +64,37 @@ export function listColumns(columns: ServerColumn[], namespaced: boolean): Colum
   // Not sortable: the store sorts by the server's columns, and breaks ties by namespace already.
   shown.splice(at, 0, { key: "Namespace", header: "Namespace", width: 128, render: (row) => row.namespace });
   return shown;
+}
+
+/** The columns for a grouped list: a group shows its owner under Name and a summary of its rows under Status. */
+export function entryColumns(columns: Column<Row>[]): Column<Entry>[] {
+  return columns.map((column) => ({
+    ...column,
+    render: (entry) => ("group" in entry ? groupCell(column.key, entry.group) : column.render(entry)),
+  }));
+}
+
+function groupCell(key: string, group: Group): ReactNode {
+  if (key === "Namespace") return group.namespace;
+  if (key === "Name") {
+    return (
+      <span className="rgroup">
+        <span className="chev" aria-hidden="true" />
+        <span className="kind">{group.kind || "No owner"}</span> {group.name}
+      </span>
+    );
+  }
+  if (key !== "Status") return null;
+  const notOk = (Object.entries(group.statuses) as [Status, number][]).filter(([status]) => status !== "ok");
+  return (
+    <span className="rgroup-sum">
+      {group.rows} pods
+      {notOk.map(([status, count]) => (
+        <span key={status} className="status" style={{ color: STATUS[status].color }}>
+          <StatusIcon status={status} small />
+          {count} {STATUS[status].label.toLowerCase()}
+        </span>
+      ))}
+    </span>
+  );
 }

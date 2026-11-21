@@ -65,9 +65,46 @@ EOF
   kubectl -n "$1" rollout status deploy/fake --timeout=600s
 }
 
+# The pod list by owner: 800 Deployment pods, 86 StatefulSet pods and 600 Job pods kwok completes, 1,486 in all.
+grouped() {
+  deployment bench-grouped 800
+  kubectl apply -f - <<'EOF'
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: queue, namespace: bench-grouped }
+spec:
+  replicas: 86
+  podManagementPolicy: Parallel
+  serviceName: queue
+  selector: { matchLabels: { app: queue } }
+  template:
+    metadata: { labels: { app: queue } }
+    spec:
+      nodeSelector: { type: kwok }
+      tolerations: [{ key: kwok.x-k8s.io/node, operator: Exists, effect: NoSchedule }]
+      containers: [{ name: fake, image: fake }]
+---
+apiVersion: batch/v1
+kind: Job
+metadata: { name: thumbnails, namespace: bench-grouped }
+spec:
+  completions: 600
+  parallelism: 600
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector: { type: kwok }
+      tolerations: [{ key: kwok.x-k8s.io/node, operator: Exists, effect: NoSchedule }]
+      containers: [{ name: fake, image: fake }]
+EOF
+  kubectl -n bench-grouped rollout status sts/queue --timeout=600s
+  kubectl -n bench-grouped wait --for=condition=complete job/thumbnails --timeout=600s
+}
+
 scenarios() {
   deployment bench-rollout 1000
   deployment bench-5k 5000
+  grouped
   # 50 namespaces x 1,000 ConfigMaps; kwok is not needed for objects without a node.
   local pids=()
   for ns in $(seq -f 'bench-objects-%02g' 1 50); do
@@ -91,6 +128,7 @@ core() {
   (umask 077 && k3d kubeconfig get "$CLUSTER" | sed "s#server: .*#server: https://127.0.0.1:$port#" >"$OUT/kubeconfig")
   $BENCH /api/v1/namespaces/bench-5k/pods >"$OUT/pods-5000.json"
   $BENCH /api/v1/configmaps >"$OUT/objects-50k.json"
+  $BENCH /api/v1/namespaces/bench-grouped/pods --grouped >"$OUT/pods-grouped.json"
   # The bench lists, prints `watching` on stderr, then counts watch events until the rollout has been quiet for 15 s;
   # a 5 s wait once ended the watch after 553 of the 6,000 events of a rollout on a loaded host.
   $BENCH /api/v1/namespaces/bench-rollout/pods --watch-until-idle 15 >"$OUT/rollout.json" 2>"$OUT/rollout.log" &
@@ -120,7 +158,7 @@ app() {
 report() {
   docker compose run --rm -T dev node -e '
     const read = (name) => JSON.parse(require("fs").readFileSync(`target/bench/${name}.json`, "utf8"));
-    const core = { rollout: read("rollout"), "pods-5000": read("pods-5000"), "objects-50k": read("objects-50k") };
+    const core = { rollout: read("rollout"), "pods-5000": read("pods-5000"), "objects-50k": read("objects-50k"), "pods-grouped": read("pods-grouped") };
     console.log(JSON.stringify({ app: read("app"), core, watches: read("watches") }, null, 2));
   ' >"$OUT/results.json"
   cat "$OUT/results.json"

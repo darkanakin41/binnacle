@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use binnacle_kube::store::{Sent, TableStore};
+use binnacle_kube::store::{Entry, Sent, TableStore};
 use binnacle_kube::{Kubeconfig, Subscription, Update, WatchManager, WatchSettings, client};
 use k8s_openapi::api::core::v1::{ConfigMap, Event, Namespace};
 use kube::api::{Api, DeleteParams, PostParams};
@@ -314,7 +314,10 @@ async fn event_churn_keeps_the_rows_within_the_cap() {
         .rows
         .unwrap()
         .iter()
-        .map(|row| row.name.clone())
+        .map(|entry| match entry {
+            Entry::Row(row) => row.name.clone(),
+            Entry::Group { .. } => panic!("a flat list has no groups"),
+        })
         .collect();
     kept.sort();
     assert_eq!(kept, ["churn-7", "churn-8", "churn-9"]);

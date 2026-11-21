@@ -59,3 +59,46 @@
   align-items: center;
   font-weight: 500;
 }
+
+.rlist-hidden {
+  margin-left: var(--s1);
+  color: var(--fg3);
+}
+
+.rlist .rgroup {
+  display: inline-flex;
+  gap: var(--s2);
+  align-items: center;
+}
+
+.rlist .rgroup .kind {
+  color: var(--fg3);
+  font-family: var(--sans);
+}
+
+/* A chevron that points right, and down once the group is expanded. */
+.rlist .rgroup .chev {
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+.rlist tr[aria-expanded="true"] .chev {
+  transform: rotate(45deg);
+}
+
+.rlist .rgroup-sum {
+  display: inline-flex;
+  gap: var(--s3);
+  align-items: center;
+}
+
+.rlist.grouped tr:not(.group) td.name {
+  padding-left: calc(var(--s2) + 22px);
+}
+
+.rlist tr.group td {
+  background: var(--bg1);
+}

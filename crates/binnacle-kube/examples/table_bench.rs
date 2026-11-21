@@ -1,12 +1,14 @@
-//! Benchmark, not product code: KUBECONFIG=<file> cargo run --release --example table_bench -- <collection-path> [--watch-until-idle <seconds>]
+//! Benchmark, not product code:
+//! KUBECONFIG=<file> cargo run --release --example table_bench -- <collection-path> [--watch-until-idle <seconds> | --grouped]
 //! Lists the collection as Table pages (includeObject=Metadata), then optionally watches it, and prints one JSON object
-//! with the time to the first page and to all rows, and the CPU time and allocations per watch event.
-//! Rows go through the app's store, and each batch of watch events ends with the update the webview would get.
+//! with the time to the first rows and to all rows, and the CPU time and allocations per watch event.
+//! Rows go through the app's store, and each page and each batch of watch events ends with the update the webview
+//! would get. `--grouped` lists pods as the pod list does by owner, with the completed ones hidden.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-use binnacle_kube::store::{Sent, Table, TableStore};
+use binnacle_kube::store::{Filter, Grouping, Sent, Sort, Table, TableStore};
 use futures::TryStreamExt;
 use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::core::WatchEvent;
@@ -70,10 +72,30 @@ async fn main() -> anyhow::Result<()> {
     // The PRD target is on a warm connection: open it before the clock starts.
     client.apiserver_version().await?;
 
+    let grouped = args.get(1).map(String::as_str) == Some("--grouped");
     let mut store = TableStore::default();
+    if grouped {
+        store = TableStore::new("Pod");
+        let hide_completed = Filter {
+            hide_completed: true,
+            ..Filter::default()
+        };
+        store
+            .set_query(
+                Sort {
+                    column: "Status".into(),
+                    descending: false,
+                },
+                hide_completed,
+            )
+            .map_err(anyhow::Error::msg)?;
+        store.set_grouping(Some(Grouping::default()));
+    }
+    let mut sent = Sent::default();
+    store.window(0, WINDOW, &mut sent);
     let allocated = ALLOCATED_BYTES.load(Relaxed);
     let start = Instant::now();
-    let mut first_page = None;
+    let mut first_rows = None;
     let mut next = String::new();
     let resource_version = loop {
         let uri = format!("{path}?limit={PAGE_SIZE}&includeObject=Metadata&continue={next}");
@@ -81,7 +103,10 @@ async fn main() -> anyhow::Result<()> {
         next = std::mem::take(&mut page.metadata.next);
         let resource_version = std::mem::take(&mut page.metadata.resource_version);
         store.apply_page(page);
-        first_page.get_or_insert(start.elapsed());
+        if let Some(update) = store.update(&mut sent) {
+            std::hint::black_box(serde_json::to_string(&update)?);
+        }
+        first_rows.get_or_insert(start.elapsed());
         if next.is_empty() {
             break resource_version;
         }
@@ -90,7 +115,7 @@ async fn main() -> anyhow::Result<()> {
     let ms = |d: Duration| d.as_millis() as u64;
     let mut report = json!({
         "rows": store.total(),
-        "first_page_ms": ms(first_page.unwrap_or_default()),
+        "first_rows_ms": ms(first_rows.unwrap_or_default()),
         "all_rows_ms": ms(all_rows),
         "list_alloc_mb": (ALLOCATED_BYTES.load(Relaxed) - allocated) / 1_000_000,
     });
@@ -102,7 +127,6 @@ async fn main() -> anyhow::Result<()> {
         let mut events = Box::pin(client.request_events::<Table>(table_request(&uri)?).await?);
         eprintln!("watching");
         let (mut events_seen, mut batches, mut batch_end) = (0u64, 0u64, Instant::now());
-        let mut sent = Sent::default();
         store.window(0, WINDOW, &mut sent);
         let snapshot = || {
             (

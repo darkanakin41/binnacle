@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use binnacle_kube::store::{Filter, Sent, Sort, TableStore};
+use binnacle_kube::store::{Filter, Grouping, Sent, Sort, TableStore};
 use binnacle_kube::{ConnectError, Update, WatchManager};
 use tauri::async_runtime::JoinHandle;
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
@@ -129,8 +129,8 @@ pub async fn open_table(
     Ok(id)
 }
 
-/// The rows from `offset`, at most `limit` of them (the visible ones plus overscan), after sorting and filtering.
-/// Later updates on the view's channel cover this window.
+/// The entries from `offset`, at most `limit` of them (the visible ones plus overscan), after sorting and filtering,
+/// grouped by owner with `grouping`. Later updates on the view's channel cover this window.
 #[tauri::command]
 pub fn table_window(
     views: State<TableViews>,
@@ -139,11 +139,13 @@ pub fn table_window(
     limit: usize,
     sort: Option<Sort>,
     filter: Option<Filter>,
+    grouping: Option<Grouping>,
 ) -> Result<Response, String> {
     let mut views = views.views.lock().unwrap();
     let view = views.get_mut(&view).ok_or("no such table view")?;
     view.store
         .set_query(sort.unwrap_or_default(), filter.unwrap_or_default())?;
+    view.store.set_grouping(grouping);
     view.flushed_rev = view.store.rev();
     let window = view.store.window(offset, limit, &mut view.sent);
     Ok(Response::new(

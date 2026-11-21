@@ -24,8 +24,26 @@ export type Row = {
   involved?: Involved;
 };
 
+/** The rows of one owner, `namespace/Kind/name`; `kind` is empty for the rows without an owner. */
+export type Group = {
+  key: string;
+  namespace: string;
+  kind: string;
+  name: string;
+  rows: number;
+  problems: number;
+  statuses: Partial<Record<Status, number>>;
+  expanded: boolean;
+};
+
+/** One line of a list: a row, or grouped, the summary of a group. */
+export type Entry = Row | { group: Group };
+
+export const entryKey = (entry: Entry) => ("group" in entry ? entry.group.key : entry.key);
+
+// `total` counts the entries, `count` the rows that pass the filter, `hidden` the completed pods it hides.
 // Updates leave out `columns` and `rows` when they did not change.
-export type Window = { total: number; offset: number; columns?: Column[]; rows?: Row[] };
+export type Window = { total: number; offset: number; count: number; hidden: number; columns?: Column[]; rows?: Entry[] };
 
 export type Sort = { column: string; descending?: boolean };
 
@@ -37,7 +55,11 @@ export type Filter = {
   column?: { name: string; values: string[] };
   /** Only the unhealthy rows. */
   problems?: boolean;
+  hideCompleted?: boolean;
 };
+
+/** Groups the rows by owner; the expanded groups show their rows. */
+export type Grouping = { expanded: string[] };
 
 /** A watch failure leaves the rows as they are; the watch retries. */
 export type Failure = { error: ConnectError };
@@ -50,8 +72,8 @@ export function openTable(context: string, group: string, kind: string, onUpdate
 }
 
 // `limit` is the visible rows plus overscan.
-export function tableWindow(view: number, offset: number, limit: number, sort?: Sort, filter?: Filter): Promise<Window> {
-  return invoke("table_window", { view, offset, limit, sort, filter });
+export function tableWindow(view: number, offset: number, limit: number, sort?: Sort, filter?: Filter, grouping?: Grouping): Promise<Window> {
+  return invoke("table_window", { view, offset, limit, sort, filter, grouping });
 }
 
 export function closeTable(view: number): Promise<void> {

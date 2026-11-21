@@ -28,6 +28,8 @@ type Props<T> = {
   empty: ReactNode;
   sort?: TableSort;
   onSort?: (key: string) => void;
+  /** Makes a tree grid: whether a row that heads a group shows the rows of the group, undefined for the rows in a group. */
+  expanded?: (row: T) => boolean | undefined;
   /**
    * A virtual table: `rows` are the rows from `offset` of `total`, and spacers of ROW_HEIGHT stand in for the others.
    * Its parent element scrolls it.
@@ -41,7 +43,7 @@ const SKELETON_ROWS = 5;
 export const ROW_HEIGHT = 28;
 
 // Arrow keys move a row cursor and Enter or Space selects, as in the prototypes' keyboard model.
-export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, loading, error, empty, sort, onSort, offset = 0, total }: Props<T>) {
+export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, loading, error, empty, sort, onSort, expanded, offset = 0, total }: Props<T>) {
   const body = useRef<HTMLTableSectionElement>(null);
   const [cursor, setCursor] = useState(0);
   // A row the keyboard moved to before its window arrived; it takes the focus once rendered.
@@ -95,7 +97,7 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
   return (
     <table
       className="grid"
-      role="grid"
+      role={expanded ? "treegrid" : "grid"}
       aria-label={label}
       aria-busy={loading || undefined}
       aria-rowcount={total === undefined ? undefined : total + 1}
@@ -153,9 +155,13 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
                     const at = offset + i;
                     // The cursor row takes the Tab stop; the first rendered one when the cursor is out of the window.
                     const stop = cursor >= offset && cursor < offset + rows.length ? cursor : offset;
+                    const open = expanded?.(row);
                     return (
                       <tr
                         key={key}
+                        className={open === undefined ? undefined : "group"}
+                        aria-expanded={open}
+                        aria-level={expanded && (open === undefined ? 2 : 1)}
                         aria-rowindex={at + 2}
                         tabIndex={at === Math.min(stop, count - 1) ? 0 : -1}
                         aria-selected={key === selectedKey}

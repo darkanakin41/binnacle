@@ -32,6 +32,9 @@ pub struct Health {
     pub status: Status,
     /// Counted as unhealthy: Failing, Unknown, or Pending past the timeout.
     pub problem: bool,
+    /// A pod that ran to completion, which a list may hide.
+    #[serde(skip)]
+    pub completed: bool,
 }
 
 /// The health of a `kind` object from its row: the Status (or Argo CD Health Status) cell, else a Ready condition cell,
@@ -45,7 +48,8 @@ pub fn evaluate(kind: &str, columns: &[Column], cells: &[Value]) -> Health {
     };
     let text = |name: &str| cell(name).and_then(Value::as_str);
     let number = |name: &str| cell(name).and_then(Value::as_i64);
-    let status = text("Status")
+    let status_cell = text("Status");
+    let status = status_cell
         .or_else(|| text("Health Status"))
         .map(|status| of_status(kind, status))
         .or_else(|| text("Ready").and_then(of_condition))
@@ -66,6 +70,7 @@ pub fn evaluate(kind: &str, columns: &[Column], cells: &[Value]) -> Health {
             Status::Pending => stuck(),
             Status::Ok | Status::Limit | Status::Terminating => false,
         },
+        completed: kind == "Pod" && matches!(status_cell, Some("Completed" | "Succeeded")),
     }
 }
 
@@ -123,7 +128,9 @@ mod tests {
 
     fn health(kind: &str, names: &[&str], cells: Value) -> (Status, bool) {
         let cells = cells.as_array().unwrap();
-        let Health { status, problem } = evaluate(kind, &columns(names), cells);
+        let Health {
+            status, problem, ..
+        } = evaluate(kind, &columns(names), cells);
         (status, problem)
     }
 
@@ -396,10 +403,23 @@ mod tests {
     }
 
     #[test]
+    fn marks_only_pods_that_ran_to_completion_as_completed() {
+        let pod = columns(&["Name", "Status"]);
+        let completed = |kind: &str, status: &str| {
+            evaluate(kind, &pod, json!(["a", status]).as_array().unwrap()).completed
+        };
+        assert!(completed("Pod", "Completed"));
+        assert!(!completed("Pod", "Error"));
+        assert!(!completed("Pod", "Running"));
+        assert!(!completed("Job", "Completed"));
+    }
+
+    #[test]
     fn serializes_the_status_names_of_the_frontend() {
         let health = Health {
             status: Status::Failing,
             problem: true,
+            completed: false,
         };
         assert_eq!(
             serde_json::to_value(health).unwrap(),

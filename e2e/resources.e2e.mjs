@@ -97,3 +97,14 @@ test("shows the live object of the open pod as YAML, and copies it", async () =>
   const status = await detail.findElement(By.css('.yaml [role="status"]'));
   await driver.wait(async () => (await status.getText()) === "Copied", 5_000, "the YAML copied");
 });
+
+test("groups the pods by owner, and a group expands to its pods", async () => {
+  await driver.findElement(By.xpath('//*[@role="radiogroup" and @aria-label="View"]//label[normalize-space()="By owner"]')).click();
+  const tree = '//*[@role="treegrid" and @aria-label="Pods"]';
+  const owner = await driver.wait(until.elementLocated(By.xpath(`${tree}//tr[@aria-level="1"]/td[contains(., "ReplicaSet coredns-")]`)), 10_000);
+  await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", owner);
+  await owner.click();
+  await driver.wait(until.elementLocated(By.xpath(`${tree}//tr[@aria-level="2"]/td[starts-with(., "coredns-")]`)), 10_000);
+  await driver.findElement(By.xpath('//*[@role="radiogroup" and @aria-label="View"]//label[normalize-space()="Flat"]')).click();
+  await driver.wait(until.elementLocated(By.css(GRID)), 10_000);
+});

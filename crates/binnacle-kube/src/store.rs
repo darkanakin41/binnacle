@@ -1,7 +1,7 @@
 //! Rows of one list view, kept in Rust so the webview only receives the window it shows.
 //! Input is Table JSON as the API server sends it (`as=Table`, `includeObject=Metadata`, or `Object` for events).
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use kube::core::WatchEvent;
@@ -9,7 +9,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::health::{Health, evaluate};
+use crate::health::{Health, Status, evaluate};
 use crate::{ConnectError, Update};
 
 /// A list page or a watch event as the API server sends it. Deserializing into it skips managedFields
@@ -105,6 +105,16 @@ struct RowMeta {
     creation_timestamp: String,
     #[serde(deserialize_with = "pairs")]
     labels: Vec<(String, String)>,
+    #[serde(deserialize_with = "nullable")]
+    owner_references: Vec<OwnerRef>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+struct OwnerRef {
+    kind: String,
+    name: String,
+    controller: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -137,6 +147,9 @@ pub struct Row {
     pub last_seen: String,
     #[serde(skip)]
     labels: Vec<(String, String)>,
+    /// The controller among the owner references, which a grouped list groups by.
+    #[serde(skip)]
+    owner: Option<OwnerRef>,
     #[serde(skip)]
     rev: u64,
 }
@@ -149,7 +162,7 @@ pub struct Sort {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Filter {
     /// Case-insensitive substring of the name, the namespace or a cell `kubectl get` shows.
     pub text: String,
@@ -161,6 +174,42 @@ pub struct Filter {
     pub column: Option<ColumnFilter>,
     /// Only the unhealthy rows, see `health::evaluate`.
     pub problems: bool,
+    /// Leaves out the pods that ran to completion, which `Window::hidden` counts.
+    pub hide_completed: bool,
+}
+
+/// Shows the rows under one entry per owner: the rows of a controller, or a namespace's rows without one.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Grouping {
+    /// The keys of the groups whose rows show under them.
+    pub expanded: Vec<String>,
+}
+
+/// The summary of the rows of one owner.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Group<'a> {
+    /// `namespace/Kind/name`, or `namespace//` for the rows without an owner.
+    pub key: String,
+    pub namespace: &'a str,
+    /// Empty for the rows without an owner.
+    pub kind: &'a str,
+    pub name: &'a str,
+    pub rows: usize,
+    pub problems: usize,
+    pub statuses: BTreeMap<Status, usize>,
+    pub expanded: bool,
+    /// The latest rev of its rows, which changes with every change to one of them but a removal.
+    #[serde(skip)]
+    rev: u64,
+}
+
+/// One line of a list: a row, or the summary of a group.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Entry<'a> {
+    Row(&'a Row),
+    Group { group: Group<'a> },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -169,17 +218,22 @@ pub struct ColumnFilter {
     pub values: Vec<String>,
 }
 
-/// What the webview receives: the rows of the requested window and the count of rows that pass the filter.
+/// What the webview receives: the entries of the requested window and the counts.
 /// On updates, `columns` and `rows` are left out when they have not changed.
 /// It borrows the rows, so serializing it does not copy them first.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Window<'a> {
+    /// The entries of the list: the rows that pass the filter, or grouped, the groups and the rows of the expanded ones.
     pub total: usize,
     pub offset: usize,
+    /// The rows that pass the filter.
+    pub count: usize,
+    /// The completed pods the filter hides.
+    pub hidden: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub columns: Option<&'a [Column]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rows: Option<Vec<&'a Row>>,
+    pub rows: Option<Vec<Entry<'a>>>,
 }
 
 /// What a webview last received, to tell whether a batch of changes touches it.
@@ -188,8 +242,11 @@ pub struct Sent {
     offset: usize,
     limit: usize,
     total: usize,
+    count: usize,
+    hidden: usize,
     columns_rev: u64,
-    revs: Vec<u64>,
+    /// Per entry, the rev of a row, or the latest rev and the row count of a group.
+    revs: Vec<(u64, usize)>,
 }
 
 enum Label {
@@ -213,7 +270,10 @@ pub struct TableStore {
     view: Vec<u32>,
     sort: Sort,
     filter: Filter,
+    grouping: Option<Grouping>,
     labels: Vec<Label>,
+    /// The completed pods the filter hides.
+    hidden: usize,
     /// The indexes of the columns that `sort` and `filter` name, resolved once per rebuild.
     sort_index: Option<usize>,
     filter_index: Option<usize>,
@@ -289,6 +349,7 @@ impl TableStore {
         self.free.clear();
         self.ids.clear();
         self.view.clear();
+        self.hidden = 0;
         self.rev += 1;
     }
 
@@ -313,42 +374,44 @@ impl TableStore {
         Ok(())
     }
 
-    /// The rows from `offset` (clamped to the total) up to `limit` of them, and records them as sent.
+    /// Groups the rows by owner, or lists them flat with None. Takes effect on the next window.
+    pub fn set_grouping(&mut self, grouping: Option<Grouping>) {
+        self.grouping = grouping;
+    }
+
+    /// The entries from `offset` (clamped to the total) up to `limit` of them, and records them as sent.
     pub fn window(&self, offset: usize, limit: usize, sent: &mut Sent) -> Window<'_> {
-        let offset = offset.min(self.view.len());
-        let slots = &self.view[offset..(offset + limit).min(self.view.len())];
+        let (total, offset, rows) = self.entries(offset, limit);
         *sent = Sent {
             offset,
             limit,
-            total: self.view.len(),
+            total,
+            count: self.view.len(),
+            hidden: self.hidden,
             columns_rev: self.columns_rev,
-            revs: slots.iter().map(|&slot| self.row(slot).rev).collect(),
+            revs: rows.iter().map(Entry::rev).collect(),
         };
         Window {
-            total: self.view.len(),
+            total,
             offset,
+            count: self.view.len(),
+            hidden: self.hidden,
             columns: Some(&self.columns),
-            rows: Some(slots.iter().map(|&slot| self.row(slot)).collect()),
+            rows: Some(rows),
         }
     }
 
-    /// The changes since `sent`, or None when no change touches the sent window, the count or the columns.
+    /// The changes since `sent`, or None when no change touches the sent window, the counts or the columns.
     /// Several changes to one object between two calls reach the webview as one row.
     pub fn update(&self, sent: &mut Sent) -> Option<Window<'_>> {
-        let offset = sent.offset.min(self.view.len());
-        let slots = &self.view[offset..(offset + sent.limit).min(self.view.len())];
-        let rows_changed = offset != sent.offset
-            || slots.len() != sent.revs.len()
-            || slots
-                .iter()
-                .zip(&sent.revs)
-                .any(|(&slot, &rev)| self.row(slot).rev != rev);
-        let columns_changed = self.columns_rev != sent.columns_rev;
-        if !rows_changed && !columns_changed && self.view.len() == sent.total {
+        let before = std::mem::take(sent);
+        let mut window = self.window(before.offset, before.limit, sent);
+        let rows_changed = sent.offset != before.offset || sent.revs != before.revs;
+        let columns_changed = sent.columns_rev != before.columns_rev;
+        let counts = |sent: &Sent| (sent.total, sent.count, sent.hidden);
+        if !rows_changed && !columns_changed && counts(sent) == counts(&before) {
             return None;
         }
-        let limit = sent.limit;
-        let mut window = self.window(offset, limit, sent);
         if !rows_changed {
             window.rows = None;
         }
@@ -356,6 +419,82 @@ impl TableStore {
             window.columns = None;
         }
         Some(window)
+    }
+
+    /// The total, the clamped offset and the entries from it: the view's rows, or grouped, each group in the order of
+    /// its first row, followed by its rows when it is expanded.
+    fn entries(&self, offset: usize, limit: usize) -> (usize, usize, Vec<Entry<'_>>) {
+        let Some(grouping) = &self.grouping else {
+            let offset = offset.min(self.view.len());
+            let slots = &self.view[offset..(offset + limit).min(self.view.len())];
+            let rows = slots.iter().map(|&slot| Entry::Row(self.row(slot)));
+            return (self.view.len(), offset, rows.collect());
+        };
+        // shortcut: regroups the whole view on every window and batch, O(rows); keep the groups in the store if a
+        // 50,000-row grouped list shows in the bench.
+        let mut index = HashMap::new();
+        let mut groups: Vec<(String, Vec<u32>)> = Vec::new();
+        for &slot in &self.view {
+            let row = self.row(slot);
+            let owner = row.owner.as_ref();
+            let at = *index
+                .entry((
+                    row.namespace.as_str(),
+                    owner.map(|owner| (&owner.kind, &owner.name)),
+                ))
+                .or_insert_with(|| {
+                    let (kind, name) = owner.map_or(("", ""), |owner| (&owner.kind, &owner.name));
+                    groups.push((format!("{}/{kind}/{name}", row.namespace), Vec::new()));
+                    groups.len() - 1
+                });
+            groups[at].1.push(slot);
+        }
+        let mut lines = Vec::with_capacity(groups.len());
+        for (at, (key, slots)) in groups.iter().enumerate() {
+            lines.push((at, None));
+            if grouping.expanded.contains(key) {
+                lines.extend(slots.iter().map(|&slot| (at, Some(slot))));
+            }
+        }
+        let offset = offset.min(lines.len());
+        let entries = lines[offset..(offset + limit).min(lines.len())]
+            .iter()
+            .map(|&(at, slot)| match slot {
+                Some(slot) => Entry::Row(self.row(slot)),
+                None => {
+                    let (key, slots) = &groups[at];
+                    Entry::Group {
+                        group: self.group(key, slots, grouping.expanded.contains(key)),
+                    }
+                }
+            });
+        (lines.len(), offset, entries.collect())
+    }
+
+    fn group<'a>(&'a self, key: &str, slots: &[u32], expanded: bool) -> Group<'a> {
+        let first = self.row(slots[0]);
+        let (kind, name) = first
+            .owner
+            .as_ref()
+            .map_or(("", ""), |owner| (&owner.kind, &owner.name));
+        let mut group = Group {
+            key: key.into(),
+            namespace: &first.namespace,
+            kind,
+            name,
+            rows: slots.len(),
+            problems: 0,
+            statuses: BTreeMap::new(),
+            expanded,
+            rev: 0,
+        };
+        for &slot in slots {
+            let row = self.row(slot);
+            group.problems += row.health.problem as usize;
+            *group.statuses.entry(row.health.status).or_default() += 1;
+            group.rev = group.rev.max(row.rev);
+        }
+        group
     }
 
     fn set_columns(&mut self, columns: Vec<Column>) {
@@ -377,6 +516,7 @@ impl TableStore {
         let slot = match self.ids.get(&row.key) {
             Some(&slot) => {
                 self.unview(slot);
+                self.hidden -= self.hides(self.row(slot)) as usize;
                 slot
             }
             None => {
@@ -388,9 +528,11 @@ impl TableStore {
                 slot
             }
         };
-        let visible = self.matches(&row);
+        let matched = self.matches(&row);
+        let hidden = matched && self.filter.hide_completed && row.health.completed;
+        self.hidden += hidden as usize;
         self.rows[slot as usize] = Some(row);
-        if visible {
+        if matched && !hidden {
             let at = self
                 .view
                 .partition_point(|&other| self.compare(other, slot).is_lt());
@@ -404,6 +546,7 @@ impl TableStore {
         };
         self.rev += 1;
         self.unview(slot);
+        self.hidden -= self.hides(self.row(slot)) as usize;
         self.rows[slot as usize] = None;
         self.free.push(slot);
     }
@@ -426,11 +569,24 @@ impl TableStore {
             .as_ref()
             .and_then(|wanted| column(&wanted.name));
         (self.sort_index, self.filter_index) = (sort_index, filter_index);
+        let mut hidden = 0;
         let mut view: Vec<u32> = (0..self.rows.len() as u32)
-            .filter(|&slot| matches!(&self.rows[slot as usize], Some(row) if self.matches(row)))
+            .filter(|&slot| match &self.rows[slot as usize] {
+                Some(row) if self.matches(row) => {
+                    let hide = self.filter.hide_completed && row.health.completed;
+                    hidden += hide as usize;
+                    !hide
+                }
+                _ => false,
+            })
             .collect();
         view.sort_unstable_by(|&a, &b| self.compare(a, b));
-        self.view = view;
+        (self.view, self.hidden) = (view, hidden);
+    }
+
+    /// A completed pod that passes the rest of the filter, which the filter hides.
+    fn hides(&self, row: &Row) -> bool {
+        self.filter.hide_completed && row.health.completed && self.matches(row)
     }
 
     fn row(&self, slot: u32) -> &Row {
@@ -497,6 +653,15 @@ impl TableStore {
 enum SortKey<'a> {
     Number(f64),
     Text(&'a str),
+}
+
+impl Entry<'_> {
+    fn rev(&self) -> (u64, usize) {
+        match self {
+            Entry::Row(row) => (row.rev, 0),
+            Entry::Group { group } => (group.rev, group.rows),
+        }
+    }
 }
 
 impl SortKey<'_> {
@@ -626,6 +791,7 @@ impl From<TableRow> for Row {
             uid,
             creation_timestamp,
             labels,
+            owner_references,
         } = row.object.metadata;
         Row {
             key: if uid.is_empty() {
@@ -641,6 +807,7 @@ impl From<TableRow> for Row {
             involved: row.object.involved_object,
             last_seen,
             labels,
+            owner: owner_references.into_iter().find(|owner| owner.controller),
             rev: 0,
         }
     }
@@ -723,9 +890,19 @@ mod tests {
         window
             .rows
             .unwrap()
-            .into_iter()
-            .map(|row| format!("{}/{}", row.namespace, row.name))
+            .iter()
+            .map(|entry| match entry {
+                Entry::Row(row) => format!("{}/{}", row.namespace, row.name),
+                Entry::Group { group } => format!("[{}]", group.key),
+            })
             .collect()
+    }
+
+    fn row<'a>(entry: &Entry<'a>) -> &'a Row {
+        match entry {
+            Entry::Row(row) => row,
+            Entry::Group { .. } => panic!("a group, not a row"),
+        }
     }
 
     fn sorted(column: &str, descending: bool) -> Sort {
@@ -749,7 +926,7 @@ mod tests {
         let window = store.window(0, 10, &mut Sent::default());
 
         assert_eq!(window.columns.unwrap().len(), 5);
-        let row = &window.rows.unwrap()[0];
+        let row = row(&window.rows.unwrap()[0]);
         assert_eq!(
             (
                 row.key.as_str(),
@@ -919,7 +1096,7 @@ mod tests {
         store.set_query(sorted("Status", false), problems).unwrap();
         assert_eq!(names(&store), ["b/api", "c/img"]);
         let window = store.window(0, 1, &mut Sent::default());
-        assert!(window.rows.unwrap()[0].health.problem);
+        assert!(row(&window.rows.unwrap()[0]).health.problem);
     }
 
     #[test]
@@ -1020,7 +1197,7 @@ mod tests {
         ))));
         store.apply_event(WatchEvent::Modified(event(pod("a", "db", "Failed", 4, ""))));
         let rows = store.update(&mut sent).unwrap().rows.unwrap();
-        assert_eq!(rows[0].cells[1], "Failed");
+        assert_eq!(row(&rows[0]).cells[1], "Failed");
         assert_eq!(store.update(&mut sent), None);
 
         // A row added above the window shifts it.
@@ -1028,7 +1205,152 @@ mod tests {
             "0", "first", "Running", 0, "",
         ))));
         let rows = store.update(&mut sent).unwrap().rows.unwrap();
-        assert_eq!(rows[0].name, "first");
+        assert_eq!(row(&rows[0]).name, "first");
+    }
+
+    fn owned(namespace: &str, name: &str, status: &str, owner: &str) -> Value {
+        let mut row = pod(namespace, name, status, 0, "");
+        if let Some((kind, owner)) = owner.split_once('/') {
+            row["object"]["metadata"]["ownerReferences"] = json!([
+                { "apiVersion": "v1", "kind": "Node", "name": "n1", "uid": "u0" },
+                { "apiVersion": "apps/v1", "kind": kind, "name": owner, "uid": "u1", "controller": true },
+            ]);
+        }
+        row
+    }
+
+    fn grouped(expanded: &[&str]) -> Option<Grouping> {
+        Some(Grouping {
+            expanded: expanded.iter().map(|key| (*key).into()).collect(),
+        })
+    }
+
+    #[test]
+    fn groups_rows_by_controller_in_the_order_of_their_first_row() {
+        let mut store = TableStore::new("Pod");
+        store.apply_page(page(vec![
+            owned("a", "web-1", "Running", "ReplicaSet/web"),
+            owned("a", "web-2", "CrashLoopBackOff", "ReplicaSet/web"),
+            owned("a", "db-0", "Running", "StatefulSet/db"),
+            owned("a", "debug", "Running", ""),
+            owned("b", "web-1", "Running", "ReplicaSet/web"),
+        ]));
+        store
+            .set_query(sorted("Status", false), Filter::default())
+            .unwrap();
+        store.set_grouping(grouped(&["a/ReplicaSet/web"]));
+        assert_eq!(
+            names(&store),
+            [
+                "[a/ReplicaSet/web]",
+                "a/web-2",
+                "a/web-1",
+                "[a/StatefulSet/db]",
+                "[a//]",
+                "[b/ReplicaSet/web]"
+            ]
+        );
+
+        let window = store.window(0, 1, &mut Sent::default());
+        assert_eq!((window.total, window.count), (6, 5));
+        let json = serde_json::to_value(&window.rows.unwrap()[0]).unwrap();
+        assert_eq!(
+            json,
+            json!({ "group": {
+                "key": "a/ReplicaSet/web", "namespace": "a", "kind": "ReplicaSet", "name": "web",
+                "rows": 2, "problems": 1, "statuses": { "ok": 1, "fail": 1 }, "expanded": true,
+            }})
+        );
+
+        store.set_grouping(None);
+        assert_eq!(names(&store).len(), 5);
+    }
+
+    #[test]
+    fn hides_completed_pods_and_counts_them() {
+        let mut store = TableStore::new("Pod");
+        store.apply_page(page(vec![
+            owned("a", "job-1", "Completed", "Job/job"),
+            owned("a", "job-2", "Error", "Job/job"),
+            owned("a", "web", "Running", "ReplicaSet/web"),
+        ]));
+        let hide = |text: &str| Filter {
+            text: text.into(),
+            hide_completed: true,
+            ..Filter::default()
+        };
+        store.set_query(Sort::default(), hide("")).unwrap();
+        let mut sent = Sent::default();
+        let window = store.window(0, 10, &mut sent);
+        assert_eq!((window.count, window.hidden), (2, 1));
+        assert_eq!(names(&store), ["a/job-2", "a/web"]);
+
+        // Only the completed pods that pass the rest of the filter count.
+        store.set_query(Sort::default(), hide("web")).unwrap();
+        assert_eq!(store.window(0, 10, &mut sent).hidden, 0);
+        store.set_query(Sort::default(), hide("")).unwrap();
+        store.window(0, 10, &mut sent);
+
+        store.apply_event(WatchEvent::Modified(event(owned(
+            "a",
+            "job-2",
+            "Completed",
+            "Job/job",
+        ))));
+        store.apply_event(WatchEvent::Added(event(owned(
+            "a",
+            "job-3",
+            "Completed",
+            "Job/job",
+        ))));
+        let update = store.update(&mut sent).unwrap();
+        assert_eq!((update.count, update.hidden), (1, 3));
+        store.apply_event(WatchEvent::Deleted(event(owned(
+            "a",
+            "job-1",
+            "Completed",
+            "Job/job",
+        ))));
+        assert_eq!(store.update(&mut sent).unwrap().hidden, 2);
+
+        store.set_query(Sort::default(), Filter::default()).unwrap();
+        let window = store.window(0, 10, &mut sent);
+        assert_eq!((window.count, window.hidden), (3, 0));
+    }
+
+    #[test]
+    fn sends_a_collapsed_group_again_when_one_of_its_rows_changes() {
+        let mut store = TableStore::new("Pod");
+        store.apply_page(page(vec![
+            owned("a", "web-1", "Running", "ReplicaSet/web"),
+            owned("a", "web-2", "Running", "ReplicaSet/web"),
+        ]));
+        store.set_grouping(grouped(&[]));
+        let mut sent = Sent::default();
+        store.window(0, 10, &mut sent);
+        assert_eq!(store.update(&mut sent), None);
+
+        store.apply_event(WatchEvent::Modified(event(owned(
+            "a",
+            "web-2",
+            "OOMKilled",
+            "ReplicaSet/web",
+        ))));
+        let update = store.update(&mut sent).unwrap();
+        assert_eq!((update.total, update.count), (1, 2));
+        let Entry::Group { group } = &update.rows.unwrap()[0] else {
+            panic!("a row, not a group")
+        };
+        assert_eq!(group.problems, 1);
+
+        // A removed row changes the group's count, not its latest rev.
+        store.apply_event(WatchEvent::Deleted(event(owned(
+            "a",
+            "web-1",
+            "Running",
+            "ReplicaSet/web",
+        ))));
+        assert!(store.update(&mut sent).unwrap().rows.is_some());
     }
 
     #[test]
@@ -1084,7 +1406,7 @@ mod tests {
         let rows = window.rows.unwrap();
         assert_eq!(
             rows.iter()
-                .map(|row| row.last_seen.as_str())
+                .map(|entry| row(entry).last_seen.as_str())
                 .collect::<Vec<_>>(),
             [
                 "2026-01-04T00:00:00.000000Z",
@@ -1092,7 +1414,7 @@ mod tests {
                 "2026-01-02T00:00:00Z"
             ]
         );
-        let json = serde_json::to_value(rows[2]).unwrap();
+        let json = serde_json::to_value(&rows[2]).unwrap();
         assert_eq!(
             (&json["lastSeen"], &json["involved"]),
             (

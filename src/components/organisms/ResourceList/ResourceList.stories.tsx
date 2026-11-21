@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor } from "storybook/test";
-import type { Column, Health, Row } from "../../../table";
+import type { Column, Entry, Group, Health, Row } from "../../../table";
 import { ResourceList } from "./ResourceList";
 
 // Sample data: the server's Table columns for pods, and rows as Rust sends them, problems first.
@@ -41,6 +41,7 @@ const meta = {
     rows: PODS,
     offset: 0,
     total: PODS.length,
+    count: PODS.length,
     sort: { column: "Status" },
     onSort: fn(),
     filter: {},
@@ -100,8 +101,61 @@ export const Default: Story = {
   },
 };
 
+const group = (name: string, kind: string, rows: number, statuses: Group["statuses"], expanded = false): Entry => ({
+  group: { key: `apps/${kind}/${name}`, namespace: "apps", kind, name, rows, problems: statuses.fail ?? 0, statuses, expanded },
+});
+
+// Grouped as Rust sends it: each group in the order of its first row, problems first, and the rows of the expanded one.
+const GROUPED: Entry[] = [
+  group("open-webui-6c8d9b7f4", "ReplicaSet", 400, { fail: 2, pend: 3, ok: 395 }, true),
+  PODS[0],
+  PODS[1],
+  group("thumbnails-20261115", "Job", 288, { fail: 12, ok: 276 }),
+  group("queue", "StatefulSet", 3, { ok: 3 }),
+  group("", "", 1, { ok: 1 }),
+];
+
+/** Pods by owner, with the completed ones hidden: a group row expands or collapses on click or Enter. */
+export const Grouped: Story = {
+  args: { rows: GROUPED, total: GROUPED.length, count: 692, hidden: 312, grouped: true, onGrouped: fn(), filter: { hideCompleted: true } },
+  play: async ({ canvas, args }) => {
+    const web = canvas.getByRole("row", { name: /ReplicaSet open-webui/ });
+    await expect(web).toHaveAttribute("aria-expanded", "true");
+    await expect(web).toHaveTextContent("400 pods");
+    await expect(web).toHaveTextContent("2 failed");
+    await expect(canvas.getByRole("row", { name: /No owner/ })).toHaveAttribute("aria-expanded", "false");
+    await expect(canvas.getByText("692 Pods")).toBeVisible();
+
+    await userEvent.click(canvas.getByRole("row", { name: /Job thumbnails/ }));
+    await expect(args.onSelect).toHaveBeenLastCalledWith("apps/Job/thumbnails-20261115");
+    canvas.getByRole("row", { name: /StatefulSet queue/ }).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onSelect).toHaveBeenLastCalledWith("apps/StatefulSet/queue");
+
+    await expect(canvas.getByRole("radio", { name: "By owner" })).toBeChecked();
+    await userEvent.click(canvas.getByRole("radio", { name: "Flat" }));
+    await expect(args.onGrouped).toHaveBeenLastCalledWith(false);
+    const hide = canvas.getByRole("button", { name: /Hide completed/ });
+    await expect(hide).toHaveAttribute("aria-pressed", "true");
+    await expect(hide).toHaveTextContent("312 hidden");
+    await userEvent.click(hide);
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ hideCompleted: false });
+  },
+};
+
+/** The same pods flat: the pod list offers grouping and hiding without using them. */
+export const PodsFlat: Story = {
+  args: { grouped: false, onGrouped: fn(), filter: { hideCompleted: true }, hidden: 3 },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.getByRole("radio", { name: "Flat" })).toBeChecked();
+    await expect(canvas.queryAllByRole("row", { expanded: true })).toHaveLength(0);
+    await userEvent.click(canvas.getByRole("radio", { name: "By owner" }));
+    await expect(args.onGrouped).toHaveBeenLastCalledWith(true);
+  },
+};
+
 export const Loading: Story = {
-  args: { columns: [], rows: [], total: 0, loading: true },
+  args: { columns: [], rows: [], total: 0, count: 0, loading: true },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("grid")).toHaveAttribute("aria-busy", "true");
     await expect(canvas.getByText("Loading")).toBeVisible();
@@ -109,14 +163,14 @@ export const Loading: Story = {
 };
 
 export const Empty: Story = {
-  args: { rows: [], total: 0 },
+  args: { rows: [], total: 0, count: 0 },
   play: async ({ canvas }) => {
     await expect(canvas.getByText("No Pods in this cluster.")).toBeVisible();
   },
 };
 
 export const NoResults: Story = {
-  args: { rows: [], total: 0, filter: { text: "nginx" } },
+  args: { rows: [], total: 0, count: 0, filter: { text: "nginx" } },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("searchbox", { name: "Filter Pods" })).toHaveValue("nginx");
     await expect(canvas.getByText("No Pods match the filters.")).toBeVisible();
@@ -124,7 +178,7 @@ export const NoResults: Story = {
 };
 
 export const WithError: Story = {
-  args: { columns: [], rows: [], total: 0, error: 'pods is forbidden: User "dev" cannot list resource "pods" at the cluster scope' },
+  args: { columns: [], rows: [], total: 0, count: 0, error: 'pods is forbidden: User "dev" cannot list resource "pods" at the cluster scope' },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("alert")).toHaveTextContent("forbidden");
   },
@@ -180,7 +234,7 @@ const MANY = Array.from({ length: 60 }, (_, i) => pod("load", `worker-${String(i
 
 /** 5,000 pods: only the window Rust sent is rendered, and spacers stand in for the rest. */
 export const ManyRows: Story = {
-  args: { rows: MANY, total: 5000, sort: { column: "Name" } },
+  args: { rows: MANY, total: 5000, count: 5000, sort: { column: "Name" } },
   play: async ({ canvas, canvasElement, args }) => {
     await expect(args.onRange).toHaveBeenCalledWith(0, expect.any(Number));
     await expect(canvas.getAllByRole("row")).toHaveLength(61);
