@@ -25,11 +25,16 @@ cluster() {
     --k3s-arg '--kube-scheduler-arg=kube-api-burst=2000@server:0'
 }
 
-kwok() {
+# The kwok controller alone, for tests that add fake nodes of their own (`make it`).
+kwok_controller() {
   kubectl apply -f "$KWOK_URL/kwok.yaml" >/dev/null
   kubectl wait --for condition=established crd/stages.kwok.x-k8s.io
   kubectl apply -f "$KWOK_URL/stage-fast.yaml" >/dev/null
   kubectl -n kube-system rollout status deploy/kwok-controller --timeout=180s
+}
+
+kwok() {
+  kwok_controller
   kubectl apply -f - <<'EOF'
 apiVersion: v1
 kind: Node

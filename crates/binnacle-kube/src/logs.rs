@@ -1,0 +1,480 @@
+//! Pod logs: the pods a label selector matches, and one follow stream per pod into a capped buffer per stream.
+//! A view follows at most `MAX_STREAMS` pods, as each stream holds an API connection, like kubectl
+//! `--max-log-requests`.
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::{AsyncBufReadExt, StreamExt};
+use kube::Client;
+use kube::api::ListParams;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::ConnectError;
+use crate::health::{Status, evaluate};
+use crate::store::Column;
+use crate::watch::table_request;
+
+/// The streams a view follows unless the cluster settings raise it.
+pub const DEFAULT_STREAMS: usize = 5;
+/// The most streams a view may follow, whatever the settings say.
+pub const MAX_STREAMS: usize = 20;
+/// The lines kept per stream; older lines leave first.
+pub const LINES_PER_STREAM: usize = 5000;
+/// Longer lines are cut, so one huge line cannot grow the buffer.
+const MAX_LINE: usize = 16 * 1024;
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
+
+/// A pod a selector matches, as the stream picker lists it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LogPod {
+    pub name: String,
+    /// creationTimestamp, RFC 3339.
+    pub created: String,
+    pub node: String,
+    pub status: Status,
+    pub problem: bool,
+}
+
+/// How the picker orders the pods; the first ones are followed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Order {
+    #[default]
+    Newest,
+    /// The unhealthy pods, then the newest.
+    Problems,
+}
+
+/// The pods of `namespace` that `selector` (a label selector) matches, in `order`. Lists metadata only.
+pub async fn pods(
+    client: &Client,
+    namespace: &str,
+    selector: &str,
+    order: Order,
+) -> Result<Vec<LogPod>, ConnectError> {
+    let list = kube::core::Request::new(format!("/api/v1/namespaces/{namespace}/pods"))
+        .list(&ListParams::default().labels(selector))
+        .map_err(kube::Error::BuildRequest)?;
+    let uri = format!("{}&includeObject=Metadata", list.uri());
+    let table: Value = client.request(table_request(&uri)).await?;
+    let columns: Vec<Column> = serde_json::from_value(table["columnDefinitions"].clone())?;
+    let node = columns.iter().position(|column| column.name == "Node");
+    let mut pods: Vec<LogPod> = table["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| {
+            let cells = row["cells"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let meta = &row["object"]["metadata"];
+            let health = evaluate("Pod", &columns, cells);
+            let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+            LogPod {
+                name: text(&meta["name"]),
+                created: text(&meta["creationTimestamp"]),
+                node: node
+                    .and_then(|at| cells.get(at))
+                    .map(text)
+                    .unwrap_or_default(),
+                status: health.status,
+                problem: health.problem,
+            }
+        })
+        .collect();
+    sort(&mut pods, order);
+    Ok(pods)
+}
+
+fn sort(pods: &mut [LogPod], order: Order) {
+    // RFC 3339 times in UTC sort as text.
+    pods.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| a.name.cmp(&b.name)));
+    if order == Order::Problems {
+        pods.sort_by_key(|pod| !pod.problem);
+    }
+}
+
+/// What a view asks of each stream.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogOptions {
+    /// None for the only container of the pod.
+    pub container: Option<String>,
+    /// The last terminated container instead of the running one; it is not followed.
+    pub previous: bool,
+    /// The lines each stream starts with; None for the whole log.
+    pub tail: Option<u32>,
+    /// The pods followed at once: `DEFAULT_STREAMS` when None, `MAX_STREAMS` at most.
+    pub max_streams: Option<usize>,
+}
+
+/// One line of a stream.
+#[derive(Debug, Clone, PartialEq)]
+struct Line {
+    /// The arrival order across the streams of a view, which breaks ties between equal times.
+    seq: u64,
+    /// The time the container runtime stamped, RFC 3339 with 9 fraction digits so times sort as text.
+    time: String,
+    text: String,
+}
+
+#[derive(Debug, Default)]
+struct Stream {
+    pod: String,
+    lines: VecDeque<Line>,
+    error: Option<String>,
+    ended: bool,
+}
+
+/// The lines of one view, a capped buffer per stream, read in windows of the merged lines sorted by time.
+#[derive(Debug)]
+pub struct LogStore {
+    streams: Vec<Stream>,
+    cap: usize,
+    seq: u64,
+    rev: u64,
+}
+
+/// A line as the view shows it; `stream` indexes `LogWindow::streams`.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct LogLine<'a> {
+    pub stream: usize,
+    pub time: &'a str,
+    pub text: &'a str,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct StreamState<'a> {
+    pub pod: &'a str,
+    /// Why the last request failed; the stream retries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<&'a str>,
+    /// The stream reached the end of the log: the container stopped, or the previous container's log was read.
+    pub ended: bool,
+}
+
+/// The lines that contain the search, from `offset`, at most `limit` of them, of the `total` that do.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct LogWindow<'a> {
+    pub total: usize,
+    pub offset: usize,
+    pub lines: Vec<LogLine<'a>>,
+    pub streams: Vec<StreamState<'a>>,
+}
+
+impl LogStore {
+    pub fn new(pods: &[String], cap: usize) -> Self {
+        Self {
+            streams: pods
+                .iter()
+                .map(|pod| Stream {
+                    pod: pod.clone(),
+                    ..Stream::default()
+                })
+                .collect(),
+            cap,
+            seq: 0,
+            rev: 0,
+        }
+    }
+
+    /// Counts the changes, so a view sends only when something changed.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// Adds a line as the API sends it with `timestamps=true`: the time, a space, then the text.
+    fn push(&mut self, stream: usize, raw: &str) {
+        let (time, text) = raw.split_once(' ').unwrap_or(("", raw));
+        let mut end = text.len().min(MAX_LINE);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let stream = &mut self.streams[stream];
+        if stream.lines.len() == self.cap {
+            stream.lines.pop_front();
+        }
+        self.seq += 1;
+        stream.lines.push_back(Line {
+            seq: self.seq,
+            time: sortable_time(time),
+            text: text[..end].to_owned(),
+        });
+        (stream.error, stream.ended) = (None, false);
+        self.rev += 1;
+    }
+
+    fn set_state(&mut self, stream: usize, error: Option<String>, ended: bool) {
+        let stream = &mut self.streams[stream];
+        (stream.error, stream.ended) = (error, ended);
+        self.rev += 1;
+    }
+
+    /// The time of the last line of `stream`, to resume after it.
+    fn last_time(&self, stream: usize) -> Option<&str> {
+        self.streams[stream]
+            .lines
+            .back()
+            .map(|line| line.time.as_str())
+    }
+
+    /// The lines that contain `search`, ignoring ASCII case, oldest first.
+    fn matching(&self, search: &str) -> Vec<(usize, &Line)> {
+        let search = search.to_ascii_lowercase();
+        let mut lines: Vec<_> = self
+            .streams
+            .iter()
+            .enumerate()
+            .flat_map(|(at, stream)| stream.lines.iter().map(move |line| (at, line)))
+            .filter(|(_, line)| {
+                search.is_empty() || line.text.to_ascii_lowercase().contains(&search)
+            })
+            .collect();
+        lines.sort_unstable_by(|(_, a), (_, b)| (&a.time, a.seq).cmp(&(&b.time, b.seq)));
+        lines
+    }
+
+    /// The window from `offset`, or the last `limit` lines when `offset` is None.
+    pub fn window(&self, offset: Option<usize>, limit: usize, search: &str) -> LogWindow<'_> {
+        let lines = self.matching(search);
+        let total = lines.len();
+        let offset = offset.unwrap_or(total.saturating_sub(limit)).min(total);
+        LogWindow {
+            total,
+            offset,
+            lines: lines[offset..(offset + limit).min(total)]
+                .iter()
+                .map(|(stream, line)| LogLine {
+                    stream: *stream,
+                    time: &line.time,
+                    text: &line.text,
+                })
+                .collect(),
+            streams: self.states(),
+        }
+    }
+
+    pub fn states(&self) -> Vec<StreamState<'_>> {
+        self.streams
+            .iter()
+            .map(|stream| StreamState {
+                pod: &stream.pod,
+                error: stream.error.as_deref(),
+                ended: stream.ended,
+            })
+            .collect()
+    }
+
+    /// The lines that contain `search` as a file: one line each, prefixed with the time, and with the pod when the
+    /// view follows several.
+    pub fn text(&self, search: &str) -> String {
+        let several = self.streams.len() > 1;
+        self.matching(search)
+            .into_iter()
+            .map(|(stream, line)| match several {
+                true => format!("{} {} {}\n", self.streams[stream].pod, line.time, line.text),
+                false => format!("{} {}\n", line.time, line.text),
+            })
+            .collect()
+    }
+}
+
+/// RFC 3339 with the fraction padded to 9 digits; the runtime trims trailing zeros, which breaks sorting as text.
+fn sortable_time(time: &str) -> String {
+    let Some(utc) = time.strip_suffix('Z') else {
+        return time.to_owned();
+    };
+    let (seconds, fraction) = utc.split_once('.').unwrap_or((utc, ""));
+    format!("{seconds}.{fraction:0<9}Z")
+}
+
+/// The streams of one view. Dropping it stops them.
+pub struct LogStreams {
+    pub store: Arc<Mutex<LogStore>>,
+    /// The stream tasks still running; each holds or retries one API connection.
+    pub live: Arc<AtomicUsize>,
+    tasks: Vec<tokio::task::AbortHandle>,
+}
+
+impl LogStreams {
+    /// Follows the first `options.max_streams` of `pods` in `namespace`. Call it inside the Tokio runtime.
+    pub fn open(client: &Client, namespace: &str, pods: &[String], options: &LogOptions) -> Self {
+        let max = options.max_streams.unwrap_or(DEFAULT_STREAMS);
+        let pods = &pods[..pods.len().min(max.clamp(1, MAX_STREAMS))];
+        let store = Arc::new(Mutex::new(LogStore::new(pods, LINES_PER_STREAM)));
+        let live = Arc::new(AtomicUsize::new(0));
+        let tasks = pods
+            .iter()
+            .enumerate()
+            .map(|(stream, pod)| {
+                let path = format!("/api/v1/namespaces/{namespace}/pods/{pod}/log");
+                let running = Running::new(live.clone());
+                let task = follow(client.clone(), path, options.clone(), store.clone(), stream);
+                tokio::spawn(async move {
+                    let _running = running;
+                    task.await
+                })
+                .abort_handle()
+            })
+            .collect();
+        Self { store, live, tasks }
+    }
+}
+
+impl Drop for LogStreams {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
+/// Counts a stream task while it runs; an aborted task drops it too.
+struct Running(Arc<AtomicUsize>);
+
+impl Running {
+    fn new(live: Arc<AtomicUsize>) -> Self {
+        live.fetch_add(1, Ordering::SeqCst);
+        Self(live)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Streams one pod's log into the store. A followed stream that fails or ends, as when the container has not started
+/// yet or restarts, opens again after a growing delay, from the last line received. The log of a previous container
+/// is read once.
+async fn follow(
+    client: Client,
+    path: String,
+    options: LogOptions,
+    store: Arc<Mutex<LogStore>>,
+    stream: usize,
+) {
+    let mut retry_delay = Duration::from_secs(1);
+    loop {
+        let since = store.lock().unwrap().last_time(stream).map(str::to_owned);
+        let mut uri = format!(
+            "{path}?timestamps=true&follow={}&previous={}",
+            !options.previous, options.previous
+        );
+        if let Some(container) = &options.container {
+            uri.push_str(&format!("&container={container}"));
+        }
+        match (&since, options.tail) {
+            // The API returns the lines from that second on; the ones already kept are skipped below.
+            (Some(since), _) => {
+                if let Some(second) = since.get(..19) {
+                    uri.push_str(&format!("&sinceTime={second}Z"));
+                }
+            }
+            (None, Some(tail)) => uri.push_str(&format!("&tailLines={tail}")),
+            (None, None) => {}
+        }
+        let request = http::Request::get(uri)
+            .body(Vec::new())
+            .expect("the path comes from a pod name");
+        let error = match client.request_stream(request).await {
+            Ok(body) => {
+                let mut lines = std::pin::pin!(body.lines());
+                let mut error = None;
+                while let Some(line) = lines.next().await {
+                    match line {
+                        Ok(line) => {
+                            let mut store = store.lock().unwrap();
+                            let time = line.split(' ').next().map(sortable_time);
+                            if since.is_none() || time.as_deref() > store.last_time(stream) {
+                                store.push(stream, &line);
+                                retry_delay = Duration::from_secs(1);
+                            }
+                        }
+                        Err(failed) => {
+                            error = Some(failed.to_string());
+                            break;
+                        }
+                    }
+                }
+                error
+            }
+            Err(error) => Some(error.to_string()),
+        };
+        let ended = error.is_none();
+        store.lock().unwrap().set_state(stream, error, ended);
+        if options.previous && ended {
+            return;
+        }
+        tokio::time::sleep(retry_delay).await;
+        retry_delay = (retry_delay * 2).min(MAX_RETRY_DELAY);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pod(name: &str, created: &str, problem: bool) -> LogPod {
+        LogPod {
+            name: name.into(),
+            created: created.into(),
+            node: String::new(),
+            status: Status::Ok,
+            problem,
+        }
+    }
+
+    #[test]
+    fn orders_the_pods_newest_or_problems_first() {
+        let mut pods = vec![
+            pod("old", "2026-01-01T00:00:00Z", false),
+            pod("broken", "2026-01-02T00:00:00Z", true),
+            pod("new", "2026-01-03T00:00:00Z", false),
+        ];
+        let names = |pods: &[LogPod]| pods.iter().map(|pod| pod.name.clone()).collect::<Vec<_>>();
+        sort(&mut pods, Order::Newest);
+        assert_eq!(names(&pods), ["new", "broken", "old"]);
+        sort(&mut pods, Order::Problems);
+        assert_eq!(names(&pods), ["broken", "new", "old"]);
+    }
+
+    #[test]
+    fn keeps_the_last_lines_of_each_stream_and_merges_them_by_time() {
+        let mut store = LogStore::new(&["a".into(), "b".into()], 2);
+        store.push(0, "2026-01-01T00:00:01.5Z first a");
+        store.push(0, "2026-01-01T00:00:03Z second a");
+        store.push(0, "2026-01-01T00:00:04.25Z third a");
+        // The runtime trims trailing zeros: .25 is after .125.
+        store.push(1, "2026-01-01T00:00:04.125Z only b");
+
+        let window = store.window(None, 10, "");
+        let texts: Vec<_> = window
+            .lines
+            .iter()
+            .map(|line| (line.stream, line.text))
+            .collect();
+        assert_eq!(texts, [(0, "second a"), (1, "only b"), (0, "third a")]);
+        assert_eq!(window.lines[1].time, "2026-01-01T00:00:04.125000000Z");
+
+        let found = store.window(Some(0), 1, "THIRD");
+        assert_eq!((found.total, found.lines[0].text), (1, "third a"));
+        assert_eq!(store.window(None, 2, "").offset, 1);
+        assert_eq!(
+            store.text("only"),
+            "b 2026-01-01T00:00:04.125000000Z only b\n"
+        );
+    }
+
+    #[test]
+    fn cuts_long_lines_on_a_character_boundary() {
+        let mut store = LogStore::new(&["a".into()], 1);
+        store.push(0, &format!("2026-01-01T00:00:00Z {}", "é".repeat(MAX_LINE)));
+        assert_eq!(store.window(None, 1, "").lines[0].text.len(), MAX_LINE);
+    }
+}

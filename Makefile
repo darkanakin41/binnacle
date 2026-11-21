@@ -39,8 +39,10 @@ test: dev-image ## Run the Rust and frontend tests, and the Storybook interactio
 
 # The tests get a kubeconfig with only the k3d cluster, at 127.0.0.1: the API port k3d publishes on the Docker host,
 # local or docker-in-docker, where k3d may name another host. Add more with `#[ignore]` tests in crates/binnacle-kube/tests.
+# The kwok controller runs the fake pods of the log stream cap test, on a node the test adds.
 it: dev-image cluster ## Run the Rust integration tests against the k3d cluster
 	@mkdir -p $(dir $(IT_KUBECONFIG))
+	CLUSTER=$(CLUSTER) scripts/bench/run.sh kwok_controller
 	(umask 077 && k3d kubeconfig get $(CLUSTER) | sed 's#server: https://[^:]*:#server: https://127.0.0.1:#' > $(IT_KUBECONFIG))
 	$(COMPOSE) run --rm -v $(CURDIR)/$(IT_KUBECONFIG):/kubeconfig:ro -e BINNACLE_IT_KUBECONFIG=/kubeconfig it \
 		cargo test -p binnacle-kube --locked --test '*' -- --ignored

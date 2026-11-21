@@ -1,0 +1,213 @@
+//! Integration tests of the pod log streams against the k3d cluster; see tests/auth.rs for how `make it` runs them.
+//! `make it` installs the kwok controller, which runs the 400 pods of the cap test on a fake node without containers.
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use binnacle_kube::logs::{LogOptions, LogStreams, MAX_STREAMS, Order, pods};
+use binnacle_kube::{Kubeconfig, client};
+use k8s_openapi::api::apps::v1::Deployment;
+use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
+use kube::Client;
+use kube::api::{Api, DeleteParams, PostParams};
+use serde_json::json;
+
+async fn k3d() -> Client {
+    let path = std::env::var("BINNACLE_IT_KUBECONFIG")
+        .expect("BINNACLE_IT_KUBECONFIG names the k3d kubeconfig; run make it");
+    let kubeconfig = Kubeconfig::read_from(path).unwrap();
+    let context = kubeconfig.current_context.clone().unwrap();
+    client(&kubeconfig, &context, &Default::default())
+        .await
+        .unwrap()
+}
+
+/// The process id repeats from one container to the next, and a failed test leaves its namespace behind.
+async fn namespace(client: &Client, prefix: &str) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let name = format!("{prefix}-{}", now.unwrap().as_millis());
+    let namespace: Namespace =
+        serde_json::from_value(json!({ "metadata": { "name": name } })).unwrap();
+    Api::<Namespace>::all(client.clone())
+        .create(&PostParams::default(), &namespace)
+        .await
+        .unwrap();
+    name
+}
+
+async fn delete_namespace(client: &Client, name: &str) {
+    Api::<Namespace>::all(client.clone())
+        .delete(name, &DeleteParams::default())
+        .await
+        .unwrap();
+}
+
+/// Polls `check` every 200 ms until it holds, for at most `limit`.
+async fn wait_until(limit: Duration, what: &str, mut check: impl AsyncFnMut() -> bool) {
+    let start = Instant::now();
+    while !check().await {
+        assert!(start.elapsed() < limit, "{what} within {limit:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs the k3d cluster with kwok; run make it"]
+async fn follows_at_most_the_stream_cap_of_a_400_pod_deployment() {
+    let client = k3d().await;
+    let namespace = namespace(&client, "binnacle-it-logcap").await;
+    // A node of its own, deleted at the end, so the other tests count the k3d node only. The taint keeps the
+    // scheduler from placing their pods on it; this test's pods name it instead.
+    let node: Node = serde_json::from_value(json!({
+        "metadata": { "name": namespace, "annotations": { "kwok.x-k8s.io/node": "fake" } },
+        "spec": { "taints": [{ "key": "kwok.x-k8s.io/node", "value": "fake", "effect": "NoSchedule" }] },
+        "status": { "allocatable": { "cpu": "100", "memory": "100Gi", "pods": "1000" },
+                    "capacity": { "cpu": "100", "memory": "100Gi", "pods": "1000" } },
+    }))
+    .unwrap();
+    let nodes = Api::<Node>::all(client.clone());
+    nodes.create(&PostParams::default(), &node).await.unwrap();
+    let deployment: Deployment = serde_json::from_value(json!({
+        "metadata": { "name": "web" },
+        "spec": {
+            "replicas": 400,
+            "selector": { "matchLabels": { "app": "web" } },
+            "template": {
+                "metadata": { "labels": { "app": "web" } },
+                "spec": {
+                    "nodeName": namespace,
+                    "containers": [{ "name": "web", "image": "fake" }],
+                },
+            },
+        },
+    }))
+    .unwrap();
+    Api::<Deployment>::namespaced(client.clone(), &namespace)
+        .create(&PostParams::default(), &deployment)
+        .await
+        .unwrap();
+    let mut listed = Vec::new();
+    wait_until(Duration::from_secs(300), "400 pods", async || {
+        listed = pods(&client, &namespace, "app=web", Order::Newest)
+            .await
+            .unwrap();
+        listed.len() == 400
+    })
+    .await;
+    let names: Vec<_> = listed.iter().map(|pod| pod.name.clone()).collect();
+
+    // Every pod asked for, with the default cap, then with a cap above the most allowed.
+    let streams = LogStreams::open(&client, &namespace, &names, &LogOptions::default());
+    let followed: Vec<_> = streams
+        .store
+        .lock()
+        .unwrap()
+        .states()
+        .iter()
+        .map(|state| state.pod.to_owned())
+        .collect();
+    assert_eq!(followed, names[..5], "the 5 newest pods");
+    let raised = LogStreams::open(
+        &client,
+        &namespace,
+        &names,
+        &LogOptions {
+            max_streams: Some(400),
+            ..Default::default()
+        },
+    );
+    // kwok serves no logs, so each stream fails and retries; it keeps its place under the cap meanwhile.
+    wait_until(
+        Duration::from_secs(15),
+        "every stream to answer",
+        async || {
+            let store = streams.store.lock().unwrap();
+            store
+                .states()
+                .iter()
+                .all(|state| state.error.is_some() || state.ended)
+        },
+    )
+    .await;
+    assert_eq!(streams.live.load(Ordering::SeqCst), 5);
+    assert_eq!(raised.live.load(Ordering::SeqCst), MAX_STREAMS);
+
+    let (live, raised_live) = (streams.live.clone(), raised.live.clone());
+    drop((streams, raised));
+    wait_until(Duration::from_secs(5), "no stream left", async || {
+        live.load(Ordering::SeqCst) + raised_live.load(Ordering::SeqCst) == 0
+    })
+    .await;
+    nodes
+        .delete(&namespace, &DeleteParams::default())
+        .await
+        .unwrap();
+    delete_namespace(&client, &namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the k3d cluster; run make it"]
+async fn follows_new_lines_until_the_view_closes() {
+    let client = k3d().await;
+    let namespace = namespace(&client, "binnacle-it-logs").await;
+    let pod: Pod = serde_json::from_value(json!({
+        "metadata": { "name": "counter" },
+        "spec": {
+            "containers": [{
+                "name": "counter",
+                "image": "busybox:1.37",
+                "command": ["sh", "-c", "i=0; while true; do i=$((i+1)); echo line $i; sleep 0.2; done"],
+            }],
+        },
+    }))
+    .unwrap();
+    Api::<Pod>::namespaced(client.clone(), &namespace)
+        .create(&PostParams::default(), &pod)
+        .await
+        .unwrap();
+
+    // Opened before the container starts: the stream retries until it does.
+    let streams = LogStreams::open(
+        &client,
+        &namespace,
+        &["counter".into()],
+        &LogOptions {
+            tail: Some(3),
+            ..Default::default()
+        },
+    );
+    wait_until(Duration::from_secs(120), "10 lines", async || {
+        streams.store.lock().unwrap().window(None, 100, "").total >= 10
+    })
+    .await;
+    {
+        let store = streams.store.lock().unwrap();
+        let window = store.window(None, 100, "");
+        let numbers: Vec<u32> = window
+            .lines
+            .iter()
+            .map(|line| line.text.strip_prefix("line ").unwrap().parse().unwrap())
+            .collect();
+        assert!(
+            numbers.windows(2).all(|pair| pair[1] == pair[0] + 1),
+            "in order without gaps or repeats: {numbers:?}"
+        );
+        assert!(window.lines[0].time.ends_with('Z'));
+        let found = store.window(None, 100, "LINE 1");
+        assert!(found.total < window.total);
+        assert!(
+            found
+                .lines
+                .iter()
+                .all(|line| line.text.starts_with("line 1"))
+        );
+    }
+
+    let live = streams.live.clone();
+    assert_eq!(live.load(Ordering::SeqCst), 1);
+    drop(streams);
+    wait_until(Duration::from_secs(5), "the stream stopped", async || {
+        live.load(Ordering::SeqCst) == 0
+    })
+    .await;
+    delete_namespace(&client, &namespace).await;
+}

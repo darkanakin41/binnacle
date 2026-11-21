@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+pub mod logs;
 pub mod table;
 
 #[derive(Serialize)]
@@ -423,8 +424,10 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(table::TableViews::default())
+        .manage(logs::LogViews::default())
         .setup(|app| {
             table::flush_every_batch(app.handle().clone());
+            logs::flush_every_batch(app.handle().clone());
             // A cache: an unreadable file starts over, and the next connection replaces it.
             app.manage(Snapshots(Mutex::new(
                 read_json(app.handle(), SNAPSHOTS_FILE).unwrap_or_default(),
@@ -462,7 +465,12 @@ pub fn run() {
             save_connection,
             table::open_table,
             table::table_window,
-            table::close_table
+            table::close_table,
+            logs::log_pods,
+            logs::open_logs,
+            logs::log_window,
+            logs::save_logs,
+            logs::close_logs
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
