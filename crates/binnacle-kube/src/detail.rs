@@ -63,10 +63,8 @@ pub async fn read(
             "{path}/{name}?includeObject=Object"
         )))
         .await?;
-    let (mut object, health) = object_and_health(&kind.resource.kind, read);
-    if let Some(metadata) = object["metadata"].as_object_mut() {
-        metadata.remove("managedFields");
-    }
+    let (object, health) = object_and_health(&kind.resource.kind, read);
+    let object = shown(object);
     let uid = object["metadata"]["uid"]
         .as_str()
         .unwrap_or_default()
@@ -190,6 +188,27 @@ fn children(kind: &str, table: &Value, owner: Option<&str>) -> Vec<Child> {
     // RFC 3339 times in UTC sort as text.
     children.sort_by(|a, b| b.created.cmp(&a.created));
     children
+}
+
+/// The object without `metadata.managedFields`, which no view shows.
+pub(crate) fn shown(mut object: Value) -> Value {
+    if let Some(metadata) = object["metadata"].as_object_mut() {
+        metadata.remove("managedFields");
+    }
+    object
+}
+
+/// The OpenAPI v3 document of the API group version of `kind`, which holds its schema, for the YAML editor.
+pub async fn schema(client: &Client, kind: &Kind) -> Result<Value, ConnectError> {
+    let resource = &kind.resource;
+    let path = if resource.group.is_empty() {
+        format!("/openapi/v3/api/{}", resource.version)
+    } else {
+        format!("/openapi/v3/apis/{}/{}", resource.group, resource.version)
+    };
+    Ok(client
+        .request(http::Request::get(path).body(Vec::new())?)
+        .await?)
 }
 
 fn summary(events: Vec<DynamicObject>) -> Vec<ObjectEvent> {

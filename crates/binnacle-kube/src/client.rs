@@ -31,6 +31,10 @@ pub enum ConnectError {
     Failed {
         message: String,
     },
+    /// The object changed on the cluster since the app read it, so the write was refused.
+    Conflict {
+        message: String,
+    },
 }
 
 impl<E: std::error::Error + 'static> From<E> for ConnectError {

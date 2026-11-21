@@ -248,18 +248,57 @@ async fn delete_resource(
     namespace: String,
     name: String,
 ) -> Result<(), ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    let served = served(&watches, &context, &group, &kind).await?;
+    binnacle_kube::actions::delete(&client, &served, &namespace, &name).await
+}
+
+/// Replaces the object `name` of the `group`/`kind` of a context with the edited `object` and returns it as stored;
+/// with `dry_run`, the API server only checks it. Refused on a context in read-only mode, whatever the webview shows.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn apply_resource(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    group: String,
+    kind: String,
+    namespace: String,
+    name: String,
+    object: serde_json::Value,
+    dry_run: bool,
+) -> Result<serde_json::Value, ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    let served = served(&watches, &context, &group, &kind).await?;
+    binnacle_kube::actions::replace(&client, &served, &namespace, &name, &object, dry_run).await
+}
+
+/// The OpenAPI v3 document that holds the schema of the `group`/`kind` of a context, for the YAML editor.
+#[tauri::command]
+async fn resource_schema(
+    watches: State<'_, WatchManager>,
+    context: String,
+    group: String,
+    kind: String,
+) -> Result<serde_json::Value, ConnectError> {
+    let client = watches.client(&context).await?;
+    let served = served(&watches, &context, &group, &kind).await?;
+    binnacle_kube::detail::schema(&client, &served).await
+}
+
+fn refuse_read_only(app: &tauri::AppHandle, context: &str) -> Result<(), ConnectError> {
     let settings =
-        load_config(&app, CLUSTERS_FILE).map_err(|message| ConnectError::Failed { message })?;
-    if read_only(&settings, &context) {
+        load_config(app, CLUSTERS_FILE).map_err(|message| ConnectError::Failed { message })?;
+    if read_only(&settings, context) {
         return Err(ConnectError::Failed {
             message: format!(
                 "{context} is in read-only mode; turn it off in Settings > Clusters > Safety"
             ),
         });
     }
-    let client = watches.client(&context).await?;
-    let served = served(&watches, &context, &group, &kind).await?;
-    binnacle_kube::actions::delete(&client, &served, &namespace, &name).await
+    Ok(())
 }
 
 /// Whether `clusters.json`, as the webview saved it, sets `context` to read-only mode.
@@ -352,7 +391,7 @@ fn save_layouts(app: tauri::AppHandle, layouts: serde_json::Value) -> Result<(),
 
 /// The Settings > Clusters identity and defaults of every context, keyed by context, from `clusters.json` in the app
 /// config directory, or null before the first save. The webview owns their shape;
-/// `delete_resource` reads only `safety.readOnly`.
+/// the write commands read only `safety.readOnly`.
 #[tauri::command]
 fn load_cluster_settings(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     load_config(&app, CLUSTERS_FILE)
@@ -456,6 +495,8 @@ pub fn run() {
             search_resources,
             resource_detail,
             delete_resource,
+            apply_resource,
+            resource_schema,
             save_theme,
             load_layouts,
             save_layouts,
