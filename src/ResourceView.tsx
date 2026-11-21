@@ -12,6 +12,7 @@ import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialo
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
 import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
+import type { ShellTarget } from "./PodShell";
 import type { Edit } from "./components/organisms/YamlView/YamlView";
 
 const PREFIX = "resource:";
@@ -33,10 +34,11 @@ type Props = {
   onOpen: (resource: Resource) => void;
   /** Opens the logs of the pods a workload selects. */
   onLogs: (target: LogTarget) => void;
+  onShell: (target: ShellTarget) => void;
 };
 
 /** The detail of one object, read when it opens; a pod's has its logs, a workload's opens the logs of its pods. */
-export function ResourceView({ resource, settings, onOpen, onLogs }: Props) {
+export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Props) {
   const { context, group, kind, namespace, name } = resource;
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState<string>();
@@ -70,6 +72,8 @@ export function ResourceView({ resource, settings, onOpen, onLogs }: Props) {
 
   const readOnly = settings?.safety?.readOnly;
   const editDenied = useDenial(readOnly ? undefined : "update", resource);
+  // A shell can change anything, so read-only mode has none; Rust refuses it too.
+  const shell = !readOnly && object && group === "" && kind === "Pod" && { context, namespace, pod: name, containers: containersOf(object) };
   // Apply always goes through the diff and the dry run of the YAML view, as production requires.
   const edit = useMemo<Edit | undefined>(
     () =>
@@ -117,11 +121,16 @@ export function ResourceView({ resource, settings, onOpen, onLogs }: Props) {
           deleted ? (
             <span role="status">Deleted</span>
           ) : (
-            (logs || canDelete) && (
+            (logs || shell || canDelete) && (
               <>
                 {logs && (
                   <Button size="sm" onClick={() => onLogs(logs)}>
                     Logs
+                  </Button>
+                )}
+                {shell && (
+                  <Button size="sm" onClick={() => onShell(shell)}>
+                    Shell
                   </Button>
                 )}
                 {canDelete && (

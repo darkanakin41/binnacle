@@ -1,7 +1,7 @@
 // The keyboard model of the "Focus order" and "Keyboard map" prototypes.
 
 /** The focus regions, in F6 order. A region joins the cycle when an element with `data-region="<id>"` is mounted. */
-export const REGIONS = ["cluster-tabs", "search", "context", "sidebar", "list-toolbar", "list", "detail-actions", "detail"] as const;
+export const REGIONS = ["cluster-tabs", "search", "context", "sidebar", "list-toolbar", "list", "detail-actions", "detail", "terminal"] as const;
 export type Region = (typeof REGIONS)[number];
 
 export type Shortcut = { keys: string[]; label: string };
@@ -39,6 +39,10 @@ export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
     { keys: ["Left", "Right"], label: "On the tabs: switch view" },
     { keys: ["Ctrl", "F"], label: "In the YAML: search" },
     { keys: ["Esc"], label: "Back to the list" },
+  ],
+  terminal: [
+    { keys: ["Alt", "1-9"], label: "To the shell, not to a layout" },
+    { keys: ["F6"], label: "Leave the terminal" },
   ],
 };
 
@@ -89,6 +93,13 @@ export const KEYMAP: ShortcutGroup[] = [
       { keys: ["Ctrl", "Shift", "["], label: "In the YAML: fold the block at the cursor" },
       { keys: ["Ctrl", "Shift", "]"], label: "In the YAML: unfold the block at the cursor" },
       { keys: ["Esc"], label: "In the YAML search: close it" },
+    ],
+  },
+  {
+    title: "Terminal",
+    shortcuts: [
+      { keys: ["F6"], label: "Leave the terminal" },
+      { keys: ["Alt", "1-9"], label: "Goes to the shell, not to a layout; every other key does too" },
     ],
   },
   {

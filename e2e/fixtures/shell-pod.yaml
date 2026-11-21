@@ -1,0 +1,12 @@
+# The pod the shell e2e test opens shells in; `make e2e` creates it.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-shell
+  namespace: default
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: main
+      image: busybox:1.37
+      command: ["sleep", "infinity"]

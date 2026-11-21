@@ -16,6 +16,7 @@ import { useFocusRegions } from "./keyboard/useFocusRegions";
 import { Palette, type Command, type Resource } from "./Palette";
 import { ResourceView, resourceView, viewResource } from "./ResourceView";
 import { PodLogs, logsView, viewLogs, type LogTarget } from "./PodLogs";
+import { PodShell, shellView, viewShell, type ShellTarget } from "./PodShell";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
@@ -108,6 +109,7 @@ export default function App() {
 
   // A tab next to the detail it opens from, which stays open.
   const openLogs = (target: LogTarget) => setShow({ view: logsView(target), title: `Logs: ${target.label}` });
+  const openShell = (target: ShellTarget) => setShow({ view: shellView(target), title: `Shell: ${target.pod}` });
 
   // shortcut: a plain toggle stands in for the settings view until the workspace can open it as a tab.
   return (
@@ -162,9 +164,11 @@ export default function App() {
                   // A kind's list, `kind:<API group>/<Kind>`, needs the cluster the layout belongs to; an object names its own.
                   render={(view, title) => {
                     const resource = viewResource(view);
-                    if (resource) return <ResourceView resource={resource} settings={clusterSettings?.[resource.context]} onOpen={openResource} onLogs={openLogs} />;
+                    if (resource) return <ResourceView resource={resource} settings={clusterSettings?.[resource.context]} onOpen={openResource} onLogs={openLogs} onShell={openShell} />;
                     const logs = viewLogs(view);
                     if (logs) return <PodLogs {...logs} settings={clusterSettings?.[logs.context]?.logs} />;
+                    const shell = viewShell(view);
+                    if (shell) return <PodShell {...shell} />;
                     return (
                       connected &&
                       view.startsWith("kind:") && (
@@ -185,7 +189,16 @@ export default function App() {
         </main>
       </div>
       <Palette open={palette} onClose={() => setPalette(false)} contexts={contexts} commands={commands} onOpen={openResource} />
-      <StatusBar hints={palette ? PALETTE_HINTS : keys ? [{ keys: ["?"], label: "Close" }] : [...((region && REGION_HINTS[region]) ?? []), ...ANYWHERE]} />
+      <StatusBar
+        hints={
+          palette
+            ? PALETTE_HINTS
+            : keys
+              ? [{ keys: ["?"], label: "Close" }]
+              : // The terminal takes the keys that work anywhere else.
+                [...((region && REGION_HINTS[region]) ?? []), ...(region === "terminal" ? [] : ANYWHERE)]
+        }
+      />
     </div>
   );
 }
