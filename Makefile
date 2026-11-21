@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev storybook test it e2e lint fmt fmt-check licences ci dev-image cluster cluster-delete bench bench-check
+.PHONY: help dev storybook test it e2e lint fmt fmt-check licences ci dev-image cluster cluster-delete bench bench-check release-linux
 
 export UID := $(shell id -u)
 export GID := $(shell id -g)
@@ -16,6 +16,9 @@ CLUSTER ?= binnacle
 BENCH_CLUSTER ?= binnacle-bench
 E2E_KUBECONFIG := target/e2e/kubeconfig
 IT_KUBECONFIG := target/it/kubeconfig
+# The release version comes from the nearest `v*` tag; CI passes the pushed tag as `VERSION=`.
+VERSION ?= $(patsubst v%,%,$(shell git describe --tags --match 'v[0-9]*' 2>/dev/null || echo v0.0.0))
+RELEASE_DIR := target/release-linux
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -95,3 +98,12 @@ bench: dev-image ## Run the benchmark scenarios on the k3d cluster $(BENCH_CLUST
 
 bench-check: bench ## Run the benchmarks, then fail when a metric regresses past scripts/bench/baseline.json
 	$(RUN) node scripts/bench/check.mjs scripts/bench/baseline.json target/bench/results.json
+
+# Runs on the host like `make dev`: the bundles link against the system WebKitGTK. The version overrides the one in
+# tauri.conf.json, which sets the app version and the bundle names; Cargo keeps its own.
+release-linux: ## Build the Linux AppImage and .deb on the host, with SHA-256 checksums, into target/release-linux
+	$(INSTALL)
+	$(PNPM) tauri build --bundles appimage,deb --config '{"version":"$(VERSION)"}'
+	rm -rf $(RELEASE_DIR) && mkdir -p $(RELEASE_DIR)
+	cp target/release/bundle/appimage/Binnacle_$(VERSION)_*.AppImage target/release/bundle/deb/Binnacle_$(VERSION)_*.deb $(RELEASE_DIR)/
+	cd $(RELEASE_DIR) && sha256sum * > SHA256SUMS

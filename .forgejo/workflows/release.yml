@@ -1,0 +1,32 @@
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    # The bundles build in the job container, as `make release-linux` does on a host: it needs Node, Rust and WebKitGTK.
+    container:
+      image: harbor.local.darkanakin41.com/docker-hub/library/node:24-bookworm
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential file jq
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: make release-linux VERSION="${GITHUB_REF_NAME#v}"
+      # RELEASE_TOKEN: a Forgejo access token with write access to the repository.
+      - env:
+          TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          api="$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/releases"
+          id=$(curl -fsS -X POST -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' \
+            -d "{\"tag_name\": \"$GITHUB_REF_NAME\", \"name\": \"$GITHUB_REF_NAME\"}" "$api" | jq -r .id)
+          for file in target/release-linux/*; do
+            curl -fsS -X POST -H "Authorization: token $TOKEN" -F "attachment=@$file" \
+              "$api/$id/assets?name=$(basename "$file")" > /dev/null
+          done
