@@ -1,0 +1,52 @@
+# The objects the kind-details e2e test opens; `make e2e` creates them, and a Job of the CronJob.
+# Nothing here starts a pod: the Deployment has no replicas and the CronJob's jobs are suspended.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-web
+  namespace: default
+spec:
+  replicas: 0
+  selector:
+    matchLabels: { app: e2e-web }
+  template:
+    metadata:
+      labels: { app: e2e-web }
+    spec:
+      containers:
+        - name: main
+          image: e2e/web
+          resources:
+            requests: { cpu: 10m }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: e2e-scaler
+  namespace: default
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: e2e-web }
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 50 }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: e2e-cron
+  namespace: default
+spec:
+  schedule: "0 0 1 1 *"
+  jobTemplate:
+    spec:
+      suspend: true
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: main
+              image: e2e/job

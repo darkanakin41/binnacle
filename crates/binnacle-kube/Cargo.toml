@@ -6,8 +6,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+croner = { version = "4", default-features = false, features = ["jiff"] }
 futures = "0.3"
 http = "1"
+jiff = "0.2"
 kube = { version = "5.1", features = ["oidc", "proxy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -1,17 +1,39 @@
-//! The full object and its events, read when its detail opens.
+//! The full object and its events, read when its detail opens, with what the detail of a Node or a CronJob adds.
 use kube::Client;
 use kube::api::{Api, ListParams};
-use kube::core::{ApiResource, DynamicObject};
+use kube::core::{ApiResource, DynamicObject, Resource};
 use serde_json::Value;
 
-use crate::{ConnectError, Kind};
+use crate::health::{Health, evaluate};
+use crate::store::Column;
+use crate::watch::table_request;
+use crate::{ConnectError, Kind, schedule};
 
 #[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Detail {
     /// Without `metadata.managedFields`, which no view shows.
     pub object: Value,
+    /// As the lists evaluate it, from the object's row.
+    pub health: Health,
     /// Newest first; None when RBAC denies the user a list of the events.
     pub events: Option<Vec<ObjectEvent>>,
+    /// The pods on a Node, or the Jobs of a CronJob, newest first; None when RBAC denies their list. Empty for the
+    /// other kinds.
+    pub children: Option<Vec<Child>>,
+    /// When a CronJob runs next, RFC 3339; None for the other kinds, a suspended CronJob or a schedule it cannot read.
+    pub next_run: Option<String>,
+}
+
+/// A pod on a Node, or a Job of a CronJob, as its list row shows it.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Child {
+    pub namespace: String,
+    pub name: String,
+    pub created: String,
+    /// The Status cell, such as Running or Complete.
+    pub status: String,
+    pub health: Health,
 }
 
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -34,16 +56,21 @@ pub async fn read(
     namespace: &str,
     name: &str,
 ) -> Result<Detail, ConnectError> {
-    let api: Api<DynamicObject> = if kind.namespaced {
-        Api::namespaced_with(client.clone(), namespace, &kind.resource)
-    } else {
-        Api::all_with(client.clone(), &kind.resource)
-    };
-    let mut object = serde_json::to_value(api.get(name).await?)?;
+    let path = DynamicObject::url_path(&kind.resource, kind.namespaced.then_some(namespace));
+    // One read returns the object and the row its health is evaluated from.
+    let read: Value = client
+        .request(table_request(&format!(
+            "{path}/{name}?includeObject=Object"
+        )))
+        .await?;
+    let (mut object, health) = object_and_health(&kind.resource.kind, read);
     if let Some(metadata) = object["metadata"].as_object_mut() {
         metadata.remove("managedFields");
     }
-    let uid = object["metadata"]["uid"].as_str().unwrap_or_default();
+    let uid = object["metadata"]["uid"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     let events = ApiResource {
         group: String::new(),
         version: "v1".into(),
@@ -64,7 +91,105 @@ pub async fn read(
         Err(kube::Error::Api(status)) if status.code == 403 => None,
         list => Some(summary(list?.items)),
     };
-    Ok(Detail { object, events })
+    let (children, next_run) = match (kind.resource.group.as_str(), kind.resource.kind.as_str()) {
+        ("", "Node") => {
+            let pods =
+                format!("/api/v1/pods?fieldSelector=spec.nodeName%3D{name}&includeObject=Metadata");
+            (rows(client, &pods, "Pod", None).await?, None)
+        }
+        ("batch", "CronJob") => {
+            let jobs = format!("/apis/batch/v1/namespaces/{namespace}/jobs?includeObject=Metadata");
+            let spec = &object["spec"];
+            let next_run = (spec["suspend"] != true)
+                .then(|| {
+                    let schedule = spec["schedule"].as_str()?;
+                    schedule::next_run(schedule, spec["timeZone"].as_str(), jiff::Timestamp::now())
+                })
+                .flatten()
+                .map(|at| at.to_string());
+            (rows(client, &jobs, "Job", Some(&uid)).await?, next_run)
+        }
+        _ => (Some(Vec::new()), None),
+    };
+    Ok(Detail {
+        object,
+        health,
+        events,
+        children,
+        next_run,
+    })
+}
+
+/// The object of a one-row Table, and its health. A server that sends the object itself, as an aggregated API may,
+/// gives no row and the default health.
+fn object_and_health(kind: &str, mut read: Value) -> (Value, Health) {
+    if read["kind"] != "Table" {
+        return (read, Health::default());
+    }
+    let columns: Vec<Column> =
+        serde_json::from_value(read["columnDefinitions"].take()).unwrap_or_default();
+    let row = &mut read["rows"][0];
+    let cells = row["cells"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let health = evaluate(kind, &columns, cells);
+    (row["object"].take(), health)
+}
+
+/// The rows of the `kind` list at `uri`, owned by `owner` when given; None when RBAC denies the list.
+async fn rows(
+    client: &Client,
+    uri: &str,
+    kind: &str,
+    owner: Option<&str>,
+) -> Result<Option<Vec<Child>>, ConnectError> {
+    match client.request::<Value>(table_request(uri)).await {
+        Err(kube::Error::Api(status)) if status.code == 403 => Ok(None),
+        table => Ok(Some(children(kind, &table?, owner))),
+    }
+}
+
+fn children(kind: &str, table: &Value, owner: Option<&str>) -> Vec<Child> {
+    let columns: Vec<Column> =
+        serde_json::from_value(table["columnDefinitions"].clone()).unwrap_or_default();
+    let status = columns
+        .iter()
+        .position(|column| column.name == "Status" && column.priority == 0);
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let mut children: Vec<_> = table["rows"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|row| {
+            owner.is_none_or(|owner| {
+                row["object"]["metadata"]["ownerReferences"]
+                    .as_array()
+                    .is_some_and(|owners| owners.iter().any(|reference| reference["uid"] == owner))
+            })
+        })
+        .map(|row| {
+            let cells = row["cells"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let metadata = &row["object"]["metadata"];
+            Child {
+                namespace: text(&metadata["namespace"]),
+                name: text(&metadata["name"]),
+                created: text(&metadata["creationTimestamp"]),
+                status: status
+                    .and_then(|index| cells.get(index))
+                    .map(text)
+                    .unwrap_or_default(),
+                health: evaluate(kind, &columns, cells),
+            }
+        })
+        .collect();
+    // RFC 3339 times in UTC sort as text.
+    children.sort_by(|a, b| b.created.cmp(&a.created));
+    children
 }
 
 fn summary(events: Vec<DynamicObject>) -> Vec<ObjectEvent> {
@@ -140,5 +265,69 @@ mod tests {
                 },
             ]
         );
+    }
+
+    fn columns() -> Value {
+        json!([
+            { "name": "Name", "type": "string", "priority": 0 },
+            { "name": "Status", "type": "string", "priority": 0 },
+            { "name": "Completions", "type": "string", "priority": 0 },
+            { "name": "Age", "type": "string", "priority": 0 },
+        ])
+    }
+
+    #[test]
+    fn evaluates_the_health_of_the_object_from_its_row() {
+        let read = json!({
+            "kind": "Table",
+            "columnDefinitions": columns(),
+            "rows": [{ "cells": ["j", "Failed", "0/1", "1d"], "object": { "kind": "Job", "metadata": { "name": "j" } } }],
+        });
+        let (object, health) = object_and_health("Job", read);
+        assert_eq!(
+            object,
+            json!({ "kind": "Job", "metadata": { "name": "j" } })
+        );
+        assert_eq!(health.status, crate::health::Status::Failing);
+
+        let plain = json!({ "kind": "NodeMetrics", "metadata": { "name": "n" } });
+        assert_eq!(
+            object_and_health("NodeMetrics", plain.clone()),
+            (plain, Health::default())
+        );
+    }
+
+    #[test]
+    fn lists_the_owned_rows_newest_first() {
+        let row = |name: &str, status: &str, created: &str, owner: &str| {
+            json!({
+                "cells": [name, status, "1/1", "1d"],
+                "object": { "metadata": {
+                    "name": name, "namespace": "apps", "creationTimestamp": created,
+                    "ownerReferences": [{ "uid": owner }],
+                } },
+            })
+        };
+        let table = json!({
+            "columnDefinitions": columns(),
+            "rows": [
+                row("reindex-1", "Complete", "2026-11-20T10:00:00Z", "cron"),
+                row("reindex-2", "Failed", "2026-11-21T10:00:00Z", "cron"),
+                row("other", "Complete", "2026-11-21T11:00:00Z", "someone-else"),
+            ],
+        });
+        let jobs = children("Job", &table, Some("cron"));
+        let shown: Vec<_> = jobs
+            .iter()
+            .map(|job| (job.name.as_str(), job.status.as_str(), job.health.problem))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("reindex-2", "Failed", true),
+                ("reindex-1", "Complete", false)
+            ]
+        );
+        assert_eq!(children("Job", &table, None).len(), 3);
     }
 }

@@ -5,6 +5,8 @@ import { ResourceDetail, type Detail } from "./ResourceDetail";
 // Sample data, as `resource_detail` returns it. Links are never selected or disabled; the detail has loading and
 // error states, and no hover of its own.
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const OK = { status: "ok", problem: false } as const;
+const EXTRA = { health: OK, children: [], nextRun: null };
 
 const POD: Detail = {
   object: {
@@ -30,6 +32,8 @@ const POD: Detail = {
       containerStatuses: [{ name: "open-webui", state: { waiting: { reason: "CrashLoopBackOff" } } }],
     },
   },
+  ...EXTRA,
+  health: { status: "fail", problem: true },
   events: [
     { type: "Warning", reason: "BackOff", message: "Back-off restarting failed container open-webui", count: 61, last: ago(2) },
     { type: "Normal", reason: "Pulled", message: "Image ghcr.io/open-webui/open-webui:v0.6.18 already present", count: 15, last: ago(2) },
@@ -48,6 +52,7 @@ const DEPLOYMENT: Detail = {
       ],
     },
   },
+  ...EXTRA,
   events: [],
 };
 
@@ -57,7 +62,99 @@ const WIDGET: Detail = {
     kind: "Widget",
     metadata: { name: "gear", namespace: "default", uid: "c0de", creationTimestamp: ago(5) },
   },
+  ...EXTRA,
   events: null,
+};
+
+const HPA: Detail = {
+  object: {
+    apiVersion: "autoscaling/v2",
+    kind: "HorizontalPodAutoscaler",
+    metadata: { name: "authentik-server", namespace: "apps", uid: "a1", creationTimestamp: ago(41 * 1440) },
+    spec: {
+      scaleTargetRef: { apiVersion: "apps/v1", kind: "Deployment", name: "authentik-server" },
+      minReplicas: 1,
+      maxReplicas: 4,
+      metrics: [
+        { type: "Resource", resource: { name: "cpu", target: { type: "Utilization", averageUtilization: 70 } } },
+        { type: "Resource", resource: { name: "memory", target: { type: "Utilization", averageUtilization: 80 } } },
+      ],
+    },
+    status: {
+      currentReplicas: 4,
+      desiredReplicas: 4,
+      currentMetrics: [{ type: "Resource", resource: { name: "cpu", current: { averageUtilization: 82, averageValue: "410m" } } }],
+      conditions: [
+        { type: "AbleToScale", status: "True", reason: "ReadyForNewScale" },
+        { type: "ScalingLimited", status: "True", reason: "TooManyReplicas", message: "the desired replica count is more than the maximum replica count" },
+      ],
+    },
+  } as Detail["object"],
+  ...EXTRA,
+  health: { status: "limit", problem: false },
+  events: [],
+};
+
+const NODE: Detail = {
+  object: {
+    apiVersion: "v1",
+    kind: "Node",
+    metadata: { name: "k3s-w-2", uid: "n2", creationTimestamp: ago(90 * 1440) },
+    status: {
+      capacity: { cpu: "8", memory: "32826584Ki", pods: "110" },
+      allocatable: { cpu: "7800m", memory: "32724184Ki", pods: "110" },
+      conditions: [
+        { type: "MemoryPressure", status: "False", reason: "KubeletHasSufficientMemory" },
+        { type: "Ready", status: "True", reason: "KubeletReady", message: "kubelet is posting ready status" },
+      ],
+    },
+  } as Detail["object"],
+  ...EXTRA,
+  children: [
+    { namespace: "apps", name: "open-webui-6c8d9b7f4-q7m2x", created: ago(3 * 1440), status: "CrashLoopBackOff", health: { status: "fail", problem: true } },
+    { namespace: "kube-system", name: "coredns-7b98449c4-2xq9z", created: ago(9 * 1440), status: "Running", health: OK },
+  ],
+  events: [],
+};
+
+const JOB: Detail = {
+  object: {
+    apiVersion: "batch/v1",
+    kind: "Job",
+    metadata: {
+      name: "reindex-28911460",
+      namespace: "apps",
+      uid: "j1",
+      creationTimestamp: ago(40),
+      ownerReferences: [{ apiVersion: "batch/v1", kind: "CronJob", name: "reindex", controller: true }],
+    },
+    spec: { completions: 1, parallelism: 1, backoffLimit: 2 },
+    status: {
+      failed: 3,
+      startTime: ago(40),
+      conditions: [{ type: "Failed", status: "True", reason: "BackoffLimitExceeded", message: "Job has reached the specified backoff limit" }],
+    },
+  } as Detail["object"],
+  ...EXTRA,
+  health: { status: "fail", problem: true },
+  events: [],
+};
+
+const CRONJOB: Detail = {
+  object: {
+    apiVersion: "batch/v1",
+    kind: "CronJob",
+    metadata: { name: "reindex", namespace: "apps", uid: "c1", creationTimestamp: ago(60 * 1440) },
+    spec: { schedule: "*/20 * * * *", concurrencyPolicy: "Forbid" },
+    status: { lastScheduleTime: ago(40), lastSuccessfulTime: ago(60) },
+  } as Detail["object"],
+  ...EXTRA,
+  children: [
+    { namespace: "apps", name: "reindex-28911460", created: ago(40), status: "Failed", health: { status: "fail", problem: true } },
+    { namespace: "apps", name: "reindex-28911440", created: ago(60), status: "Complete", health: OK },
+  ],
+  nextRun: new Date(Date.now() + 5 * 60_000).toISOString(),
+  events: [],
 };
 
 const meta = {
@@ -149,5 +246,70 @@ export const Events: Story = {
     await expect(canvas.getByText("BackOff")).toBeVisible();
     await expect(canvas.getByRole("img", { name: "Warning" })).toBeVisible();
     await expect(canvas.queryByRole("region", { name: "Metadata" })).toBeNull();
+  },
+};
+
+/** An HPA at its maximum: the replica range, each metric against its target, and a link to what it scales. */
+export const HorizontalPodAutoscaler: Story = {
+  args: { kind: "HorizontalPodAutoscaler", name: "authentik-server", detail: HPA },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.getByText("At limit", { selector: ".pill" })).toBeVisible();
+    const replicas = canvas.getByRole("region", { name: "Replicas" });
+    await expect(replicas).toHaveTextContent("Minimum1Current4Desired4Maximum4");
+    const metrics = canvas.getByRole("region", { name: "Metrics" });
+    await expect(metrics).toHaveTextContent("82% / 70% target");
+    await expect(metrics).toHaveTextContent("unknown / 80% target");
+    await expect(canvas.getByText("TooManyReplicas", { exact: false })).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Deployment authentik-server" }));
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "apps", kind: "Deployment", namespace: "apps", name: "authentik-server" });
+  },
+};
+
+/** A node: capacity against allocatable, its conditions, and the pods it runs in a tab of their own. */
+export const Node: Story = {
+  args: { kind: "Node", name: "k3s-w-2", detail: NODE },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.getByText("Ready", { selector: ".pill" })).toBeVisible();
+    await expect(canvas.getByRole("region", { name: "Capacity" })).toHaveTextContent("cpu7800m8memory32724184Ki32826584Ki");
+    await expect(canvas.getByText("MemoryPressure")).toBeVisible();
+    await userEvent.click(canvas.getByRole("tab", { name: "Pods" }));
+    await expect(canvas.getByText("CrashLoopBackOff")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Pod coredns-7b98449c4-2xq9z" }));
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "", kind: "Pod", namespace: "kube-system", name: "coredns-7b98449c4-2xq9z" });
+  },
+};
+
+/** A job past its back-off limit: failed from the list's health, with its completions. */
+export const Job: Story = {
+  args: { kind: "Job", name: "reindex-28911460", detail: JOB },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Failed", { selector: ".pill" })).toBeVisible();
+    const completions = canvas.getByRole("region", { name: "Completions" });
+    await expect(completions).toHaveTextContent("Succeeded0 of 1");
+    await expect(completions).toHaveTextContent("Failed3, back-off limit 2");
+    await expect(completions).not.toHaveTextContent("Duration");
+  },
+};
+
+/** A CronJob: its schedule with the next run, and the jobs it keeps, newest first. */
+export const CronJob: Story = {
+  args: { kind: "CronJob", name: "reindex", detail: CRONJOB },
+  play: async ({ canvas, args }) => {
+    const schedule = canvas.getByRole("region", { name: "Schedule" });
+    await expect(schedule).toHaveTextContent("Schedule*/20 * * * *");
+    await expect(schedule).toHaveTextContent(/Next runin [45]m/);
+    await expect(schedule).toHaveTextContent("Last run40m ago");
+    const jobs = canvas.getAllByRole("button", { name: /^Job reindex-/ });
+    await expect(jobs.map((job) => job.textContent)).toEqual(["Job reindex-28911460", "Job reindex-28911440"]);
+    await userEvent.click(jobs[1]);
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "batch", kind: "Job", namespace: "apps", name: "reindex-28911440" });
+  },
+};
+
+/** The user may not list the jobs of a CronJob. */
+export const CronJobDenied: Story = {
+  args: { kind: "CronJob", name: "reindex", detail: { ...CRONJOB, children: null } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("region", { name: "Jobs" })).toHaveTextContent("You cannot list them.");
   },
 };

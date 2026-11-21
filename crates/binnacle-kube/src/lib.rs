@@ -3,6 +3,7 @@ pub mod actions;
 mod client;
 pub mod detail;
 pub mod health;
+mod schedule;
 pub mod search;
 pub mod snapshot;
 pub mod store;

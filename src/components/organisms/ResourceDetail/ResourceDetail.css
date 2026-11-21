@@ -111,3 +111,71 @@
   color: var(--fg);
   font-weight: 500;
 }
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s2);
+  margin: 0;
+}
+
+.stat {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--bg2);
+}
+
+.stat dt {
+  font-size: var(--t11);
+  color: var(--fg3);
+}
+
+.stat dd {
+  margin: 0;
+  font: 600 var(--t14) / 1.4 var(--mono);
+  color: var(--fg);
+}
+
+.captable {
+  border-collapse: collapse;
+  font-size: var(--t12);
+}
+
+.captable th,
+.captable td {
+  padding: 2px var(--s4) 2px 0;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.captable thead th,
+.captable tbody th {
+  font-weight: 400;
+  color: var(--fg3);
+}
+
+.captable td {
+  font-family: var(--mono);
+  color: var(--fg);
+}
+
+.children {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.children li {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 2px 0;
+  font-size: var(--t12);
+}
+
+.children .link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

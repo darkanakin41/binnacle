@@ -47,10 +47,13 @@ export function summaryStatus({ metadata, status }: KubeObject): { status: Statu
   return { status: "unk", reason: "Unknown" };
 }
 
+/** The API group of an `apiVersion`, empty for the core group. */
+export const apiGroup = (apiVersion: string) => (apiVersion.includes("/") ? apiVersion.split("/")[0] : "");
+
 /** The owners of the object, then the node of a pod. */
 export function related({ metadata, spec }: KubeObject): Ref[] {
   const owners = (metadata.ownerReferences ?? []).map(({ apiVersion, kind, name }) => ({
-    group: apiVersion.includes("/") ? apiVersion.split("/")[0] : "",
+    group: apiGroup(apiVersion),
     kind,
     namespace: metadata.namespace ?? "",
     name,

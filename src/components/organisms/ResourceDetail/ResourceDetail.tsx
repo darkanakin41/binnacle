@@ -1,9 +1,12 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
+import type { Health } from "../../../table";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { ManagedBy } from "../../molecules/ManagedBy/ManagedBy";
 import { Tabs } from "../../molecules/Tabs/Tabs";
 import { DetailHeader } from "../DetailHeader/DetailHeader";
 import { age } from "../ResourceList/columns";
+import { Children, KindSections } from "./KindSections";
+import { Section } from "./Section";
 import { related, summaryStatus, type KubeObject, type Ref } from "./summary";
 import "./ResourceDetail.css";
 
@@ -11,8 +14,13 @@ import "./ResourceDetail.css";
 const YamlView = lazy(() => import("../YamlView/YamlView").then(({ YamlView }) => ({ default: YamlView })));
 
 export type ObjectEvent = { type: string; reason: string; message: string; count: number; last: string };
-/** As `resource_detail` returns it; `events` is null when the user may not list them. */
-export type Detail = { object: KubeObject; events: ObjectEvent[] | null };
+/** A pod on a node, or a job of a CronJob; `status` is its Status cell. */
+export type Child = { namespace: string; name: string; created: string; status: string; health: Health };
+/**
+ * As `resource_detail` returns it; `events` and `children` are null when the user may not list them. `children` holds
+ * the pods of a Node or the jobs of a CronJob, `nextRun` when a CronJob runs next (RFC 3339).
+ */
+export type Detail = { object: KubeObject; health: Health; events: ObjectEvent[] | null; children: Child[] | null; nextRun: string | null };
 
 type Props = {
   kind: string;
@@ -26,20 +34,13 @@ type Props = {
   actions?: ReactNode;
 };
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="sect" aria-label={title}>
-      <h3>{title}</h3>
-      {children}
-    </section>
-  );
-}
-
 /** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its events. */
 export function ResourceDetail({ kind, name, detail, error, onOpen, actions }: Props) {
   const [view, setView] = useState("overview");
   const object = detail?.object;
-  const summary = object && summaryStatus(object);
+  // The list's health shows when the object reports no status of its own, such as an HPA at its maximum.
+  const health = detail?.health.status;
+  const summary = object && (summaryStatus(object) ?? (health && health !== "ok" ? { status: health, reason: undefined } : undefined));
   const refs = object ? related(object) : [];
   const controller = object?.metadata.ownerReferences?.find((owner) => owner.controller);
   const created = object?.metadata.creationTimestamp;
@@ -80,6 +81,21 @@ type ViewsProps = { detail: Detail; label: string; refs: Ref[]; view: string; on
 function Views({ detail, label, refs, view, onView, onOpen }: ViewsProps) {
   const views = [
     { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} /> },
+    ...(detail.object.kind === "Node" && detail.object.apiVersion === "v1"
+      ? [
+          {
+            value: "pods",
+            label: "Pods",
+            panel: (
+              <div className="dbody" tabIndex={0}>
+                <Section title="Pods">
+                  <Children kind="Pod" group="" items={detail.children} onOpen={onOpen} />
+                </Section>
+              </div>
+            ),
+          },
+        ]
+      : []),
     {
       value: "yaml",
       label: "YAML",
@@ -98,11 +114,12 @@ function Views({ detail, label, refs, view, onView, onOpen }: ViewsProps) {
   );
 }
 
-function Overview({ detail: { object }, refs, onOpen }: { detail: Detail; refs: Ref[]; onOpen: (ref: Ref) => void }) {
-  const { metadata, status } = object;
+function Overview({ detail, refs, onOpen }: { detail: Detail; refs: Ref[]; onOpen: (ref: Ref) => void }) {
+  const { metadata, status } = detail.object;
   return (
     // Focusable, so the keyboard reaches and scrolls it.
     <div className="dbody" tabIndex={0}>
+      <KindSections detail={detail} onOpen={onOpen} />
       {status?.conditions && status.conditions.length > 0 && (
         <Section title="Conditions">
           <dl className="kv">
