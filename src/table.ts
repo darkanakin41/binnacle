@@ -1,11 +1,15 @@
 // The contract of the list views whose rows live in Rust, see src-tauri/src/table.rs.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ConnectError } from "./App";
+import type { Status } from "./theme/status";
 
 export type Column = { name: string; type: string; format: string; priority: number };
 
+/** Evaluated in Rust, crates/binnacle-kube/src/health.rs: `problem` counts the row as unhealthy. */
+export type Health = { status: Status; problem: boolean };
+
 // `created` is the creationTimestamp: render the Age column from it, as its cell is stale.
-export type Row = { key: string; namespace: string; name: string; created: string; cells: unknown[] };
+export type Row = { key: string; namespace: string; name: string; created: string; cells: unknown[]; health: Health };
 
 // Updates leave out `columns` and `rows` when they did not change.
 export type Window = { total: number; offset: number; columns?: Column[]; rows?: Row[] };
@@ -18,7 +22,7 @@ export type Filter = {
   // Equality-based label selector: `a=b,c!=d,e,!f`.
   labels?: string;
   column?: { name: string; values: string[] };
-  /** Only the rows whose Status is not a healthy one. */
+  /** Only the unhealthy rows. */
   problems?: boolean;
 };
 

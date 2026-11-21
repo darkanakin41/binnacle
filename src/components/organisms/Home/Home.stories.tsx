@@ -14,7 +14,8 @@ const snapshot = (minutesAgo: number, extra: Partial<Snapshot> = {}): Snapshot =
   latencyMs: 30,
   namespaces: 9,
   pods: 41,
-  unhealthyPods: 0,
+  unhealthy: 0,
+  problems: {},
   metricsApi: true,
   argoCd: false,
   lastConnected: NOW - minutesAgo * 60_000,
@@ -27,7 +28,7 @@ const meta = {
   component: Home,
   args: {
     clusters: [
-      { context: "homelab", server: "https://10.0.100.10:6443", source: null, snapshot: snapshot(2, { argoCd: true, unhealthyPods: 8 }) },
+      { context: "homelab", server: "https://10.0.100.10:6443", source: null, snapshot: snapshot(2, { argoCd: true, unhealthy: 8, problems: { "/Pod": { status: "fail", count: 8 } } }) },
       { context: "lab-backup", server: "https://10.0.100.40:6443", source: null, snapshot: snapshot(6 * 24 * 60) },
       { context: "work-staging", server: "https://staging.eks.example", source: WORK, snapshot: snapshot(24 * 60, { distribution: "EKS", version: "v1.30.5-eks-ce1d5eb" }) },
       { context: "work-int", server: "https://int.eks.example", source: WORK, snapshot: null },

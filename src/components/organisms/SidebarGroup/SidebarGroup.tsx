@@ -1,10 +1,10 @@
 import { useId, type ReactNode } from "react";
-import { STATUS, type Status } from "../../../theme/status";
+import { STATUS, type Problems } from "../../../theme/status";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import "./SidebarGroup.css";
 
-/** A count of resources in a bad state; it replaces the plain count. */
-export type Problems = { status: Status; count: number };
+// A count of resources in a bad state; it replaces the plain count.
+export type { Problems };
 
 export type SidebarItem = {
   id: string;

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { Sidebar } from "./components/organisms/Sidebar/Sidebar";
-import { groupKinds, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
+import { groupKinds, kindId, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
 import type { ConnectError } from "./App";
 import { DEFAULT_OPEN, DEFAULT_PINNED, type ClusterSettings } from "./clusters";
 
@@ -43,6 +43,7 @@ export function ClusterSidebar({
     <>
       <Sidebar
         kinds={kinds}
+        problems={Object.fromEntries(kinds.flatMap((kind) => (kind.problems ? [[kindId(kind), kind.problems]] : [])))}
         pinned={settings?.pinned ?? DEFAULT_PINNED}
         open={layout.open}
         onToggleGroup={(id) =>

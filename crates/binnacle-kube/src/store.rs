@@ -9,6 +9,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::health::{Health, evaluate};
 use crate::{ConnectError, Update};
 
 /// A list page or a watch event as the API server sends it. Deserializing into it skips managedFields
@@ -38,6 +39,8 @@ pub struct ListMeta {
 struct TableRow {
     #[serde(deserialize_with = "nullable")]
     cells: Vec<Value>,
+    /// Null with `includeObject=None`.
+    #[serde(deserialize_with = "nullable")]
     object: RowObject,
 }
 
@@ -80,6 +83,7 @@ pub struct Row {
     /// creationTimestamp; the server renders the Age cell when it sends the row, so the cell goes stale.
     pub created: String,
     pub cells: Vec<Value>,
+    pub health: Health,
     #[serde(skip)]
     labels: Vec<(String, String)>,
     #[serde(skip)]
@@ -104,7 +108,7 @@ pub struct Filter {
     pub labels: String,
     /// The cell of this column equals one of the values, e.g. a Status column.
     pub column: Option<ColumnFilter>,
-    /// Only the rows whose Status cell is not a healthy one, see `healthy`.
+    /// Only the unhealthy rows, see `health::evaluate`.
     pub problems: bool,
 }
 
@@ -146,6 +150,8 @@ enum Label {
 
 #[derive(Default)]
 pub struct TableStore {
+    /// The kind of the rows, which `health::evaluate` reads some statuses by.
+    kind: String,
     columns: Vec<Column>,
     columns_rev: u64,
     /// Slots; `ids` maps a key to its slot, and freed slots are reused.
@@ -160,11 +166,26 @@ pub struct TableStore {
     /// The indexes of the columns that `sort` and `filter` name, resolved once per rebuild.
     sort_index: Option<usize>,
     filter_index: Option<usize>,
-    status_index: Option<usize>,
     rev: u64,
 }
 
+impl Table {
+    /// The health of each row of a `kind` list.
+    pub fn health<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = Health> + 'a {
+        self.rows
+            .iter()
+            .map(move |row| evaluate(kind, &self.column_definitions, &row.cells))
+    }
+}
+
 impl TableStore {
+    pub fn new(kind: &str) -> Self {
+        Self {
+            kind: kind.into(),
+            ..Self::default()
+        }
+    }
+
     pub fn total(&self) -> usize {
         self.view.len()
     }
@@ -299,6 +320,9 @@ impl TableStore {
     fn upsert(&mut self, mut row: Row) {
         self.rev += 1;
         row.rev = self.rev;
+        // shortcut: evaluated when the row arrives, so a Pending row with no later event never times out into a
+        // problem; re-evaluate on a timer if stuck rows go unnoticed.
+        row.health = evaluate(&self.kind, &self.columns, &row.cells);
         let slot = match self.ids.get(&row.key) {
             Some(&slot) => {
                 self.unview(slot);
@@ -351,7 +375,6 @@ impl TableStore {
             .as_ref()
             .and_then(|wanted| column(&wanted.name));
         (self.sort_index, self.filter_index) = (sort_index, filter_index);
-        self.status_index = column("Status");
         let mut view: Vec<u32> = (0..self.rows.len() as u32)
             .filter(|&slot| matches!(&self.rows[slot as usize], Some(row) if self.matches(row)))
             .collect();
@@ -394,11 +417,7 @@ impl TableStore {
     fn matches(&self, row: &Row) -> bool {
         let filter = &self.filter;
         (filter.namespaces.is_empty() || filter.namespaces.contains(&row.namespace))
-            && (!filter.problems
-                || self
-                    .status_index
-                    .and_then(|index| row.cells.get(index)?.as_str())
-                    .is_some_and(|status| !healthy(status)))
+            && (!filter.problems || row.health.problem)
             && self.labels.iter().all(|label| label.matches(&row.labels))
             && filter.column.as_ref().is_none_or(|wanted| {
                 self.filter_index
@@ -442,10 +461,9 @@ fn sort_key<'a>(row: &'a Row, column: &Column, index: usize) -> Option<SortKey<'
     if column.name == "Age" {
         return (!row.created.is_empty()).then_some(SortKey::Text(&row.created));
     }
-    // Problems first: ascending puts every unhealthy status before the healthy ones, by namespace and name.
+    // Problems first: ascending puts every unhealthy row before the others, by namespace and name.
     if column.name == "Status" {
-        let status = row.cells.get(index)?.as_str()?;
-        return Some(SortKey::Number(healthy(status) as u8 as f64));
+        return Some(SortKey::Number(!row.health.problem as u8 as f64));
     }
     match row.cells.get(index)? {
         Value::Number(number) => number.as_f64().map(SortKey::Number),
@@ -460,17 +478,8 @@ fn sort_key<'a>(row: &'a Row, column: &Column, index: usize) -> Option<SortKey<'
     }
 }
 
-/// The Status cells of the built-in kinds that need no attention. src/components/organisms/ResourceList keeps the
-/// same list to draw the status icons.
-fn healthy(status: &str) -> bool {
-    matches!(
-        status,
-        "Running" | "Completed" | "Succeeded" | "Active" | "Bound" | "Available" | "Ready"
-    )
-}
-
 /// Seconds in a Kubernetes human duration such as `2y10d`, `5h30m` or `45s`.
-fn duration_secs(text: &str) -> Option<f64> {
+pub(crate) fn duration_secs(text: &str) -> Option<f64> {
     let (mut total, mut number) = (0.0, None::<f64>);
     for c in text.chars() {
         if let Some(digit) = c.to_digit(10) {
@@ -567,6 +576,7 @@ impl From<TableRow> for Row {
             name,
             created: creation_timestamp,
             cells: row.cells,
+            health: Health::default(),
             labels,
             rev: 0,
         }
@@ -825,23 +835,28 @@ mod tests {
 
     #[test]
     fn sorts_problems_first_and_filters_them() {
-        let mut store = store(vec![
+        let mut store = TableStore::new("Pod");
+        // The Age cells say 5m: not yet Pending for too long.
+        store.apply_page(page(vec![
             pod("a", "web", "Running", 0, ""),
             pod("b", "api", "CrashLoopBackOff", 3, ""),
             pod("a", "job", "Completed", 0, ""),
             pod("a", "db", "Pending", 0, ""),
-        ]);
+            pod("c", "img", "ImagePullBackOff", 0, ""),
+        ]));
         store
             .set_query(sorted("Status", false), Filter::default())
             .unwrap();
-        assert_eq!(names(&store), ["a/db", "b/api", "a/job", "a/web"]);
+        assert_eq!(names(&store), ["b/api", "c/img", "a/db", "a/job", "a/web"]);
 
         let problems = Filter {
             problems: true,
             ..Filter::default()
         };
         store.set_query(sorted("Status", false), problems).unwrap();
-        assert_eq!(names(&store), ["a/db", "b/api"]);
+        assert_eq!(names(&store), ["b/api", "c/img"]);
+        let window = store.window(0, 1, &mut Sent::default());
+        assert!(window.rows.unwrap()[0].health.problem);
     }
 
     #[test]

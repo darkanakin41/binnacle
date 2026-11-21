@@ -62,3 +62,17 @@ export const STATUS: Record<Status, { label: string; color: string; shape: React
     ),
   },
 };
+
+/** A badge: the unhealthy objects in the colour of the worst, or else the objects at their limit. */
+export type Problems = { status: Status; count: number };
+
+// The worst status first; At limit is a notice, so it never outranks a problem.
+const WORST: Status[] = ["fail", "term", "pend", "unk", "limit", "ok"];
+
+/** Badges added up: the unhealthy objects count, and the ones at their limit only when nothing is unhealthy. */
+export function addProblems(found: Problems[]): Problems | undefined {
+  const status = WORST.find((status) => found.some((problem) => problem.status === status));
+  if (!status) return undefined;
+  const counted = found.filter((problem) => (problem.status === "limit") === (status === "limit"));
+  return { status, count: counted.reduce((total, problem) => total + problem.count, 0) };
+}

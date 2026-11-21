@@ -161,16 +161,26 @@ fn save_favourites(app: tauri::AppHandle, favourites: Vec<String>) -> Result<(),
 }
 
 /// The kinds of a context the sidebar shows: the ones it serves with list and watch, each locked when RBAC denies the
-/// user a list in the namespace of the context.
+/// user a list in the namespace of the context, with the badge of its snapshot, so the sidebar and Home agree.
+/// shortcut: the badges are as of the last connection; make them live when a cluster watch of the checked kinds is
+/// affordable.
 #[tauri::command]
 async fn sidebar_kinds(
     watches: State<'_, WatchManager>,
+    snapshots: State<'_, Snapshots>,
     context: String,
 ) -> Result<Vec<serde_json::Value>, ConnectError> {
     let client = watches.client(&context).await?;
     let kinds = watches.kinds(&context).await?;
     let allowed =
         binnacle_kube::access::list_allowed(&client, client.default_namespace(), &kinds).await?;
+    let problems = snapshots
+        .0
+        .lock()
+        .unwrap()
+        .get(&context)
+        .map(|snapshot| snapshot.problems.clone())
+        .unwrap_or_default();
     Ok(kinds
         .iter()
         .zip(allowed)
@@ -181,6 +191,7 @@ async fn sidebar_kinds(
                 "kind": resource.kind,
                 "plural": resource.plural,
                 "locked": !allowed,
+                "problems": problems.get(&format!("{}/{}", resource.group, resource.kind)),
             })
         })
         .collect())

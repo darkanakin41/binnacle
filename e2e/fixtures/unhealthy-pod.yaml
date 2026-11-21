@@ -1,0 +1,11 @@
+# A pod that can never start, for the unhealthy count of the health e2e test; `make e2e` creates it.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-unhealthy
+  namespace: default
+spec:
+  containers:
+    - name: main
+      # Uppercase is not valid in an image reference, so the kubelet reports InvalidImageName without pulling.
+      image: e2e/INVALID

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor } from "storybook/test";
-import type { Column, Row } from "../../../table";
+import type { Column, Health, Row } from "../../../table";
 import { ResourceList } from "./ResourceList";
 
 // Sample data: the server's Table columns for pods, and rows as Rust sends them, problems first.
@@ -15,20 +15,21 @@ const COLUMNS: Column[] = [
 ];
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-const pod = (namespace: string, name: string, ready: string, status: string, restarts: string, minutes: number): Row => ({
+const pod = (namespace: string, name: string, ready: string, status: string, restarts: string, minutes: number, health: Health): Row => ({
   key: `${namespace}/${name}`,
   namespace,
   name,
   created: ago(minutes),
   cells: [name, ready, status, restarts, "", "10.42.0.7"],
+  health,
 });
 
 const PODS: Row[] = [
-  pod("apps", "open-webui-6c8d9b7f4-q7m2x", "1/2", "CrashLoopBackOff", "14 (2m ago)", 3 * 1440),
-  pod("apps", "plex-transcode-5f7b8c9d6-hx4lp", "0/1", "Pending", "0", 6),
-  pod("apps", "paperless-ngx-7d9f6c5b8-2wq9z", "1/1", "Terminating", "0", 12 * 1440),
-  pod("argocd", "argocd-application-controller-0", "1/1", "Running", "0", 9 * 1440),
-  pod("monitoring", "grafana-6b7c8d9f5-h2j4k", "3/3", "Running", "0", 14 * 1440),
+  pod("apps", "open-webui-6c8d9b7f4-q7m2x", "1/2", "CrashLoopBackOff", "14 (2m ago)", 3 * 1440, { status: "fail", problem: true }),
+  pod("apps", "plex-transcode-5f7b8c9d6-hx4lp", "0/1", "Pending", "0", 6, { status: "pend", problem: true }),
+  pod("apps", "paperless-ngx-7d9f6c5b8-2wq9z", "1/1", "Terminating", "0", 12 * 1440, { status: "term", problem: false }),
+  pod("argocd", "argocd-application-controller-0", "1/1", "Running", "0", 9 * 1440, { status: "ok", problem: false }),
+  pod("monitoring", "grafana-6b7c8d9f5-h2j4k", "3/3", "Running", "0", 14 * 1440, { status: "ok", problem: false }),
 ];
 
 const meta = {
@@ -93,6 +94,8 @@ export const Default: Story = {
       "Age",
     ]);
     await expect(canvas.getByRole("row", { name: /plex-transcode/ })).toHaveTextContent("6m");
+    // The status colour is the health Rust evaluated, not a reading of the cell.
+    await expect(canvas.getByRole("row", { name: /open-webui/ }).querySelector(".status")?.getAttribute("style")).toContain("var(--fail)");
     await expect(canvas.getByText("5 Pods")).toBeVisible();
   },
 };
@@ -173,7 +176,7 @@ export const Keyboard: Story = {
   },
 };
 
-const MANY = Array.from({ length: 60 }, (_, i) => pod("load", `worker-${String(i).padStart(4, "0")}`, "1/1", "Running", "0", i));
+const MANY = Array.from({ length: 60 }, (_, i) => pod("load", `worker-${String(i).padStart(4, "0")}`, "1/1", "Running", "0", i, { status: "ok", problem: false }));
 
 /** 5,000 pods: only the window Rust sent is rendered, and spacers stand in for the rest. */
 export const ManyRows: Story = {

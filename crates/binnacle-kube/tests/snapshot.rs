@@ -21,6 +21,8 @@ async fn takes_a_snapshot_of_the_k3d_cluster() {
     assert!(snapshot.pods >= 1, "{snapshot:?}");
     assert!(snapshot.metrics_api, "k3s ships metrics-server");
     assert!(!snapshot.argo_cd);
+    // The checked kinds list as Tables without their objects; the one node is Ready.
+    assert!(!snapshot.problems.contains_key("/Node"), "{snapshot:?}");
     assert_eq!(
         probe(&client).await.unwrap().version,
         snapshot.probe.version

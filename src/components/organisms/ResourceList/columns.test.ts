@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { age, listColumns, statusOf } from "./columns";
+import { age, listColumns } from "./columns";
 
 test("renders the age in the largest unit, as kubectl does", () => {
   const now = Date.parse("2026-11-21T12:00:00Z");
@@ -8,18 +8,6 @@ test("renders the age in the largest unit, as kubectl does", () => {
   expect(age("2026-11-09T12:00:00Z", now)).toBe("12d");
   expect(age("2024-11-01T12:00:00Z", now)).toBe("2y");
   expect(age("", now)).toBe("");
-});
-
-test("tells problems from healthy statuses", () => {
-  expect(["Running", "Completed", "Pending", "Init:0/2", "Terminating", "Unknown", "CrashLoopBackOff"].map(statusOf)).toEqual([
-    "ok",
-    "ok",
-    "pend",
-    "pend",
-    "term",
-    "unk",
-    "fail",
-  ]);
 });
 
 test("shows the kubectl columns and the namespace of namespaced kinds", () => {

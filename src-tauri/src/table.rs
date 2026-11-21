@@ -52,10 +52,10 @@ impl TableViews {
         true
     }
 
-    fn open(&self, updates: Channel<InvokeResponseBody>) -> u32 {
+    fn open(&self, kind: &str, updates: Channel<InvokeResponseBody>) -> u32 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let view = View {
-            store: TableStore::default(),
+            store: TableStore::new(kind),
             sent: Sent::default(),
             flushed_rev: 0,
             updates,
@@ -116,7 +116,7 @@ pub async fn open_table(
         })?;
     let mut watch = watches.subscribe(&context, &served.resource, None).await?;
     let views = app.state::<TableViews>();
-    let id = views.open(updates);
+    let id = views.open(&kind, updates);
     let feeder = app.clone();
     let feed = tauri::async_runtime::spawn(async move {
         while let Some(update) = watch.updates.recv().await {
@@ -182,12 +182,15 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let messages = sent.clone();
         let views = TableViews::default();
-        let id = views.open(Channel::new(move |body| {
-            if let InvokeResponseBody::Json(json) = body {
-                messages.lock().unwrap().push(json);
-            }
-            Ok(())
-        }));
+        let id = views.open(
+            "Pod",
+            Channel::new(move |body| {
+                if let InvokeResponseBody::Json(json) = body {
+                    messages.lock().unwrap().push(json);
+                }
+                Ok(())
+            }),
+        );
         views.with_store(id, |store| store.apply_page(pods(&["a", "b", "c"])));
         {
             let mut all = views.views.lock().unwrap();

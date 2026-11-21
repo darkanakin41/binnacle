@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Status } from "../../../theme/status";
+import { addProblems } from "../../../theme/status";
 import { Input } from "../../atoms/Input/Input";
 import { Kbd } from "../../atoms/Kbd/Kbd";
 import { editable } from "../../../keyboard/keys";
@@ -82,18 +82,8 @@ const RAIL = icon(
   </>,
 );
 
-// The worst status first; At limit is a notice, so it never outranks a problem.
-const WORST: Status[] = ["fail", "term", "pend", "unk", "limit", "ok"];
-
 /** The problems of a group: their total, in the colour of the worst. */
-function sumProblems(kinds: SidebarKind[], problems: Record<string, Problems>): Problems | undefined {
-  const found = kinds.flatMap((kind) => problems[kind.id] ?? []);
-  if (found.length === 0) return undefined;
-  return {
-    status: WORST.find((status) => found.some((problem) => problem.status === status)) ?? "unk",
-    count: found.reduce((total, problem) => total + problem.count, 0),
-  };
-}
+const sumProblems = (kinds: SidebarKind[], problems: Record<string, Problems>) => addProblems(kinds.flatMap((kind) => problems[kind.id] ?? []));
 
 export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail, currentId, onSelect, counts = {}, problems = {} }: Props) {
   // The kind finder's text; null while it is closed.

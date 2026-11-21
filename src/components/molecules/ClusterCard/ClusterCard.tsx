@@ -1,7 +1,7 @@
 import { Button } from "../../atoms/Button/Button";
 import { EnvTag } from "../../atoms/EnvTag/EnvTag";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
-import type { Status } from "../../../theme/status";
+import { addProblems, type Problems, type Status } from "../../../theme/status";
 import { DEFAULT_COLOUR, displayName, environmentOf, type ClusterSettings } from "../../../clusters";
 import "./ClusterCard.css";
 
@@ -12,7 +12,9 @@ export type Probe = { version: string; distribution: string; nodesReady: number;
 export type Snapshot = Probe & {
   namespaces: number;
   pods: number;
-  unhealthyPods: number;
+  /** The unhealthy objects of the kinds the snapshot checks; `problems` holds the badge of each kind. */
+  unhealthy: number;
+  problems: Record<string, Problems>;
   metricsApi: boolean;
   argoCd: boolean;
   /** Milliseconds since the Unix epoch. */
@@ -121,10 +123,10 @@ export function ClusterCard({ cluster, settings, reach, favourite, opening, now,
           <dd>{snapshot.namespaces}</dd>
           <dt>Pods</dt>
           <dd>{snapshot.pods}</dd>
-          <dt>Unhealthy pods</dt>
+          <dt>Unhealthy</dt>
           <dd>
-            <StatusIcon status={snapshot.unhealthyPods ? "fail" : "ok"} small />
-            {snapshot.unhealthyPods || "None"}
+            <StatusIcon status={snapshot.unhealthy ? (addProblems(Object.values(snapshot.problems ?? {}))?.status ?? "fail") : "ok"} small />
+            {snapshot.unhealthy || "None"}
           </dd>
           <dt>Metrics</dt>
           <dd>{snapshot.metricsApi ? "Metrics API" : "None found"}</dd>

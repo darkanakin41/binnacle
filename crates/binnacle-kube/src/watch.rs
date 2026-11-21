@@ -333,7 +333,7 @@ fn row_key(row: &Value) -> String {
     }
 }
 
-fn table_request(uri: &str) -> http::Request<Vec<u8>> {
+pub(crate) fn table_request(uri: &str) -> http::Request<Vec<u8>> {
     http::Request::get(uri)
         .header(http::header::ACCEPT, ACCEPT_TABLE)
         .body(Vec::new())

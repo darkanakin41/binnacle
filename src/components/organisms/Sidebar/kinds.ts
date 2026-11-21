@@ -1,5 +1,7 @@
-/** A kind the cluster serves with list and watch, as the `sidebar_kinds` command returns it. */
-export type ServedKind = { group: string; kind: string; plural: string; locked: boolean };
+import type { Problems } from "../../../theme/status";
+
+/** A kind the cluster serves with list and watch, as the `sidebar_kinds` command returns it, with its badge. */
+export type ServedKind = { group: string; kind: string; plural: string; locked: boolean; problems?: Problems | null };
 
 export type SidebarKind = ServedKind & { id: string; label: string };
 

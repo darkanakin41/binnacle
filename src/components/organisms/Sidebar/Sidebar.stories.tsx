@@ -96,6 +96,20 @@ export const Collapsed: Story = {
   },
 };
 
+/** An HPA at its maximum shows At limit, and a group adds it up only when nothing in it is unhealthy. */
+export const AtLimit: Story = {
+  args: {
+    open: [],
+    pinned: ["/Pod", "autoscaling/HorizontalPodAutoscaler"],
+    kinds: [...KINDS, kind("autoscaling", "HorizontalPodAutoscaler", "horizontalpodautoscalers")],
+    problems: { "/Pod": { status: "fail", count: 3 }, "autoscaling/HorizontalPodAutoscaler": { status: "limit", count: 2 } },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("button", { name: "Pinned Failed 3" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Config At limit 2" })).toBeVisible();
+  },
+};
+
 export const IconRail: Story = {
   args: { rail: true },
   play: async ({ canvas, args }) => {

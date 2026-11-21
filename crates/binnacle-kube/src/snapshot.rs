@@ -1,10 +1,35 @@
 //! What Home shows of a cluster: counts and versions only, never object data or secrets.
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kube::Client;
 use serde_json::Value;
 
 use crate::ConnectError;
+use crate::health::Status;
+use crate::store::Table;
+use crate::watch::table_request;
+
+/// The kinds Home and the sidebar badges check, by sidebar id (`<API group>/<Kind>`), with their list path.
+const CHECKED: [(&str, &str); 7] = [
+    ("/Pod", "/api/v1/pods"),
+    ("/Node", "/api/v1/nodes"),
+    ("/PersistentVolumeClaim", "/api/v1/persistentvolumeclaims"),
+    ("batch/Job", "/apis/batch/v1/jobs"),
+    (
+        "autoscaling/HorizontalPodAutoscaler",
+        "/apis/autoscaling/v2/horizontalpodautoscalers",
+    ),
+    (
+        "cert-manager.io/Certificate",
+        "/apis/cert-manager.io/v1/certificates",
+    ),
+    (
+        "argoproj.io/Application",
+        "/apis/argoproj.io/v1alpha1/applications",
+    ),
+];
+const PAGE_SIZE: u32 = 500;
 
 /// The cheap live part of a snapshot: the version and node readiness.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -25,12 +50,35 @@ pub struct Snapshot {
     pub probe: Probe,
     pub namespaces: u64,
     pub pods: u64,
-    pub unhealthy_pods: u64,
+    /// The unhealthy objects of the checked kinds; snapshots saved before it counted pods only.
+    #[serde(default, alias = "unhealthyPods")]
+    pub unhealthy: u64,
+    /// The badge of each checked kind that has one, by sidebar id.
+    #[serde(default)]
+    pub problems: BTreeMap<String, Problems>,
     /// Whether the cluster serves the metrics API (metrics-server or another adapter).
     pub metrics_api: bool,
     pub argo_cd: bool,
     /// Milliseconds since the Unix epoch.
     pub last_connected: u64,
+}
+
+/// A sidebar badge: the unhealthy objects of a kind in the colour of the worst, or, when none is, the objects at
+/// their limit, which are shown but never counted as unhealthy.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Problems {
+    pub status: Status,
+    pub count: u64,
+}
+
+impl Problems {
+    pub fn unhealthy(&self) -> u64 {
+        if self.status == Status::Limit {
+            0
+        } else {
+            self.count
+        }
+    }
 }
 
 /// Asks for the version and the nodes, nothing else.
@@ -51,18 +99,19 @@ pub async fn probe(client: &Client) -> Result<Probe, ConnectError> {
 
 pub async fn snapshot(client: &Client) -> Result<Snapshot, ConnectError> {
     let probe = probe(client).await?;
-    // shortcut: unhealthy is a pod phase other than Running or Succeeded, so a crash-looping Running pod counts as
-    // healthy; use the unhealthy evaluation of #18 when it lands.
-    let unhealthy: Value = client
-        .request(get(
-            "/api/v1/pods?fieldSelector=status.phase!=Running,status.phase!=Succeeded",
-        )?)
-        .await?;
+    let mut problems = BTreeMap::new();
+    for (id, path) in CHECKED {
+        let kind = id.rsplit('/').next().unwrap_or(id);
+        if let Some(found) = problems_of(client, kind, path).await? {
+            problems.insert(id.to_string(), found);
+        }
+    }
     Ok(Snapshot {
         probe,
         namespaces: count(client, "/api/v1/namespaces").await?,
         pods: count(client, "/api/v1/pods").await?,
-        unhealthy_pods: unhealthy["items"].as_array().map_or(0, Vec::len) as u64,
+        unhealthy: problems.values().map(Problems::unhealthy).sum(),
+        problems,
         metrics_api: served(client, "/apis/metrics.k8s.io").await?,
         argo_cd: served(client, "/apis/argoproj.io").await?,
         last_connected: duration_ms(
@@ -86,6 +135,51 @@ async fn count(client: &Client, path: &str) -> Result<u64, ConnectError> {
     let page: Value = client.request(get(&format!("{path}?limit=1"))?).await?;
     let items = page["items"].as_array().map_or(0, Vec::len) as u64;
     Ok(items + page["metadata"]["remainingItemCount"].as_u64().unwrap_or(0))
+}
+
+/// The badge of a kind from its rows in every namespace, or None when all are healthy, the cluster does not serve the
+/// kind or the user may not list it. The rows come without their object (`includeObject=None`), about 200 B each.
+async fn problems_of(
+    client: &Client,
+    kind: &str,
+    path: &str,
+) -> Result<Option<Problems>, ConnectError> {
+    let (mut unhealthy, mut limits) = (Vec::new(), 0);
+    let mut next = String::new();
+    loop {
+        let uri = format!("{path}?limit={PAGE_SIZE}&includeObject=None&continue={next}");
+        let page: Table = match client.request(table_request(&uri)).await {
+            Err(kube::Error::Api(status)) if status.is_not_found() || status.is_forbidden() => {
+                return Ok(None);
+            }
+            page => page?,
+        };
+        for health in page.health(kind) {
+            if health.problem {
+                unhealthy.push(health.status);
+            } else if health.status == Status::Limit {
+                limits += 1;
+            }
+        }
+        next = page.metadata.next;
+        if next.is_empty() {
+            break;
+        }
+    }
+    Ok(badge(&unhealthy, limits))
+}
+
+fn badge(unhealthy: &[Status], limits: u64) -> Option<Problems> {
+    match unhealthy.iter().max() {
+        Some(&status) => Some(Problems {
+            status,
+            count: unhealthy.len() as u64,
+        }),
+        None => (limits > 0).then_some(Problems {
+            status: Status::Limit,
+            count: limits,
+        }),
+    }
 }
 
 async fn served(client: &Client, path: &str) -> Result<bool, ConnectError> {
@@ -131,6 +225,61 @@ mod tests {
         assert_eq!(distribution("v1.30.5-eks-ce1d5eb"), "EKS");
         assert_eq!(distribution("v1.30.5-gke.1014001"), "GKE");
         assert_eq!(distribution("v1.33.1"), "Kubernetes");
+    }
+
+    #[test]
+    fn a_badge_counts_the_unhealthy_in_the_worst_colour_or_else_the_objects_at_limit() {
+        use Status::*;
+        assert_eq!(
+            badge(&[Pending, Failing, Unknown], 2),
+            Some(Problems {
+                status: Failing,
+                count: 3
+            })
+        );
+        assert_eq!(
+            badge(&[], 2),
+            Some(Problems {
+                status: Limit,
+                count: 2
+            })
+        );
+        assert_eq!(badge(&[], 0), None);
+        assert_eq!(
+            Problems {
+                status: Limit,
+                count: 2
+            }
+            .unhealthy(),
+            0
+        );
+    }
+
+    #[test]
+    fn evaluates_rows_listed_without_their_object() {
+        let page: Table = serde_json::from_value(json!({
+            "columnDefinitions": [
+                { "name": "Name", "type": "string" },
+                { "name": "Status", "type": "string" },
+            ],
+            "rows": [
+                { "cells": ["a", "CrashLoopBackOff"], "object": null },
+                { "cells": ["b", "Running"] },
+            ],
+        }))
+        .unwrap();
+        let problems: Vec<bool> = page.health("Pod").map(|health| health.problem).collect();
+        assert_eq!(problems, [true, false]);
+    }
+
+    #[test]
+    fn reads_snapshots_saved_before_every_kind_was_checked() {
+        let saved = json!({
+            "version": "v1.33.1", "distribution": "k3s", "nodesReady": 1, "nodes": 1, "latencyMs": 3,
+            "namespaces": 4, "pods": 9, "unhealthyPods": 2, "metricsApi": false, "argoCd": false, "lastConnected": 1,
+        });
+        let snapshot: Snapshot = serde_json::from_value(saved).unwrap();
+        assert_eq!((snapshot.unhealthy, snapshot.problems.len()), (2, 0));
     }
 
     #[test]
