@@ -68,6 +68,9 @@ export const Production: Story = {
     await expect(canvas.getByRole("radio", { name: "Production" })).toBeChecked();
     await expect(canvas.getByRole("radio", { name: "Orange" })).toBeChecked();
     await expect(canvas.getByRole("alert")).toHaveTextContent("aws sso login");
+    // Production confirms are fixed, so they offer no choice.
+    await expect(canvas.queryByRole("radiogroup", { name: "Delete a resource" })).toBeNull();
+    await expect(canvas.getAllByText("Type the cluster name")).toHaveLength(2);
     await userEvent.click(canvas.getByRole("button", { name: "Log in again" }));
     await expect(args.onConnect).toHaveBeenCalled();
   },
@@ -106,6 +109,17 @@ export const Defaults: Story = {
     );
     await userEvent.click(canvas.getByRole("checkbox", { name: "Timestamps" }));
     await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ logs: { timestamps: false } }));
+  },
+};
+
+export const Safety: Story = {
+  play: async ({ canvas, args }) => {
+    await expect(within(canvas.getByRole("radiogroup", { name: "Delete a resource" })).getByRole("radio", { name: "Confirm" })).toBeChecked();
+    await expect(within(canvas.getByRole("radiogroup", { name: "Cordon or drain a node" })).getByRole("radio", { name: "Type the name" })).toBeChecked();
+    await userEvent.click(within(canvas.getByRole("radiogroup", { name: "Delete a resource" })).getByRole("radio", { name: "Type the name" }));
+    await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ safety: { checks: { delete: "type" } } }));
+    await userEvent.click(canvas.getByRole("checkbox", { name: "Read-only" }));
+    await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ safety: { readOnly: true, checks: { delete: "type" } } }));
   },
 };
 

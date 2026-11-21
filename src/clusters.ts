@@ -1,3 +1,5 @@
+import type { Safety } from "./safety";
+
 /** Absent means the context-name rules decide. */
 export type Environment = "production" | "staging" | "integration" | "development" | "none";
 export type ClusterIcon = "cube" | "globe" | "disk" | "shield";
@@ -20,6 +22,8 @@ export type ClusterSettings = {
   /** Tried in order; entries keep their spaces as typed. */
   shells?: string[];
   advanced?: { lingerSeconds?: number; pageSize?: number; maxWatches?: number; discoveryRefreshMinutes?: number };
+  /** The app reads `safety.readOnly` in Rust too, to refuse writes. */
+  safety?: Safety;
 };
 
 /** Keyed by context. */

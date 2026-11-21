@@ -5,11 +5,13 @@ import {
   DEFAULT_OPEN,
   DEFAULT_PINNED,
   displayName,
+  environmentOf,
   type ClusterIcon,
   type ClusterSettings as Settings,
   type ConnectionOverride,
   type Environment,
 } from "../../../clusters";
+import { ACTIONS, defaultCheck, type Check } from "../../../safety";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
 import { Segmented } from "../../molecules/Segmented/Segmented";
@@ -45,6 +47,11 @@ const ENVIRONMENTS: { value: Environment | "auto"; label: string }[] = [
   { value: "integration", label: "Integration" },
   { value: "development", label: "Development" },
   { value: "none", label: "None" },
+];
+
+const CHECKS: { value: Check; label: string }[] = [
+  { value: "confirm", label: "Confirm" },
+  { value: "type", label: "Type the name" },
 ];
 
 const SIDEBAR_GROUPS = [{ id: "pinned", title: "Pinned" }, ...GROUPS.filter((group) => group.kinds.length > 0)];
@@ -91,6 +98,8 @@ export function ClusterSettings({ cluster, kubeconfig, settings, onChange, overr
   const advanced = settings.advanced ?? {};
   const pinned = settings.pinned ?? DEFAULT_PINNED;
   const open = settings.open ?? DEFAULT_OPEN;
+  const safety = settings.safety ?? {};
+  const production = environmentOf(cluster.context, settings) === "production";
 
   return (
     <div className="cpage">
@@ -191,6 +200,33 @@ export function ClusterSettings({ cluster, kubeconfig, settings, onChange, overr
               onChange={(e) => setOverride({ connectTimeoutSeconds: whole(e.target.value) })}
             />
           </Row>
+        </div>
+      </section>
+
+      <section className="csec" aria-labelledby={`${id}-safety`}>
+        <h3 id={`${id}-safety`}>Safety</h3>
+        <div className="fcard">
+          <p className="callout">Every destructive action asks for confirmation. Production always asks to type the name.</p>
+          <Row label="Read-only mode" hint="Hides every write action, and the app refuses them">
+            <label>
+              <input type="checkbox" checked={safety.readOnly ?? false} onChange={(e) => set({ safety: { ...safety, readOnly: e.target.checked || undefined } })} />
+              Read-only
+            </label>
+          </Row>
+          {ACTIONS.map(({ action, label, scope }) => (
+            <Row key={action} label={label}>
+              {production ? (
+                <span>{scope === "cluster" ? "Type the cluster name" : "Type the resource name"}</span>
+              ) : (
+                <Segmented
+                  label={label}
+                  options={CHECKS}
+                  value={safety.checks?.[action] ?? defaultCheck(action)}
+                  onChange={(check) => set({ safety: { ...safety, checks: { ...safety.checks, [action]: check } } })}
+                />
+              )}
+            </Row>
+          ))}
         </div>
       </section>
 
