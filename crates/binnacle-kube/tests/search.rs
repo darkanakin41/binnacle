@@ -2,6 +2,7 @@
 use binnacle_kube::{Kind, Kubeconfig, WatchManager, client, search};
 use k8s_openapi::api::authentication::v1::TokenRequest;
 use k8s_openapi::api::core::v1::ServiceAccount;
+use k8s_openapi::api::rbac::v1::{PolicyRule, Role, RoleBinding, RoleRef, Subject};
 use kube::api::{Api, PostParams};
 use kube::config::AuthInfo;
 
@@ -45,28 +46,57 @@ async fn finds_pods_by_part_of_their_name_in_every_namespace_or_one() {
     assert_eq!(manager.open_watches(), 0);
 }
 
-/// A ServiceAccount with no role binding may not list pods, so the search skips them instead of failing.
-#[tokio::test]
-#[ignore = "needs the k3d cluster; run make it"]
-async fn skips_the_kinds_rbac_denies() {
-    const ACCOUNT: &str = "binnacle-it-search";
-    let (mut kubeconfig, context) = k3d();
-    let accounts = Api::<ServiceAccount>::namespaced(
-        client(&kubeconfig, &context, &Default::default())
-            .await
-            .unwrap(),
-        "default",
-    );
-    let mut account = ServiceAccount::default();
-    account.metadata.name = Some(ACCOUNT.into());
-    if let Err(error) = accounts.create(&PostParams::default(), &account).await {
+/// Creates `object`, or keeps the one an earlier run left.
+async fn create<K>(api: &Api<K>, object: &K)
+where
+    K: Clone + std::fmt::Debug + serde::de::DeserializeOwned + serde::Serialize,
+{
+    if let Err(error) = api.create(&PostParams::default(), object).await {
         assert!(
             matches!(&error, kube::Error::Api(status) if status.code == 409),
             "{error}"
         );
     }
+}
+
+/// A WatchManager signed in as the ServiceAccount `name` of the default namespace, which it creates if needed, and
+/// the context. With `pods_role`, a Role lets the account list the pods of the default namespace only.
+async fn service_account(name: &str, pods_role: bool) -> (WatchManager, String) {
+    let (mut kubeconfig, context) = k3d();
+    let admin = client(&kubeconfig, &context, &Default::default())
+        .await
+        .unwrap();
+    let accounts = Api::<ServiceAccount>::namespaced(admin.clone(), "default");
+    let mut account = ServiceAccount::default();
+    account.metadata.name = Some(name.into());
+    create(&accounts, &account).await;
+    if pods_role {
+        let mut role = Role::default();
+        role.metadata.name = Some(name.into());
+        role.rules = Some(vec![PolicyRule {
+            api_groups: Some(vec![String::new()]),
+            resources: Some(vec!["pods".into()]),
+            verbs: vec!["list".into()],
+            ..Default::default()
+        }]);
+        create(&Api::<Role>::namespaced(admin.clone(), "default"), &role).await;
+        let mut binding = RoleBinding::default();
+        binding.metadata.name = Some(name.into());
+        binding.role_ref = RoleRef {
+            api_group: "rbac.authorization.k8s.io".into(),
+            kind: "Role".into(),
+            name: name.into(),
+        };
+        binding.subjects = Some(vec![Subject {
+            kind: "ServiceAccount".into(),
+            name: name.into(),
+            namespace: Some("default".into()),
+            ..Default::default()
+        }]);
+        create(&Api::<RoleBinding>::namespaced(admin, "default"), &binding).await;
+    }
     let token = accounts
-        .create_token_request(ACCOUNT, &PostParams::default(), &TokenRequest::default())
+        .create_token_request(name, &PostParams::default(), &TokenRequest::default())
         .await
         .unwrap()
         .status
@@ -79,11 +109,23 @@ async fn skips_the_kinds_rbac_denies() {
         });
     }
     let manager = WatchManager::new(kubeconfig, Default::default(), Default::default());
-    let client = manager.client(&context).await.unwrap();
-    let pods = pods(&manager, &context).await;
+    (manager, context)
+}
 
-    let found = search::find(&client, &pods, None, "coredns", 50)
-        .await
-        .unwrap();
-    assert_eq!(found, []);
+/// A user who may not list pods anywhere, or only in the default namespace, gets no pods outside it instead of an
+/// error.
+#[tokio::test]
+#[ignore = "needs the k3d cluster; run make it"]
+async fn skips_the_kinds_the_user_cannot_list() {
+    for (account, pods_role) in [
+        ("binnacle-it-search", false),
+        ("binnacle-it-search-ns", true),
+    ] {
+        let (manager, context) = service_account(account, pods_role).await;
+        let client = manager.client(&context).await.unwrap();
+        let pods = pods(&manager, &context).await;
+
+        let found = search::find(&client, &pods, None, "coredns", 50).await;
+        assert_eq!(found, Ok(vec![]), "{account}");
+    }
 }

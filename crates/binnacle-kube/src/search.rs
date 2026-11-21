@@ -18,7 +18,8 @@ pub struct Found {
 
 /// The objects of `kinds` whose name contains `text`, ignoring case: names that start with it first, then shorter
 /// names, at most `limit`. `namespace` narrows the namespaced kinds; `None` searches every namespace. Kinds that RBAC
-/// denies a list of, in `namespace` or else the context's, are skipped. Lists metadata only and opens no watch.
+/// denies a list of, in `namespace` or else the context's, are skipped, and so are lists the server forbids: a Role in
+/// one namespace passes that check but not a list in every namespace. Lists metadata only and opens no watch.
 // shortcut: lists the metadata of every object of each kind on each search; read the watch rows instead when a view
 // already watches the kind, or page the lists, if large clusters make the palette slow.
 pub async fn find(
@@ -46,11 +47,16 @@ pub async fn find(
             }
             _ => Api::all_with(client.clone(), &kind.resource),
         };
-        async move { api.list_metadata(&ListParams::default()).await }
+        async move {
+            match api.list_metadata(&ListParams::default()).await {
+                Err(kube::Error::Api(status)) if status.code == 403 => Ok(Vec::new()),
+                list => list.map(|list| list.items),
+            }
+        }
     }))
     .await?;
-    let found = kinds.iter().zip(lists).flat_map(|(kind, list)| {
-        list.items.into_iter().map(|object| Found {
+    let found = kinds.iter().zip(lists).flat_map(|(kind, items)| {
+        items.into_iter().map(|object| Found {
             group: kind.resource.group.clone(),
             kind: kind.resource.kind.clone(),
             namespace: object.metadata.namespace.unwrap_or_default(),
