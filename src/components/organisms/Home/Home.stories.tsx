@@ -62,7 +62,7 @@ export const Grouped: Story = {
         .map((heading) => heading.textContent);
     await expect(names("Pinned")).toEqual(["HomelabDEV"]);
     await expect(names("Kubeconfig")).toEqual(["lab-backup"]);
-    await expect(names("Work")).toEqual(["work-stagingSTG", "work-int"]);
+    await expect(names("Work")).toEqual(["work-stagingSTG", "work-intINT"]);
     await expect(canvas.getByText(/4 clusters/)).toHaveTextContent("4 clusters · 1 reachable");
     await userEvent.click(canvas.getByRole("button", { name: "Add from kubeconfig" }));
     await expect(args.onAdd).toHaveBeenCalled();

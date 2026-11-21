@@ -21,6 +21,10 @@ export const PALETTE_HINTS: Shortcut[] = [
 ];
 
 export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
+  "cluster-tabs": [
+    { keys: ["Left", "Right"], label: "Switch cluster" },
+    { keys: ["Ctrl", "1-9"], label: "Cluster tab" },
+  ],
   sidebar: [
     { keys: [":"], label: "Go to kind" },
     { keys: ["Ctrl", "B"], label: "Collapse" },
@@ -62,7 +66,10 @@ export const KEYMAP: ShortcutGroup[] = [
   },
   {
     title: "Tabs, panes and layouts",
-    shortcuts: [{ keys: ["Alt", "1-9"], label: "Go to a layout" }],
+    shortcuts: [
+      { keys: ["Ctrl", "1-9"], label: "Go to a cluster tab" },
+      { keys: ["Alt", "1-9"], label: "Go to a layout" },
+    ],
   },
 ];
 

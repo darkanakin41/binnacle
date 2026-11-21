@@ -45,21 +45,6 @@
   overflow-wrap: anywhere;
 }
 
-.hc-env {
-  padding: 0 var(--s1);
-  border: 1px solid var(--line2);
-  border-radius: var(--r1);
-  color: var(--fg2);
-  font-size: var(--t11);
-  font-weight: 600;
-}
-
-.hc-env.production {
-  border-color: var(--prod);
-  background: var(--prod);
-  color: var(--prodfg);
-}
-
 .hc-ctx {
   color: var(--fg3);
   font: var(--t11) var(--mono);

@@ -1,0 +1,73 @@
+.ctabs {
+  display: flex;
+  gap: var(--s1);
+  align-items: flex-end;
+  flex: none;
+  min-width: 0;
+  height: 38px;
+  padding: 0 var(--s2);
+  overflow-x: auto;
+  background: var(--bg0);
+  border-bottom: 1px solid var(--line);
+  position: relative;
+}
+
+/* The hatched band of a production cluster. */
+.ctabs.production::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 4px;
+  background: var(--hatch);
+}
+
+.ctab {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: 30px;
+  padding: 0 var(--s3);
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--r2) var(--r2) 0 0;
+  color: var(--fg2);
+  white-space: nowrap;
+}
+
+.ctab:hover {
+  background: var(--bg2);
+  color: var(--fg);
+}
+
+.ctab[aria-selected="true"] {
+  background: var(--bg1);
+  border-color: var(--line);
+  color: var(--fg);
+  margin-bottom: -1px;
+  height: 31px;
+}
+
+.ctab.production {
+  background: linear-gradient(var(--soft-prod), var(--soft-prod)), var(--bg0);
+}
+
+.ctab.production[aria-selected="true"] {
+  border-color: var(--prod);
+  background: linear-gradient(var(--soft-prod), var(--soft-prod)), var(--bg1);
+}
+
+/* The window frame while a production cluster is selected; the app sets these classes on its root. */
+.env-frame {
+  position: relative;
+}
+
+.env-frame.production::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--prod);
+  pointer-events: none;
+  z-index: 50;
+}

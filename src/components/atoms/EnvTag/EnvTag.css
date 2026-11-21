@@ -1,0 +1,14 @@
+.env {
+  font: 600 10px / 16px var(--mono);
+  letter-spacing: 0.06em;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--line2);
+  color: var(--fg2);
+}
+
+.env.production {
+  background: var(--prod);
+  border-color: var(--prod);
+  color: var(--prodfg);
+}

@@ -3,12 +3,13 @@ import { useEffect, useState } from "react";
 import { Button } from "./components/atoms/Button/Button";
 import { ClusterSidebar } from "./ClusterSidebar";
 import { SettingsView } from "./Settings";
-import { displayName, type AllClusterSettings, type ClusterSettings } from "./clusters";
+import { displayName, environmentOf, type AllClusterSettings, type ClusterSettings } from "./clusters";
 import { useHome } from "./useHome";
 import { applyTheme, followSystem, storedTheme, THEMES } from "./theme/theme";
 import { Workspace, type SavedLayouts, type View } from "./components/organisms/Workspace/Workspace";
 import { KeyboardMap } from "./components/organisms/KeyboardMap/KeyboardMap";
 import { StatusBar } from "./components/organisms/StatusBar/StatusBar";
+import { ClusterTabs } from "./components/organisms/ClusterTabs/ClusterTabs";
 import { ANYWHERE, editable, KEYMAP, PALETTE_HINTS, REGION_HINTS } from "./keyboard/keys";
 import { useFocusRegions } from "./keyboard/useFocusRegions";
 import { Palette, type Command, type Resource } from "./Palette";
@@ -111,7 +112,8 @@ export default function App() {
 
   // shortcut: a plain toggle stands in for the settings view until the workspace can open it as a tab.
   return (
-    <div className="app">
+    <div className={`app env-frame ${connected ? environmentOf(connected, clusterSettings?.[connected]) : "none"}`}>
+      {contexts.length > 0 && <ClusterTabs contexts={contexts} settings={clusterSettings} current={connected} onSelect={setConnected} />}
       <div className="app-body">
         {connected && <ClusterSidebar key={connected} context={connected} settings={clusterSettings?.[connected]} />}
         <main>

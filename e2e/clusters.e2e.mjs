@@ -1,5 +1,5 @@
 // Not named *.test.mjs, so Vitest leaves it to `make e2e`.
-// The first e2e file to run, so the app starts with no snapshot: each `make e2e` container has its own config dir.
+// The e2e files share one config dir per `make e2e` run, so an earlier file may already have connected the cluster.
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { By, until } from "selenium-webdriver";
@@ -17,9 +17,9 @@ test("lists the k3d cluster on Home and opens it", async () => {
   await driver.wait(until.elementIsVisible(await card()), 10_000);
   const names = await driver.findElements(By.css("li.hcard .cluster-name"));
   assert.deepEqual(await Promise.all(names.map((name) => name.getText())), [process.env.E2E_CONTEXT]);
-  assert.equal(await text(".hc-state"), "Never connected");
+  assert.match(await text(".hc-state"), /^(Never connected|Checking|Reachable · \d+ ms)$/);
 
-  await (await card()).findElement(By.xpath('.//button[.="Connect"]')).click();
+  await (await card()).findElement(By.xpath('.//button[.="Connect" or .="Open"]')).click();
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
   assert.match(await text(".hc-state"), /^Reachable · \d+ ms$/);
   assert.match(await text(".hc-snap"), /k3s v1\.\d+/);

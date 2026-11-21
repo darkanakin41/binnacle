@@ -1,7 +1,8 @@
 import { Button } from "../../atoms/Button/Button";
+import { EnvTag } from "../../atoms/EnvTag/EnvTag";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import type { Status } from "../../../theme/status";
-import { DEFAULT_COLOUR, displayName, type ClusterSettings } from "../../../clusters";
+import { DEFAULT_COLOUR, displayName, environmentOf, type ClusterSettings } from "../../../clusters";
 import "./ClusterCard.css";
 
 /** The live part of a snapshot, as `probe_cluster` returns it. */
@@ -64,15 +65,12 @@ const STATE: Record<Reach["state"] | "never", { status: Status; label: string }>
   signin: { status: "unk", label: "Sign-in expired" },
 };
 
-const ENVIRONMENT = { production: "PROD", staging: "STG", integration: "INT", development: "DEV", none: undefined };
-
 export function ClusterCard({ cluster, settings, reach, favourite, opening, now, onOpen, onRetry, onToggleFavourite }: Props) {
   const { context, server, source, snapshot } = cluster;
   const state = snapshot || reach ? (reach?.state ?? "probing") : "never";
   const live = reach?.state === "reachable" ? reach.probe : undefined;
   const shown = live ?? snapshot;
   const name = displayName(context, settings);
-  const environment = settings?.environment && ENVIRONMENT[settings.environment];
   return (
     <li className={`hcard ${state}`}>
       <div className="hc-top">
@@ -80,7 +78,7 @@ export function ClusterCard({ cluster, settings, reach, favourite, opening, now,
         <div className="hc-id">
           <h3>
             <span className="cluster-name">{name}</span>
-            {environment && <span className={`hc-env ${settings?.environment}`}>{environment}</span>}
+            <EnvTag environment={environmentOf(context, settings)} />
           </h3>
           <div className="hc-ctx">{[name === context ? undefined : context, server, source, cluster.auth].filter(Boolean).join(" · ")}</div>
         </div>

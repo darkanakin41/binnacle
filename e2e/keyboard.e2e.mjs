@@ -53,6 +53,9 @@ test("resets the layout and connects the cluster", async () => {
 });
 
 test("moves to the sidebar with F6 and picks a kind", async () => {
+  // From the list, F6 wraps to the first region: the cluster tabs.
+  await press(Key.F6);
+  assert.equal(await region(), "cluster-tabs");
   await press(Key.F6);
   assert.equal(await region(), "sidebar");
   await press(":");

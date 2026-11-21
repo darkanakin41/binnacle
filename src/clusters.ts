@@ -38,3 +38,15 @@ export const DEFAULT_PINNED = ["/Pod", "apps/Deployment", "/Service"];
 export const DEFAULT_OPEN = ["pinned", "workloads"];
 
 export const displayName = (context: string, settings?: ClusterSettings) => settings?.name?.trim() || context;
+
+// In order, so a context named like "prod-dev" counts as production.
+const RULES: [string, Environment][] = [
+  ["prod", "production"],
+  ["stag", "staging"],
+  ["int", "integration"],
+  ["dev", "development"],
+];
+
+/** The environment set by hand, else the first context-name rule that matches. */
+export const environmentOf = (context: string, settings?: ClusterSettings): Environment =>
+  settings?.environment ?? RULES.find(([part]) => context.toLowerCase().includes(part))?.[1] ?? "none";

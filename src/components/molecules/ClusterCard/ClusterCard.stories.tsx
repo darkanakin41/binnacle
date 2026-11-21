@@ -110,6 +110,14 @@ export const Production: Story = {
   },
 };
 
+/** No environment set by hand: the context name marks it as production. */
+export const ProductionByName: Story = {
+  args: { cluster: { context: "work-prod", server: "https://prod.eks.example", source: null, snapshot: SNAPSHOT }, settings: undefined, favourite: false },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("heading", { name: /^work-prod/ })).toHaveTextContent("work-prodPROD");
+  },
+};
+
 export const Opening: Story = {
   args: { opening: true },
   play: async ({ canvas }) => {
