@@ -1,32 +1,74 @@
 pub mod access;
 mod client;
 pub mod search;
+pub mod snapshot;
 pub mod store;
 mod watch;
 
 pub use client::{ConnectError, ConnectionOverride, client};
-pub use kube::config::Kubeconfig;
+pub use kube::config::{Kubeconfig, KubeconfigError};
 pub use watch::{Kind, Subscription, Update, WatchManager, WatchSettings};
 
-/// A kubeconfig context, as listed on the cluster list.
+/// A kubeconfig context, as listed on Home.
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub struct ClusterEntry {
     pub context: String,
     pub server: Option<String>,
     /// How the context user authenticates, as Settings > Clusters names it.
     pub auth: Option<String>,
+    /// The file the user added the context from, or None for the kubeconfig kubectl reads.
+    pub source: Option<String>,
+}
+
+/// A kubeconfig and the file the user added it from, or None for the kubeconfig kubectl reads.
+pub type Source = (Option<String>, Kubeconfig);
+
+/// The kubeconfig kubectl reads (`KUBECONFIG` or `~/.kube/config`), then each of the `added` files. A file that does
+/// not exist is left out, so a first run without a kubeconfig gets no sources rather than an error.
+pub fn kubeconfig_sources(added: &[String]) -> Result<Vec<Source>, KubeconfigError> {
+    let missing = |error: &KubeconfigError| match error {
+        KubeconfigError::FindPath => true,
+        KubeconfigError::ReadConfig(error, _) => error.kind() == std::io::ErrorKind::NotFound,
+        _ => false,
+    };
+    let mut sources = Vec::new();
+    match Kubeconfig::read() {
+        Err(error) if missing(&error) => {}
+        read => sources.push((None, read?)),
+    }
+    for path in added {
+        match Kubeconfig::read_from(path) {
+            Err(error) if missing(&error) => {}
+            read => sources.push((Some(path.clone()), read?)),
+        }
+    }
+    Ok(sources)
+}
+
+/// The sources merged as kubectl merges `KUBECONFIG` files: the first file that names a context wins.
+pub fn merged(sources: Vec<Source>) -> Result<Kubeconfig, KubeconfigError> {
+    sources
+        .into_iter()
+        .try_fold(Kubeconfig::default(), |all, (_, next)| all.merge(next))
 }
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// The contexts of a kubeconfig in file order, each with the server of its cluster.
-pub fn cluster_entries(config: &Kubeconfig) -> Vec<ClusterEntry> {
-    config
-        .contexts
+/// The contexts of the sources in file order, each with the server of its cluster, from the first source that names it.
+pub fn cluster_entries(sources: &[Source]) -> Vec<ClusterEntry> {
+    let mut seen = std::collections::HashSet::new();
+    sources
         .iter()
-        .map(|named| {
+        .flat_map(|(source, config)| {
+            config
+                .contexts
+                .iter()
+                .map(move |named| (source, config, named))
+        })
+        .filter(|(_, _, named)| seen.insert(named.name.clone()))
+        .map(|(source, config, named)| {
             let server = named.context.as_ref().and_then(|context| {
                 config
                     .clusters
@@ -45,6 +87,7 @@ pub fn cluster_entries(config: &Kubeconfig) -> Vec<ClusterEntry> {
                 context: named.name.clone(),
                 server,
                 auth,
+                source: source.clone(),
             }
         })
         .collect()
@@ -79,11 +122,13 @@ mod tests {
     }
 
     #[test]
-    fn lists_each_context_with_the_server_of_its_cluster() {
-        let config = Kubeconfig::from_yaml(
-            r#"
-apiVersion: v1
-kind: Config
+    fn lists_each_context_with_its_server_from_the_first_source_that_names_it() {
+        let config = |yaml: &str| Kubeconfig::from_yaml(yaml).unwrap();
+        let sources = vec![
+            (
+                None,
+                config(
+                    r#"
 clusters:
   - name: lab
     cluster: { server: "https://lab.example:6443" }
@@ -98,23 +143,50 @@ users:
   - name: sso
     user: { exec: { apiVersion: client.authentication.k8s.io/v1, command: aws } }
 "#,
-        )
-        .unwrap();
+                ),
+            ),
+            (
+                Some("/home/me/work.yaml".to_string()),
+                config(
+                    r#"
+contexts:
+  - name: lab-admin
+    context: { cluster: other, user: admin }
+  - name: work
+    context: { cluster: missing, user: admin }
+"#,
+                ),
+            ),
+        ];
 
         assert_eq!(
-            cluster_entries(&config),
+            cluster_entries(&sources),
             vec![
                 ClusterEntry {
                     context: "lab-admin".into(),
                     server: Some("https://lab.example:6443".into()),
                     auth: Some("Client certificate".into()),
+                    source: None,
                 },
                 ClusterEntry {
                     context: "orphan".into(),
                     server: None,
                     auth: Some("Exec plugin: aws".into()),
+                    source: None,
+                },
+                ClusterEntry {
+                    context: "work".into(),
+                    server: None,
+                    auth: None,
+                    source: Some("/home/me/work.yaml".into()),
                 },
             ]
         );
+    }
+
+    #[test]
+    fn leaves_out_an_added_file_that_no_longer_exists() {
+        let sources = kubeconfig_sources(&["/nonexistent/kubeconfig".into()]).unwrap();
+        assert!(sources.iter().all(|(source, _)| source.is_none()));
     }
 }

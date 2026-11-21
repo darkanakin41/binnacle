@@ -9,7 +9,7 @@ let driver;
 
 before(async () => {
   driver = await startApp();
-  await driver.wait(until.elementLocated(By.css('ul[aria-label="Clusters"] li')), 10_000);
+  await driver.wait(until.elementLocated(By.css("li.hcard")), 10_000);
 });
 
 after(() => stopApp(driver));
@@ -22,13 +22,13 @@ const panes = (count) => async () => (await driver.findElements(By.css(".dv-grou
 /** The focus region of the focused element, from its closest `data-region`. */
 const region = () => driver.executeScript('return document.activeElement.closest("[data-region]")?.dataset.region ?? null');
 
-/** Presses `move` until the focused element matches `accessibleText`: its text or aria-label. */
+/** Presses `move` until the focused element matches `accessibleText`, a string or RegExp: its text or aria-label. */
 async function pressUntil(move, accessibleText) {
   const seen = [];
   for (let i = 0; i < 20; i++) {
     const element = await focused();
     const text = ((await element.getAttribute("aria-label")) || (await element.getText())).trim();
-    if (text === accessibleText) return element;
+    if (accessibleText instanceof RegExp ? accessibleText.test(text) : text === accessibleText) return element;
     seen.push(`${await element.getTagName()} "${text.slice(0, 30)}"`);
     await move();
   }
@@ -46,7 +46,8 @@ test("resets the layout and connects the cluster", async () => {
   await driver.wait(panes(1), 10_000, "one pane after the reset");
 
   await press(Key.F6);
-  await pressUntil(() => press(Key.TAB), "Connect");
+  // The Home card offers Open once an earlier e2e file has connected the cluster.
+  await pressUntil(() => press(Key.TAB), /^(Connect|Open)$/);
   await press(Key.ENTER);
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
 });

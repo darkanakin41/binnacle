@@ -19,7 +19,7 @@ make cluster  # create a local k3d cluster, kubectl context k3d-binnacle
 
 ## Cluster access
 
-Binnacle reads the kubeconfig like kubectl (`KUBECONFIG` files merged, else `~/.kube/config`) and never writes it. Settings > Clusters edits the per-context overrides, which go in `connections.json` in the app config directory (`~/.config/com.binnacle.desktop/` on Linux), keyed by context name:
+Binnacle reads the kubeconfig like kubectl (`KUBECONFIG` files merged, else `~/.kube/config`), then the files added with Home > Add from kubeconfig (their paths are in `kubeconfigs.json`), and never writes them. Home keeps a snapshot of each cluster opened (counts and versions only) in `snapshots.json` and the pinned clusters in `favourites.json`. Settings > Clusters edits the per-context overrides, which go in `connections.json` in the app config directory (`~/.config/com.binnacle.desktop/` on Linux), keyed by context name:
 
 ```json
 { "my-context": { "proxyUrl": "http://proxy:3128", "certificateAuthority": "/path/to/ca.pem", "tlsServerName": "api.internal", "connectTimeoutSeconds": 10 } }

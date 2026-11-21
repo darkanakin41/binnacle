@@ -36,34 +36,8 @@ h1 {
   font-size: 16px;
 }
 
-.cluster-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.cluster-list li {
-  display: flex;
-  gap: 12px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg1);
-}
-
-.cluster-server {
-  color: var(--fg2);
-}
-
 [role="alert"] {
   color: var(--fail);
-}
-
-.cluster-list li .btn {
-  margin-left: auto;
-}
-
-.cluster-version {
-  color: var(--fg2);
 }
 
 .settings-toggle {

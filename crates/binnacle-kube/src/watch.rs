@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use futures::TryStreamExt;
-use kube::config::Kubeconfig;
+use kube::config::{Kubeconfig, KubeconfigError};
 use kube::core::discovery::verbs;
 use kube::core::{ApiResource, DynamicObject, Resource, WatchEvent};
 use kube::discovery::{Discovery, Scope};
@@ -79,7 +79,7 @@ pub struct WatchManager {
 type Discovered = (Instant, Arc<Vec<Kind>>);
 
 struct Inner {
-    kubeconfig: Kubeconfig,
+    kubeconfig: Mutex<Kubeconfig>,
     overrides: Mutex<HashMap<String, ConnectionOverride>>,
     settings: WatchSettings,
     clients: Mutex<HashMap<String, Client>>,
@@ -118,7 +118,7 @@ impl WatchManager {
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
-                kubeconfig,
+                kubeconfig: Mutex::new(kubeconfig),
                 overrides: Mutex::new(overrides),
                 settings,
                 clients: Default::default(),
@@ -126,6 +126,13 @@ impl WatchManager {
                 watches: Default::default(),
             }),
         }
+    }
+
+    /// Adds the contexts of `more` that the kubeconfig does not name yet.
+    pub fn add_kubeconfig(&self, more: Kubeconfig) -> Result<(), KubeconfigError> {
+        let mut kubeconfig = self.inner.kubeconfig.lock().unwrap();
+        *kubeconfig = std::mem::take(&mut *kubeconfig).merge(more)?;
+        Ok(())
     }
 
     /// The client of `context`, built on first use. A failed connection is not kept, so the next call tries again.
@@ -141,7 +148,8 @@ impl WatchManager {
             .get(context)
             .cloned()
             .unwrap_or_default();
-        let client = client(&self.inner.kubeconfig, context, &overrides).await?;
+        let kubeconfig = self.inner.kubeconfig.lock().unwrap().clone();
+        let client = client(&kubeconfig, context, &overrides).await?;
         self.inner
             .clients
             .lock()

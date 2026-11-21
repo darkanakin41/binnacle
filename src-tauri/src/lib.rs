@@ -1,27 +1,163 @@
 use std::collections::HashMap;
+use std::sync::Mutex;
 
+use binnacle_kube::snapshot::{Probe, Snapshot};
 use binnacle_kube::{
     ClusterEntry, ConnectError, ConnectionOverride, Kubeconfig, WatchManager, cluster_entries,
+    kubeconfig_sources, merged,
 };
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tauri::{Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 pub mod table;
 
-/// Reads the kubeconfig the way kubectl does, honouring KUBECONFIG.
-#[tauri::command]
-fn list_clusters() -> Result<Vec<ClusterEntry>, String> {
-    Kubeconfig::read()
-        .map(|config| cluster_entries(&config))
-        .map_err(|error| error.to_string())
+#[derive(Serialize)]
+struct HomeCluster {
+    #[serde(flatten)]
+    entry: ClusterEntry,
+    snapshot: Option<Snapshot>,
 }
 
-/// Connects to a context and returns its Kubernetes version. After a failed exec plugin login, calling it again runs
-/// the plugin again.
+/// The snapshot of each context the user opened, kept in `snapshots.json` in the app config directory.
+struct Snapshots(Mutex<HashMap<String, Snapshot>>);
+
+impl Snapshots {
+    fn update(
+        &self,
+        app: &tauri::AppHandle,
+        context: &str,
+        change: impl FnOnce(&mut HashMap<String, Snapshot>),
+    ) -> Result<(), ConnectError> {
+        let mut all = self.0.lock().unwrap();
+        change(&mut all);
+        write_json(app, SNAPSHOTS_FILE, &*all).map_err(|message| ConnectError::Failed {
+            message: format!("{context} answered, but its snapshot was not saved: {message}"),
+        })
+    }
+}
+
+const SNAPSHOTS_FILE: &str = "snapshots.json";
+const KUBECONFIGS_FILE: &str = "kubeconfigs.json";
+const FAVOURITES_FILE: &str = "favourites.json";
+
+/// A JSON file in the app config directory, or the default before the first write.
+fn read_json<T: DeserializeOwned + Default>(
+    app: &tauri::AppHandle,
+    name: &str,
+) -> Result<T, String> {
+    match load_config(app, name)? {
+        serde_json::Value::Null => Ok(T::default()),
+        value => serde_json::from_value(value).map_err(|e| format!("{name}: {e}")),
+    }
+}
+
+fn write_json(app: &tauri::AppHandle, name: &str, value: &impl Serialize) -> Result<(), String> {
+    save_config(
+        app,
+        name,
+        &serde_json::to_value(value).map_err(|e| e.to_string())?,
+    )
+}
+
+/// The kubeconfig kubectl reads, then the files the user added on Home. The app never writes any of them.
+fn kubeconfig(app: &tauri::AppHandle) -> Result<Kubeconfig, String> {
+    let added: Vec<String> = read_json(app, KUBECONFIGS_FILE)?;
+    let sources = kubeconfig_sources(&added).map_err(|e| e.to_string())?;
+    merged(sources).map_err(|e| e.to_string())
+}
+
+/// The contexts of the kubeconfig kubectl reads (honouring KUBECONFIG) and of the added files, each with its snapshot.
 #[tauri::command]
-async fn connect_cluster(app: tauri::AppHandle, context: String) -> Result<String, ConnectError> {
+fn list_clusters(
+    app: tauri::AppHandle,
+    snapshots: State<Snapshots>,
+) -> Result<Vec<HomeCluster>, String> {
+    let added: Vec<String> = read_json(&app, KUBECONFIGS_FILE)?;
+    let sources = kubeconfig_sources(&added).map_err(|e| e.to_string())?;
+    let snapshots = snapshots.0.lock().unwrap();
+    Ok(cluster_entries(&sources)
+        .into_iter()
+        .map(|entry| HomeCluster {
+            snapshot: snapshots.get(&entry.context).cloned(),
+            entry,
+        })
+        .collect())
+}
+
+/// Connects to a context and saves its snapshot. After a failed exec plugin login, calling it again runs the plugin
+/// again.
+#[tauri::command]
+async fn connect_cluster(
+    app: tauri::AppHandle,
+    snapshots: State<'_, Snapshots>,
+    context: String,
+) -> Result<Snapshot, ConnectError> {
     let overrides = connection_override(&app, &context)?;
-    let client = binnacle_kube::client(&Kubeconfig::read()?, &context, &overrides).await?;
-    Ok(client.apiserver_version().await?.git_version)
+    let kubeconfig = kubeconfig(&app).map_err(|message| ConnectError::Failed { message })?;
+    let client = binnacle_kube::client(&kubeconfig, &context, &overrides).await?;
+    let snapshot = binnacle_kube::snapshot::snapshot(&client).await?;
+    snapshots.update(&app, &context, |all| {
+        all.insert(context.clone(), snapshot.clone());
+    })?;
+    Ok(snapshot)
+}
+
+/// Asks a context the user opened before for its version and node readiness, and keeps them in its snapshot.
+#[tauri::command]
+async fn probe_cluster(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    snapshots: State<'_, Snapshots>,
+    context: String,
+) -> Result<Probe, ConnectError> {
+    let probe = binnacle_kube::snapshot::probe(&watches.client(&context).await?).await?;
+    snapshots.update(&app, &context, |all| {
+        if let Some(snapshot) = all.get_mut(&context) {
+            snapshot.probe = probe.clone();
+        }
+    })?;
+    Ok(probe)
+}
+
+/// Asks the user for a kubeconfig file and adds it to `kubeconfigs.json`; false when the user cancels. The app keeps
+/// the path only and never writes the file.
+#[tauri::command]
+async fn add_kubeconfig(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+) -> Result<bool, String> {
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title("Add from kubeconfig")
+        .blocking_pick_file()
+    else {
+        return Ok(false);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    let config = Kubeconfig::read_from(&path).map_err(|e| e.to_string())?;
+    let path = path.to_string_lossy().into_owned();
+    let mut added: Vec<String> = read_json(&app, KUBECONFIGS_FILE)?;
+    if !added.contains(&path) {
+        added.push(path);
+        write_json(&app, KUBECONFIGS_FILE, &added)?;
+        watches.add_kubeconfig(config).map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
+/// The contexts the user pinned on Home, from `favourites.json` in the app config directory.
+#[tauri::command]
+fn load_favourites(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    read_json(&app, FAVOURITES_FILE)
+}
+
+/// Not async, so it runs on the main thread and saves land in the order the webview sends them.
+#[tauri::command]
+fn save_favourites(app: tauri::AppHandle, favourites: Vec<String>) -> Result<(), String> {
+    write_json(&app, FAVOURITES_FILE, &favourites)
 }
 
 /// The kinds of a context the sidebar shows: the ones it serves with list and watch, each locked when RBAC denies the
@@ -206,13 +342,18 @@ fn save_config(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(table::TableViews::default())
         .setup(|app| {
             table::flush_every_batch(app.handle().clone());
+            // A cache: an unreadable file starts over, and the next connection replaces it.
+            app.manage(Snapshots(Mutex::new(
+                read_json(app.handle(), SNAPSHOTS_FILE).unwrap_or_default(),
+            )));
             // shortcut: the kubeconfig is read once at start-up, and a broken file leaves it or the overrides empty
             // (connect_cluster reports why); rebuild the manager when the app watches the kubeconfig.
             app.manage(WatchManager::new(
-                Kubeconfig::read().unwrap_or_default(),
+                kubeconfig(app.handle()).unwrap_or_default(),
                 connection_overrides(app.handle()).unwrap_or_default(),
                 Default::default(),
             ));
@@ -225,6 +366,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_clusters,
             connect_cluster,
+            probe_cluster,
+            add_kubeconfig,
+            load_favourites,
+            save_favourites,
             sidebar_kinds,
             search_resources,
             save_theme,

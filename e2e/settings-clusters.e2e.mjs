@@ -9,13 +9,12 @@ let driver;
 after(() => stopApp(driver));
 
 const context = process.env.E2E_CONTEXT;
-// Home is found by its label only, as its markup changes with the home screen. The names come from two loads at
-// start-up, so Home is read until it shows the expected one.
+// The names come from two loads at start-up, so Home is read until it shows the expected one.
 async function assertHome(shown, hidden) {
   let text = "";
   await driver
     .wait(async () => {
-      const [home] = await driver.findElements(By.css('[aria-label="Clusters"]'));
+      const [home] = await driver.findElements(By.css(".home"));
       text = home ? await home.getText() : "";
       return text.includes(shown) && !(hidden && text.includes(hidden));
     }, 10_000)

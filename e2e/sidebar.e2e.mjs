@@ -25,7 +25,7 @@ async function expand(title) {
 }
 
 test("lists a custom resource under its API group", async () => {
-  const connect = await driver.wait(until.elementLocated(By.xpath('//ul[@aria-label="Clusters"]//button[.="Connect"]')), 10_000);
+  const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 10_000);
   await connect.click();
   await expand("Custom resources");
   const group = await expand("e2e.binnacle.dev");

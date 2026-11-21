@@ -15,7 +15,7 @@ after(() => stopApp(driver));
 const openPalette = () => driver.actions().keyDown(Key.CONTROL).sendKeys("k").keyUp(Key.CONTROL).perform();
 
 test("Ctrl K, a pod name and Enter open the pod", async () => {
-  const connect = await driver.wait(until.elementLocated(By.xpath('//ul[@aria-label="Clusters"]//button[.="Connect"]')), 10_000);
+  const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 10_000);
   await connect.click();
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
 

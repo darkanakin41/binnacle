@@ -1,0 +1,154 @@
+.hcard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4);
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: var(--r3);
+  min-width: 0;
+}
+
+.hcard:hover {
+  border-color: var(--line2);
+}
+
+.hcard.never {
+  border-style: dashed;
+}
+
+.hc-top {
+  display: flex;
+  gap: var(--s3);
+  align-items: flex-start;
+}
+
+.hc-id {
+  flex: 1;
+  min-width: 0;
+}
+
+.hc-dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.hc-id h3 {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  margin: 0;
+  font-size: var(--t14);
+  overflow-wrap: anywhere;
+}
+
+.hc-env {
+  padding: 0 var(--s1);
+  border: 1px solid var(--line2);
+  border-radius: var(--r1);
+  color: var(--fg2);
+  font-size: var(--t11);
+  font-weight: 600;
+}
+
+.hc-env.production {
+  border-color: var(--prod);
+  background: var(--prod);
+  color: var(--prodfg);
+}
+
+.hc-ctx {
+  color: var(--fg3);
+  font: var(--t11) var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hc-pin {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r1);
+  background: none;
+  color: var(--fg3);
+}
+
+.hc-pin:hover {
+  background: var(--bg3);
+  color: var(--fg);
+}
+
+.hc-pin[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.hc-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s2);
+  align-items: center;
+  margin: 0;
+  font-size: var(--t12);
+}
+
+.hc-why {
+  flex-basis: 100%;
+  color: var(--fg2);
+  overflow-wrap: anywhere;
+}
+
+.hc-snap {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: var(--s1) var(--s4);
+  margin: 0;
+  font-size: var(--t12);
+}
+
+.hc-snap dt {
+  color: var(--fg3);
+}
+
+.hc-snap dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.hcard.unreachable .hc-snap dd,
+.hcard.signin .hc-snap dd {
+  color: var(--fg2);
+}
+
+.hc-empty {
+  margin: 0;
+  color: var(--fg2);
+  font-size: var(--t12);
+}
+
+.hc-foot {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  margin-top: auto;
+  padding-top: var(--s3);
+  border-top: 1px solid var(--line);
+  font-size: var(--t12);
+}
+
+.hc-foot > span {
+  flex: 1;
+}
+
+.hc-old {
+  color: var(--pend);
+}
