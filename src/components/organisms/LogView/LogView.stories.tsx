@@ -1,0 +1,165 @@
+import { useState } from "react";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fn, userEvent } from "storybook/test";
+import type { LogLine, StreamState } from "../../../logs";
+import { LogView } from "./LogView";
+
+// Sample lines, as `log_window` returns them. Lines are never selected or disabled.
+const time = (second: number) => `2026-11-21T14:06:${String(40 + second).padStart(2, "0")}.112000000Z`;
+
+const TEXTS = [
+  '10.0.100.1 - - "GET /api/v1/repos/search?q=helm HTTP/2.0" 200 1432 12ms',
+  '10.0.100.1 - - "POST /api/chat/completions HTTP/2.0" 502 11 3ms',
+  'level=warning msg="Error while connecting to backend" error="connect: connection refused"',
+  '10.0.100.1 - - "GET /api/models HTTP/2.0" 502 11 2ms',
+  'level=error msg="Unable to obtain ACME certificate for domains" domains=[git.home.arpa]',
+  '10.0.100.23 - - "GET /api/ping HTTP/1.1" 200 2 0ms',
+];
+
+const LINES: LogLine[] = TEXTS.map((text, i) => ({ stream: i % 2, time: time(i), text }));
+const TWO: StreamState[] = [
+  { pod: "traefik-6d8f9c7b5-abq4z", ended: false },
+  { pod: "traefik-6d8f9c7b5-kd8wm", ended: false },
+];
+
+const meta = {
+  title: "Organisms/LogView",
+  component: LogView,
+  args: {
+    label: "deployment/traefik",
+    streams: TWO,
+    lines: LINES,
+    offset: 0,
+    total: LINES.length,
+    search: "",
+    onSearch: fn(),
+    following: true,
+    onFollow: fn(),
+    timestamps: true,
+    onTimestamps: fn(),
+    previous: false,
+    onPrevious: fn(),
+    containers: ["traefik"],
+    container: "traefik",
+    onContainer: fn(),
+    onDownload: fn(),
+    onRange: fn(),
+  },
+  decorators: [(Story) => <div style={{ width: 720, height: 360 }}>{Story()}</div>],
+} satisfies Meta<typeof LogView>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/** Two pods, each line tagged with its pod. */
+export const SeveralPods: Story = {
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("list", { name: "Pods" })).toHaveTextContent("traefik-6d8f9c7b5-kd8wm");
+    await expect(canvas.getByText("level=error", { exact: false })).toBeVisible();
+    await expect(canvas.getAllByText("B", { selector: ".logv-tag" })).toHaveLength(4);
+    await expect(canvas.getByText("14:06:40.112")).toBeVisible();
+  },
+};
+
+export const OnePod: Story = {
+  args: { label: "pod/traefik-6d8f9c7b5-abq4z", streams: TWO.slice(0, 1), lines: LINES.map((line) => ({ ...line, stream: 0 })), containers: ["traefik", "metrics"] },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.queryByRole("list", { name: "Pods" })).toBeNull();
+    await userEvent.selectOptions(canvas.getByRole("combobox", { name: "Container" }), "metrics");
+    await expect(args.onContainer).toHaveBeenCalledWith("metrics");
+  },
+};
+
+/** Rust filters the lines; the view marks the matches. */
+export const Search: Story = {
+  args: { search: "502", lines: LINES.filter((line) => line.text.includes("502")), total: 2 },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("2 lines")).toBeVisible();
+    await expect(canvas.getAllByText("502", { selector: "mark" })).toHaveLength(2);
+  },
+};
+
+export const Typing: Story = {
+  render: function Render(args) {
+    const [search, setSearch] = useState("");
+    return (
+      <LogView
+        {...args}
+        search={search}
+        onSearch={(next) => {
+          setSearch(next);
+          args.onSearch(next);
+        }}
+      />
+    );
+  },
+  play: async ({ canvas, args }) => {
+    await userEvent.type(canvas.getByRole("searchbox", { name: "Search the logs" }), "acme");
+    await expect(args.onSearch).toHaveBeenLastCalledWith("acme");
+  },
+};
+
+export const Toggles: Story = {
+  play: async ({ canvas, args }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Timestamps" }));
+    await expect(args.onTimestamps).toHaveBeenCalledWith(false);
+    await userEvent.click(canvas.getByRole("button", { name: "Previous container" }));
+    await expect(args.onPrevious).toHaveBeenCalledWith(true);
+    await userEvent.click(canvas.getByRole("button", { name: "Download" }));
+    await expect(args.onDownload).toHaveBeenCalled();
+    await userEvent.click(canvas.getByRole("button", { name: "Following" }));
+    await expect(args.onFollow).toHaveBeenCalledWith(false);
+  },
+};
+
+export const WithoutTimestamps: Story = {
+  args: { timestamps: false },
+  play: async ({ canvas }) => {
+    await expect(canvas.queryByText("14:06:40.112")).toBeNull();
+  },
+};
+
+/** Scrolled up: new lines only grow the count, and End or the button follows again. */
+export const Paused: Story = {
+  args: { following: false, total: 148 },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.getByText("Paused. 148 lines kept.")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Jump to latest" }));
+    await expect(args.onFollow).toHaveBeenCalledWith(true);
+    canvas.getByRole("log").focus();
+    await userEvent.keyboard("{End}");
+    await expect(args.onFollow).toHaveBeenCalledTimes(2);
+  },
+};
+
+/** A window far into a long log: spacers stand in for the lines out of view. */
+export const Virtual: Story = {
+  args: { offset: 1000, total: 5000, following: false },
+  play: async ({ canvas, args }) => {
+    const log = canvas.getByRole("log");
+    await expect(log.scrollHeight).toBeGreaterThan(5000 * 20 - 1);
+    await expect(args.onRange).toHaveBeenCalled();
+  },
+};
+
+export const Waiting: Story = {
+  args: { lines: [], total: 0, streams: [{ pod: "web-1", ended: false, error: 'container "web" is waiting to start: ContainerCreating' }] },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Waiting for the logs", { exact: false })).toHaveTextContent("ContainerCreating");
+  },
+};
+
+export const Loading: Story = {
+  args: { lines: [], total: 0, streams: [], loading: true },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("log")).toHaveAttribute("aria-busy", "true");
+  },
+};
+
+export const Failed: Story = {
+  args: { lines: [], total: 0, streams: [], error: "pods is forbidden: User cannot list resource pods" },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("alert")).toHaveTextContent("forbidden");
+  },
+};
+
+export const Hover: Story = { parameters: { pseudo: { hover: true } } };

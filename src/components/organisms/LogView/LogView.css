@@ -1,0 +1,182 @@
+.logv {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg1);
+}
+
+.logv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--line);
+  color: var(--fg2);
+  font-size: var(--t12);
+}
+
+.logv-title {
+  color: var(--fg);
+  font-weight: 500;
+  font-family: var(--mono);
+}
+
+.logv-streams {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.logv-streams li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.logv-pod {
+  font-family: var(--mono);
+}
+
+.logv-pod.failed {
+  color: var(--fail);
+}
+
+.logv-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+}
+
+.logv-search {
+  width: 180px;
+}
+
+.logv-count {
+  color: var(--fg3);
+  white-space: nowrap;
+}
+
+.logv-select {
+  height: 28px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--line2);
+  border-radius: var(--r2);
+  background: var(--bg1);
+  color: var(--fg2);
+  font: inherit;
+}
+
+.logv-error {
+  margin: 0;
+  padding: var(--s1) var(--s4);
+  color: var(--fail);
+  font-size: var(--t12);
+}
+
+.logv-lines {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  contain: strict;
+  font: var(--t12) / var(--logline) var(--mono);
+}
+
+.logv-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+  height: var(--logline);
+  padding: 0 var(--s3);
+  white-space: pre;
+}
+
+.logv-lines.several .logv-line {
+  grid-template-columns: 16px minmax(0, 1fr);
+}
+
+.logv-lines.stamped .logv-line {
+  grid-template-columns: 92px minmax(0, 1fr);
+}
+
+.logv-lines.several.stamped .logv-line {
+  grid-template-columns: 16px 92px minmax(0, 1fr);
+}
+
+.logv-line:hover {
+  background: var(--bg2);
+}
+
+.logv-time {
+  color: var(--fg3);
+}
+
+.logv-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg);
+}
+
+.logv-text mark {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--fg);
+  border-radius: 2px;
+}
+
+.logv-tag {
+  display: inline-block;
+  align-self: center;
+  width: 16px;
+  border-radius: 3px;
+  color: var(--bg0);
+  font: 600 10px / 16px var(--mono);
+  text-align: center;
+}
+
+.logv-tag.c0 {
+  background: var(--loga);
+}
+
+.logv-tag.c1 {
+  background: var(--logb);
+}
+
+.logv-tag.c2 {
+  background: var(--logc);
+}
+
+.logv-tag.c3 {
+  background: var(--logd);
+}
+
+.logv-tag.c4 {
+  background: var(--loge);
+}
+
+.logv-empty {
+  margin: 0;
+  padding: var(--s4);
+  color: var(--fg3);
+  font-family: var(--sans);
+}
+
+.logv-paused {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  border-top: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--fg2);
+  font-size: var(--t12);
+}
+
+.logv-paused .btn {
+  margin-left: auto;
+}

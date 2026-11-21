@@ -30,12 +30,14 @@ type Props = {
   error?: string;
   /** Opens the detail of an object this one links to. */
   onOpen: (ref: Ref) => void;
-  /** The buttons of the actions the user may run on the object. */
+  /** The buttons of the actions the user may run on the object, such as the logs of a workload's pods. */
   actions?: ReactNode;
+  /** The panel of a Logs tab, for a pod. */
+  logs?: ReactNode;
 };
 
 /** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its events. */
-export function ResourceDetail({ kind, name, detail, error, onOpen, actions }: Props) {
+export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs }: Props) {
   const [view, setView] = useState("overview");
   const object = detail?.object;
   // The list's health shows when the object reports no status of its own, such as an HPA at its maximum.
@@ -70,15 +72,23 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions }: P
           {error}
         </p>
       )}
-      {detail && <Views detail={detail} label={`${kind} ${name}`} refs={refs} view={view} onView={setView} onOpen={onOpen} />}
+      {detail && <Views detail={detail} label={`${kind} ${name}`} refs={refs} view={view} onView={setView} onOpen={onOpen} logs={logs} />}
     </section>
   );
 }
 
-type ViewsProps = { detail: Detail; label: string; refs: Ref[]; view: string; onView: (view: string) => void; onOpen: (ref: Ref) => void };
+type ViewsProps = {
+  detail: Detail;
+  label: string;
+  refs: Ref[];
+  view: string;
+  onView: (view: string) => void;
+  onOpen: (ref: Ref) => void;
+  logs?: ReactNode;
+};
 
 /** The views of a loaded object, one tab each: a new view is one more entry. */
-function Views({ detail, label, refs, view, onView, onOpen }: ViewsProps) {
+function Views({ detail, label, refs, view, onView, onOpen, logs }: ViewsProps) {
   const views = [
     { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} /> },
     ...(detail.object.kind === "Node" && detail.object.apiVersion === "v1"
@@ -106,6 +116,7 @@ function Views({ detail, label, refs, view, onView, onOpen }: ViewsProps) {
       ),
     },
     { value: "events", label: "Events", panel: <Events events={detail.events} /> },
+    ...(logs ? [{ value: "logs", label: "Logs", panel: logs }] : []),
   ];
   return (
     <Tabs label="Views" tabs={views} value={view} onChange={onView}>

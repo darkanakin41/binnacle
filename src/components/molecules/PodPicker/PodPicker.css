@@ -1,0 +1,84 @@
+.capchip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  height: 22px;
+  padding: 0 var(--s2);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--line));
+  border-radius: 11px;
+  background: var(--soft-accent);
+  color: var(--fg);
+  font-size: var(--t12);
+}
+
+.capchip b {
+  font-weight: 600;
+}
+
+/* --fg3 lacks contrast on the accent tint. */
+.capchip .faint {
+  color: var(--fg2);
+}
+
+.picker {
+  /* top and left come from the chip when the picker opens */
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  width: 380px;
+  max-height: 60vh;
+  margin: 0;
+  padding: var(--s2) 0;
+  overflow: auto;
+  background: var(--bg2);
+  border: 1px solid var(--line2);
+  border-radius: var(--r3);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  color: var(--fg2);
+  font-size: var(--t12);
+}
+
+.picker-head {
+  padding: 0 var(--s3) var(--s2);
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.picker-row {
+  padding: 0 var(--s3) var(--s2);
+}
+
+.picker-row .input {
+  width: 100%;
+}
+
+.picker-pods {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.picker-pods label {
+  display: grid;
+  grid-template-columns: 16px 16px minmax(0, 1fr) auto;
+  gap: var(--s2);
+  align-items: center;
+  padding: var(--s1) var(--s3);
+}
+
+.picker-pods label:hover {
+  background: var(--bg3);
+}
+
+.picker-pods .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--mono);
+}
+
+.picker-note {
+  margin: var(--s2) 0 0;
+  padding: var(--s2) var(--s3) 0;
+  border-top: 1px solid var(--line);
+  color: var(--fg3);
+}

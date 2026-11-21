@@ -15,6 +15,7 @@ import { ANYWHERE, editable, KEYMAP, PALETTE_HINTS, REGION_HINTS } from "./keybo
 import { useFocusRegions } from "./keyboard/useFocusRegions";
 import { Palette, type Command, type Resource } from "./Palette";
 import { ResourceView, resourceView, viewResource } from "./ResourceView";
+import { PodLogs, logsView, viewLogs, type LogTarget } from "./PodLogs";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
@@ -105,6 +106,9 @@ export default function App() {
     setShow({ view: resourceView(resource), title: `${resource.kind} ${resource.name}`, beside });
   };
 
+  // A tab next to the detail it opens from, which stays open.
+  const openLogs = (target: LogTarget) => setShow({ view: logsView(target), title: `Logs: ${target.label}` });
+
   // shortcut: a plain toggle stands in for the settings view until the workspace can open it as a tab.
   return (
     <div className={`app env-frame ${connected ? environmentOf(connected, clusterSettings?.[connected]) : "none"}`}>
@@ -158,7 +162,9 @@ export default function App() {
                   // A kind's list, `kind:<API group>/<Kind>`, needs the cluster the layout belongs to; an object names its own.
                   render={(view, title) => {
                     const resource = viewResource(view);
-                    if (resource) return <ResourceView resource={resource} settings={clusterSettings?.[resource.context]} onOpen={openResource} />;
+                    if (resource) return <ResourceView resource={resource} settings={clusterSettings?.[resource.context]} onOpen={openResource} onLogs={openLogs} />;
+                    const logs = viewLogs(view);
+                    if (logs) return <PodLogs {...logs} settings={clusterSettings?.[logs.context]?.logs} />;
                     return (
                       connected &&
                       view.startsWith("kind:") && (

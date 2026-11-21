@@ -8,6 +8,8 @@ import { Button } from "./components/atoms/Button/Button";
 import { TAGS } from "./components/atoms/EnvTag/EnvTag";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
+import { containersOf, selectorOf } from "./logs";
+import { PodLogs, type LogTarget } from "./PodLogs";
 
 const PREFIX = "resource:";
 
@@ -22,10 +24,16 @@ export function viewResource(view: string): Resource | undefined {
   return { context: parts.join("/"), group, kind, namespace, name };
 }
 
-type Props = { resource: Resource; settings?: ClusterSettings; onOpen: (resource: Resource) => void };
+type Props = {
+  resource: Resource;
+  settings?: ClusterSettings;
+  onOpen: (resource: Resource) => void;
+  /** Opens the logs of the pods a workload selects. */
+  onLogs: (target: LogTarget) => void;
+};
 
-/** The detail of one object, read when it opens. */
-export function ResourceView({ resource, settings, onOpen }: Props) {
+/** The detail of one object, read when it opens; a pod's has its logs, a workload's opens the logs of its pods. */
+export function ResourceView({ resource, settings, onOpen, onLogs }: Props) {
   const { context, group, kind, namespace, name } = resource;
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState<string>();
@@ -47,6 +55,11 @@ export function ResourceView({ resource, settings, onOpen }: Props) {
   const environment = environmentOf(context, settings);
   // shortcut: delete is the only action and pods the only kind; #34 adds the others on the same policy.
   const remove = kind === "Pod" && group === "" ? confirmation("delete", "object", environment, settings?.safety) : undefined;
+  const object = detail?.object;
+  const selector = object && selectorOf(object);
+  const label = `${kind.toLowerCase()}/${name}`;
+  const logs = object && selector && { context, namespace, label, selector, containers: containersOf(object) };
+  const canDelete = remove?.allowed && detail;
 
   const confirmDelete = () => {
     setDeleting({ busy: true });
@@ -67,15 +80,28 @@ export function ResourceView({ resource, settings, onOpen }: Props) {
         detail={detail}
         error={error}
         onOpen={(ref) => onOpen({ context, ...ref })}
+        logs={
+          object &&
+          group === "" &&
+          kind === "Pod" && <PodLogs context={context} namespace={namespace} label={label} pod={name} containers={containersOf(object)} settings={settings?.logs} />
+        }
         actions={
           deleted ? (
             <span role="status">Deleted</span>
           ) : (
-            remove?.allowed &&
-            detail && (
-              <Button size="sm" variant="danger" onClick={() => setDeleting({})}>
-                Delete
-              </Button>
+            (logs || canDelete) && (
+              <>
+                {logs && (
+                  <Button size="sm" onClick={() => onLogs(logs)}>
+                    Logs
+                  </Button>
+                )}
+                {canDelete && (
+                  <Button size="sm" variant="danger" onClick={() => setDeleting({})}>
+                    Delete
+                  </Button>
+                )}
+              </>
             )
           )
         }

@@ -1,0 +1,19 @@
+# Two pods that print a numbered line every half second, every fifth one with "needle", for the logs e2e test;
+# `make e2e` creates them.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-logger
+  namespace: default
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: e2e-logger }
+  template:
+    metadata:
+      labels: { app: e2e-logger }
+    spec:
+      containers:
+        - name: logger
+          image: busybox:1.37
+          command: ["sh", "-c", 'i=0; while true; do i=$((i+1)); if [ $((i % 5)) -eq 0 ]; then echo "$HOSTNAME needle $i"; else echo "$HOSTNAME line $i"; fi; sleep 0.5; done']

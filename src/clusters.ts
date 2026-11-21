@@ -18,7 +18,8 @@ export type ClusterSettings = {
   pinned?: string[];
   /** Sidebar groups open on a first visit; the sidebar remembers them per cluster after that. */
   open?: string[];
-  logs?: { tail?: number; timestamps?: boolean; previous?: boolean };
+  /** `maxStreams`: the pods a log view follows at once, 5 by default and 20 at most. */
+  logs?: { tail?: number; timestamps?: boolean; previous?: boolean; maxStreams?: number };
   /** Tried in order; entries keep their spaces as typed. */
   shells?: string[];
   advanced?: { lingerSeconds?: number; pageSize?: number; maxWatches?: number; discoveryRefreshMinutes?: number };

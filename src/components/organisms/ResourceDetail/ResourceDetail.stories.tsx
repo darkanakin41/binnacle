@@ -313,3 +313,13 @@ export const CronJobDenied: Story = {
     await expect(canvas.getByRole("region", { name: "Jobs" })).toHaveTextContent("You cannot list them.");
   },
 };
+
+/** A pod's detail has a Logs tab; a workload's header offers the logs of its pods. */
+export const Logs: Story = {
+  args: { logs: <p>The logs of the pod</p>, actions: <button type="button">Logs</button> },
+  play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByRole("tab", { name: "Logs" }));
+    await expect(canvas.getByRole("tabpanel", { name: "Logs" })).toHaveTextContent("The logs of the pod");
+    await expect(canvas.getByRole("button", { name: "Logs" })).toBeVisible();
+  },
+};

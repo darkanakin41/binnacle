@@ -292,6 +292,20 @@ export function ClusterSettings({ cluster, kubeconfig, settings, onChange, overr
                 lines
               </label>
               <label>
+                Follow
+                <Input
+                  className="short"
+                  type="number"
+                  min={1}
+                  max={20}
+                  aria-label="Pods followed at once"
+                  value={logs.maxStreams ?? ""}
+                  placeholder="5"
+                  onChange={(e) => set({ logs: { ...logs, maxStreams: whole(e.target.value) } })}
+                />
+                pods at once
+              </label>
+              <label>
                 <input type="checkbox" checked={logs.timestamps ?? true} onChange={(e) => set({ logs: { ...logs, timestamps: e.target.checked } })} />
                 Timestamps
               </label>
