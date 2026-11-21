@@ -158,7 +158,7 @@ export default function App() {
                   // A kind's list, `kind:<API group>/<Kind>`, needs the cluster the layout belongs to; an object names its own.
                   render={(view, title) => {
                     const resource = viewResource(view);
-                    if (resource) return <ResourceView resource={resource} onOpen={openResource} />;
+                    if (resource) return <ResourceView resource={resource} settings={clusterSettings?.[resource.context]} onOpen={openResource} />;
                     return (
                       connected &&
                       view.startsWith("kind:") && (

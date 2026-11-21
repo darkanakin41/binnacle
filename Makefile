@@ -43,7 +43,7 @@ it: dev-image cluster ## Run the Rust integration tests against the k3d cluster
 
 # The app under test gets a kubeconfig with only the k3d cluster, so it never sees the host one. It reaches the API
 # through the Docker host gateway, a name the server certificate lacks, so TLS checks the name localhost instead.
-# The kubectl inside the k3d node installs the test CRD and the unhealthy pod, with the cluster's own admin credentials.
+# The kubectl inside the k3d node installs the test CRD, the unhealthy pod and the pod to delete, with the cluster's own admin credentials.
 # Plain cargo builds the app: tauri-cli starts an inotify watcher, which fails on runners whose inotify instances run out.
 e2e: dev-image cluster ## Run the end-to-end tests on the built app against the k3d cluster
 	@mkdir -p node_modules $(dir $(E2E_KUBECONFIG))
@@ -53,6 +53,7 @@ e2e: dev-image cluster ## Run the end-to-end tests on the built app against the 
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established crd/widgets.e2e.binnacle.dev
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/unhealthy-pod.yaml
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for=jsonpath='{.status.containerStatuses[0].state.waiting.reason}'=InvalidImageName pod/e2e-unhealthy
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/delete-pod.yaml
 	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle e2e \
 		sh -c '$(INSTALL) && $(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol && xvfb-run -a node --test --test-concurrency=1 "e2e/*.e2e.mjs"'
 

@@ -1,0 +1,13 @@
+# The pod the confirm e2e test deletes; `make e2e` creates it again before each run.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-delete-me
+  namespace: default
+spec:
+  # Gone as soon as it is deleted, so the test need not wait out a grace period.
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: main
+      # Never pulled: uppercase is not valid in an image reference.
+      image: e2e/INVALID

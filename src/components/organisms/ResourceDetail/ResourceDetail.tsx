@@ -22,6 +22,8 @@ type Props = {
   error?: string;
   /** Opens the detail of an object this one links to. */
   onOpen: (ref: Ref) => void;
+  /** The buttons of the actions the user may run on the object. */
+  actions?: ReactNode;
 };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -34,7 +36,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its events. */
-export function ResourceDetail({ kind, name, detail, error, onOpen }: Props) {
+export function ResourceDetail({ kind, name, detail, error, onOpen, actions }: Props) {
   const [view, setView] = useState("overview");
   const object = detail?.object;
   const summary = object && summaryStatus(object);
@@ -52,6 +54,7 @@ export function ResourceDetail({ kind, name, detail, error, onOpen }: Props) {
         status={summary?.status}
         reason={summary?.reason}
         meta={meta.filter((m): m is string => !!m)}
+        actions={actions}
         provenance={
           controller && (
             <ManagedBy

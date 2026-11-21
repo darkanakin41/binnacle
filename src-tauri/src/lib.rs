@@ -41,6 +41,7 @@ impl Snapshots {
 const SNAPSHOTS_FILE: &str = "snapshots.json";
 const KUBECONFIGS_FILE: &str = "kubeconfigs.json";
 const FAVOURITES_FILE: &str = "favourites.json";
+const CLUSTERS_FILE: &str = "clusters.json";
 
 /// A JSON file in the app config directory, or the default before the first write.
 fn read_json<T: DeserializeOwned + Default>(
@@ -230,16 +231,58 @@ async fn resource_detail(
     name: String,
 ) -> Result<binnacle_kube::detail::Detail, ConnectError> {
     let client = watches.client(&context).await?;
-    let served = watches
-        .kinds(&context)
+    let served = served(&watches, &context, &group, &kind).await?;
+    binnacle_kube::detail::read(&client, &served, &namespace, &name).await
+}
+
+/// Deletes the object `name` of the `group`/`kind` of a context, after the webview confirmed it. Refused on a context
+/// in read-only mode, whatever the webview shows.
+#[tauri::command]
+async fn delete_resource(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    group: String,
+    kind: String,
+    namespace: String,
+    name: String,
+) -> Result<(), ConnectError> {
+    let settings =
+        load_config(&app, CLUSTERS_FILE).map_err(|message| ConnectError::Failed { message })?;
+    if read_only(&settings, &context) {
+        return Err(ConnectError::Failed {
+            message: format!(
+                "{context} is in read-only mode; turn it off in Settings > Clusters > Safety"
+            ),
+        });
+    }
+    let client = watches.client(&context).await?;
+    let served = served(&watches, &context, &group, &kind).await?;
+    binnacle_kube::actions::delete(&client, &served, &namespace, &name).await
+}
+
+/// Whether `clusters.json`, as the webview saved it, sets `context` to read-only mode.
+fn read_only(clusters: &serde_json::Value, context: &str) -> bool {
+    clusters[context]["safety"]["readOnly"]
+        .as_bool()
+        .unwrap_or(false)
+}
+
+async fn served(
+    watches: &WatchManager,
+    context: &str,
+    group: &str,
+    kind: &str,
+) -> Result<binnacle_kube::Kind, ConnectError> {
+    watches
+        .kinds(context)
         .await?
         .iter()
         .find(|served| served.resource.group == group && served.resource.kind == kind)
         .cloned()
         .ok_or_else(|| ConnectError::Failed {
             message: format!("{context} does not serve {kind} in the API group \"{group}\""),
-        })?;
-    binnacle_kube::detail::read(&client, &served, &namespace, &name).await
+        })
 }
 
 /// The user's overrides for a context, from `connections.json` in the app config directory: an object keyed by
@@ -307,16 +350,17 @@ fn save_layouts(app: tauri::AppHandle, layouts: serde_json::Value) -> Result<(),
 }
 
 /// The Settings > Clusters identity and defaults of every context, keyed by context, from `clusters.json` in the app
-/// config directory, or null before the first save. The webview owns their shape.
+/// config directory, or null before the first save. The webview owns their shape;
+/// `delete_resource` reads only `safety.readOnly`.
 #[tauri::command]
 fn load_cluster_settings(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    load_config(&app, "clusters.json")
+    load_config(&app, CLUSTERS_FILE)
 }
 
 /// Not async, so saves land in the order the webview sends them.
 #[tauri::command]
 fn save_cluster_settings(app: tauri::AppHandle, settings: serde_json::Value) -> Result<(), String> {
-    save_config(&app, "clusters.json", &settings)
+    save_config(&app, CLUSTERS_FILE, &settings)
 }
 
 /// The kubeconfig the app reads, as the user would name it, and the connection overrides of every context.
@@ -408,6 +452,7 @@ pub fn run() {
             sidebar_kinds,
             search_resources,
             resource_detail,
+            delete_resource,
             save_theme,
             load_layouts,
             save_layouts,
@@ -429,5 +474,19 @@ mod tests {
     fn main_window_is_titled_binnacle() {
         let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
         assert_eq!(context.config().app.windows[0].title, "Binnacle");
+    }
+
+    #[test]
+    fn read_only_mode_comes_from_the_safety_settings_of_the_context() {
+        let clusters = serde_json::json!({
+            "prod": { "safety": { "readOnly": true } },
+            "lab": { "safety": { "readOnly": false } },
+            "named": { "name": "x" },
+        });
+        assert!(super::read_only(&clusters, "prod"));
+        assert!(!super::read_only(&clusters, "lab"));
+        assert!(!super::read_only(&clusters, "named"));
+        assert!(!super::read_only(&clusters, "unknown"));
+        assert!(!super::read_only(&serde_json::Value::Null, "prod"));
     }
 }

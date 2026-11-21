@@ -1,7 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import type { ConnectError } from "./App";
+import { displayName, environmentOf, type ClusterSettings } from "./clusters";
 import type { Resource } from "./Palette";
+import { confirmation } from "./safety";
+import { Button } from "./components/atoms/Button/Button";
+import { TAGS } from "./components/atoms/EnvTag/EnvTag";
+import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
 
 const PREFIX = "resource:";
@@ -17,11 +22,15 @@ export function viewResource(view: string): Resource | undefined {
   return { context: parts.join("/"), group, kind, namespace, name };
 }
 
+type Props = { resource: Resource; settings?: ClusterSettings; onOpen: (resource: Resource) => void };
+
 /** The detail of one object, read when it opens. */
-export function ResourceView({ resource, onOpen }: { resource: Resource; onOpen: (resource: Resource) => void }) {
+export function ResourceView({ resource, settings, onOpen }: Props) {
   const { context, group, kind, namespace, name } = resource;
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState<string>();
+  const [deleting, setDeleting] = useState<{ busy?: boolean; error?: string }>();
+  const [deleted, setDeleted] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -34,5 +43,64 @@ export function ResourceView({ resource, onOpen }: { resource: Resource; onOpen:
     };
   }, [context, group, kind, namespace, name]);
 
-  return <ResourceDetail kind={kind} name={name} detail={detail} error={error} onOpen={(ref) => onOpen({ context, ...ref })} />;
+  const cluster = displayName(context, settings);
+  const environment = environmentOf(context, settings);
+  // shortcut: delete is the only action and pods the only kind; #34 adds the others on the same policy.
+  const remove = kind === "Pod" && group === "" ? confirmation("delete", "object", environment, settings?.safety) : undefined;
+
+  const confirmDelete = () => {
+    setDeleting({ busy: true });
+    invoke<void>("delete_resource", { context, group, kind, namespace, name }).then(
+      () => {
+        setDeleting(undefined);
+        setDeleted(true);
+      },
+      (reason: ConnectError) => setDeleting({ error: reason.message }),
+    );
+  };
+
+  return (
+    <>
+      <ResourceDetail
+        kind={kind}
+        name={name}
+        detail={detail}
+        error={error}
+        onOpen={(ref) => onOpen({ context, ...ref })}
+        actions={
+          deleted ? (
+            <span role="status">Deleted</span>
+          ) : (
+            remove?.allowed &&
+            detail && (
+              <Button size="sm" variant="danger" onClick={() => setDeleting({})}>
+                Delete
+              </Button>
+            )
+          )
+        }
+      />
+      {remove?.allowed && (
+        <ConfirmDialog
+          open={deleting !== undefined}
+          title={`Delete ${kind.toLowerCase()} ${name}?`}
+          where={
+            <span>
+              {kind} in <b>{namespace}</b> on <b>{cluster}</b>
+            </span>
+          }
+          env={TAGS[environment]}
+          prod={environment === "production"}
+          confirmLabel={`Delete ${kind.toLowerCase()}`}
+          typeToConfirm={remove.type === "cluster" ? cluster : remove.type && name}
+          busy={deleting?.busy}
+          error={deleting?.error}
+          onConfirm={confirmDelete}
+          onCancel={() => setDeleting(undefined)}
+        >
+          Its controller, if any, creates a replacement. Its logs are lost.
+        </ConfirmDialog>
+      )}
+    </>
+  );
 }
