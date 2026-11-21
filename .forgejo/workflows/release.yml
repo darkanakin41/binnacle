@@ -10,6 +10,8 @@ jobs:
       image: harbor.local.darkanakin41.com/docker-hub/library/node:24-bookworm
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
+      # linuxdeploy is itself an AppImage, and job containers have no FUSE to mount it.
+      APPIMAGE_EXTRACT_AND_RUN: 1
     steps:
       - uses: actions/checkout@v4
       - run: |
