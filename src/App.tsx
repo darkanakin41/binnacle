@@ -3,12 +3,13 @@ import { useEffect, useState } from "react";
 import { Button } from "./components/atoms/Button/Button";
 import { ClusterSidebar } from "./ClusterSidebar";
 import { ThemePicker } from "./components/molecules/ThemePicker/ThemePicker";
-import { applyTheme, followSystem, storedTheme } from "./theme/theme";
-import { Workspace, type SavedLayouts } from "./components/organisms/Workspace/Workspace";
+import { applyTheme, followSystem, storedTheme, THEMES } from "./theme/theme";
+import { Workspace, type SavedLayouts, type View } from "./components/organisms/Workspace/Workspace";
 import { KeyboardMap } from "./components/organisms/KeyboardMap/KeyboardMap";
 import { StatusBar } from "./components/organisms/StatusBar/StatusBar";
-import { ANYWHERE, editable, KEYMAP, REGION_HINTS } from "./keyboard/keys";
+import { ANYWHERE, editable, KEYMAP, PALETTE_HINTS, REGION_HINTS } from "./keyboard/keys";
 import { useFocusRegions } from "./keyboard/useFocusRegions";
+import { Palette, type Command, type Resource } from "./Palette";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null };
@@ -58,13 +59,20 @@ export default function App() {
   const [theme, setTheme] = useState(storedTheme);
   const [layouts, setLayouts] = useState<SavedLayouts>();
   const [keys, setKeys] = useState(false);
+  const [palette, setPalette] = useState(false);
+  // The resources opened from the palette, each a workspace view, and the one to show.
+  const [opened, setOpened] = useState<Record<string, View>>({});
+  const [show, setShow] = useState<{ view: string }>();
   const region = useFocusRegions();
 
   useEffect(() => followSystem(theme), [theme]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "?" && !editable(event.target)) {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPalette((open) => !open);
+      } else if (event.key === "?" && !editable(event.target)) {
         event.preventDefault();
         setKeys((open) => !open);
       } else if (event.key === "Escape") {
@@ -105,6 +113,33 @@ export default function App() {
     invoke("save_theme", { theme: choice });
   };
 
+  const contexts = clusters.flatMap(({ context }) => (connections[context]?.version ? [context] : []));
+  const commands: Command[] = [
+    ...clusters.flatMap(({ context }) =>
+      contexts.includes(context) ? [] : [{ id: `connect:${context}`, label: `Connect to ${context}`, run: () => connect(context) }],
+    ),
+    { id: "settings", label: settings ? "Close settings" : "Open settings", run: () => setSettings(!settings) },
+    { id: "keys", label: "Show all keys", keys: ["?"], run: () => setKeys(true) },
+    ...THEMES.map(({ id, label }) => ({ id: `theme:${id}`, label: `Choose theme: ${label}`, run: () => chooseTheme(id) })),
+  ];
+
+  // shortcut: a placeholder stands in for the detail view (#19), and resource tabs restored from a saved layout stay
+  // empty after a restart; render the detail from the view id when #19 lands.
+  const openResource = (resource: Resource) => {
+    const view = `resource:${resource.context}/${resource.group}/${resource.kind}/${resource.namespace}/${resource.name}`;
+    const where = resource.namespace ? ` in ${resource.namespace}` : "";
+    const content = (
+      <p className="lead">
+        {resource.kind} <b>{resource.name}</b>
+        {where} on {resource.context}.
+      </p>
+    );
+    setOpened((all) => ({ ...all, [view]: { title: `${resource.kind} ${resource.name}`, content } }));
+    setSettings(false);
+    setKeys(false);
+    setShow({ view });
+  };
+
   // shortcut: a plain toggle stands in for the settings view until the workspace can open it as a tab.
   return (
     <div className="app">
@@ -140,14 +175,17 @@ export default function App() {
                       title: "Clusters",
                       content: <ClusterList clusters={clusters} connections={connections} onConnect={connect} />,
                     },
+                    ...opened,
                   }}
+                  show={show}
                 />
               )}
             </>
           )}
         </main>
       </div>
-      <StatusBar hints={keys ? [{ keys: ["?"], label: "Close" }] : [...((region && REGION_HINTS[region]) ?? []), ...ANYWHERE]} />
+      <Palette open={palette} onClose={() => setPalette(false)} contexts={contexts} commands={commands} onOpen={openResource} />
+      <StatusBar hints={palette ? PALETTE_HINTS : keys ? [{ keys: ["?"], label: "Close" }] : [...((region && REGION_HINTS[region]) ?? []), ...ANYWHERE]} />
     </div>
   );
 }

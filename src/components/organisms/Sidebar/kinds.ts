@@ -117,3 +117,9 @@ export function groupKinds(served: ServedKind[]): { groups: KindGroup[]; custom:
     all,
   };
 }
+
+/** The kinds whose label, kind or plural contains `text`, ignoring case, by label: the kind finder and the palette. */
+export const findKinds = (kinds: SidebarKind[], text: string) =>
+  kinds
+    .filter((kind) => [kind.label, kind.kind, kind.plural].some((name) => name.toLowerCase().includes(text.toLowerCase())))
+    .sort((a, b) => a.label.localeCompare(b.label));

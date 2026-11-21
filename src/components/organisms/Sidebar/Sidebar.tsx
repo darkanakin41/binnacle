@@ -4,7 +4,7 @@ import { Input } from "../../atoms/Input/Input";
 import { Kbd } from "../../atoms/Kbd/Kbd";
 import { editable } from "../../../keyboard/keys";
 import { SidebarGroup, type Problems, type SidebarItem } from "../SidebarGroup/SidebarGroup";
-import { groupKinds, type KindGroup, type ServedKind, type SidebarKind } from "./kinds";
+import { findKinds, groupKinds, type KindGroup, type ServedKind, type SidebarKind } from "./kinds";
 import "./Sidebar.css";
 
 type Props = {
@@ -187,9 +187,7 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
   const matches =
     query === null
       ? []
-      : all
-          .filter((kind) => [kind.label, kind.kind, kind.plural].some((name) => name.toLowerCase().includes(query.toLowerCase())))
-          .sort((a, b) => a.label.localeCompare(b.label));
+      : findKinds(all, query);
   const pick = (id: string) => {
     setQuery(null);
     onSelect(id);

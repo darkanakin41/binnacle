@@ -9,8 +9,15 @@ export type ShortcutGroup = { title: string; shortcuts: Shortcut[] };
 
 /** Shown in the status bar after the hints of the focused region. */
 export const ANYWHERE: Shortcut[] = [
+  { keys: ["Ctrl", "K"], label: "Search" },
   { keys: ["F6"], label: "Next area" },
   { keys: ["?"], label: "All keys" },
+];
+
+export const PALETTE_HINTS: Shortcut[] = [
+  { keys: ["Up", "Down"], label: "Move" },
+  { keys: ["Enter"], label: "Open or run" },
+  { keys: ["Esc"], label: "Close" },
 ];
 
 export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
@@ -27,6 +34,7 @@ export const KEYMAP: ShortcutGroup[] = [
   {
     title: "Anywhere",
     shortcuts: [
+      { keys: ["Ctrl", "K"], label: "Search resources or run a command" },
       { keys: ["F6"], label: "Next area" },
       { keys: ["Shift", "F6"], label: "Previous area" },
       { keys: ["Tab"], label: "Next control in the area" },
@@ -40,6 +48,16 @@ export const KEYMAP: ShortcutGroup[] = [
     shortcuts: [
       { keys: ["Ctrl", "B"], label: "Collapse or expand the sidebar" },
       { keys: ["Enter"], label: "In Go to kind: open the first match" },
+    ],
+  },
+  {
+    title: "Command palette",
+    shortcuts: [
+      { keys: [":"], label: "Before a kind: search only that kind" },
+      { keys: ["@"], label: "Before a cluster: search only that cluster" },
+      { keys: ["ns:"], label: "Before a namespace: search only that namespace" },
+      { keys: [">"], label: "First: run a command" },
+      { keys: ["Up", "Down"], label: "Move through the results" },
     ],
   },
   {

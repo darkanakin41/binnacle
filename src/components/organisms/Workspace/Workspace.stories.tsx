@@ -36,6 +36,15 @@ export const Default: Story = {
   },
 };
 
+/** The command palette asks for a view: its tab opens once and shows. */
+export const ShowView: Story = {
+  args: { show: { view: "logs" } },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText("open-webui logs")).toBeVisible();
+    await expect(canvas.getAllByText("Logs")).toHaveLength(1);
+  },
+};
+
 /** A tab dragged over the bottom of a pane: the overlay shows where it will land. */
 export const DropZoneOverlay: Story = {
   play: async ({ canvas, canvasElement, args }) => {

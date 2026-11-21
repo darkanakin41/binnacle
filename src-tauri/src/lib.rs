@@ -50,6 +50,27 @@ async fn sidebar_kinds(
         .collect())
 }
 
+/// The objects of a context whose name contains `text`, for the command palette. `kinds` are "<API group>/<Kind>"
+/// ids; the ones the context does not serve are skipped.
+#[tauri::command]
+async fn search_resources(
+    watches: State<'_, WatchManager>,
+    context: String,
+    kinds: Vec<String>,
+    namespace: Option<String>,
+    text: String,
+) -> Result<Vec<binnacle_kube::search::Found>, ConnectError> {
+    let client = watches.client(&context).await?;
+    let wanted: Vec<_> = watches
+        .kinds(&context)
+        .await?
+        .iter()
+        .filter(|kind| kinds.contains(&format!("{}/{}", kind.resource.group, kind.resource.kind)))
+        .cloned()
+        .collect();
+    binnacle_kube::search::find(&client, &wanted, namespace.as_deref(), &text, 50).await
+}
+
 /// The user's overrides for a context, from `connections.json` in the app config directory: an object keyed by
 /// context name. The app never writes them to the kubeconfig.
 fn connection_override(
@@ -151,6 +172,7 @@ pub fn run() {
             list_clusters,
             connect_cluster,
             sidebar_kinds,
+            search_resources,
             save_theme,
             load_layouts,
             save_layouts,

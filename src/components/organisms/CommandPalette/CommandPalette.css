@@ -1,0 +1,144 @@
+.palette {
+  width: 720px;
+  max-width: calc(100% - 2 * var(--s6));
+  margin-top: 12vh;
+  padding: 0;
+  background: var(--bg2);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+.palette::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.pal-q {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: 48px;
+  padding: 0 var(--s4);
+  border-bottom: 1px solid var(--line);
+}
+
+.pal-q input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: none;
+  font-size: var(--t16);
+  caret-color: var(--accent);
+}
+
+.pal-q input::placeholder {
+  color: var(--fg3);
+}
+
+/* The dialog frames the field, so the field shows no ring of its own. */
+.pal-q input:focus-visible {
+  outline: none;
+}
+
+.pal-scope {
+  font: var(--t12) var(--mono);
+  color: var(--fg2);
+  white-space: nowrap;
+}
+
+.pal-list {
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+}
+
+.pal-grp {
+  padding: var(--s2) 0;
+}
+
+.pal-grp + .pal-grp {
+  border-top: 1px solid var(--line);
+}
+
+.pal-gl {
+  font: 600 var(--t11) / 16px var(--sans);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg3);
+  padding: var(--s1) var(--s4);
+}
+
+.pal-it {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s3);
+  align-items: center;
+  height: 36px;
+  padding: 0 var(--s4);
+  color: var(--fg2);
+  cursor: pointer;
+}
+
+.pal-it:hover {
+  background: var(--bg3);
+}
+
+.pal-it[aria-selected="true"] {
+  background: var(--soft-accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.pal-t {
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pal-t em {
+  font-style: normal;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.pal-t small {
+  color: var(--fg2);
+  font-size: var(--t12);
+  margin-left: var(--s2);
+}
+
+.pal-meta {
+  color: var(--fg2);
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  font-size: var(--t12);
+}
+
+.pal-note {
+  margin: 0;
+  padding: var(--s3) var(--s4);
+  color: var(--fg2);
+}
+
+.pal-note[role="alert"] {
+  color: var(--fail);
+}
+
+.pal-foot {
+  display: flex;
+  gap: var(--s4);
+  flex-wrap: wrap;
+  padding: var(--s2) var(--s4);
+  border-top: 1px solid var(--line);
+  font-size: var(--t12);
+  color: var(--fg3);
+  background: var(--bg1);
+}
+
+.pal-foot .mono {
+  font-family: var(--mono);
+  color: var(--fg2);
+}

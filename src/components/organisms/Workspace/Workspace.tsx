@@ -26,12 +26,17 @@ type Props = {
   views: Record<string, View>;
   saved: SavedLayouts;
   onSave: (saved: SavedLayouts) => void;
+  /** Shows the tab of this view, and opens one if none is open. A new object asks again. */
+  show?: { view: string };
 };
 
 type ViewParams = { view: string };
 
 const THEME: DockviewTheme = { name: "binnacle", className: "dockview-theme-binnacle", gap: 4 };
 const FIRST_LAYOUT: ClusterLayouts = { active: 0, layouts: [{ name: "Default", layout: null }] };
+
+// Requests already handled; kept outside the component, as the workspace remounts after the settings with the same one.
+const shown = new WeakSet<object>();
 
 // Panels render inside DockviewReact's tree, so they read the current views without dockview re-creating them.
 const ViewsContext = createContext<Record<string, View>>({});
@@ -89,7 +94,7 @@ function SplitRight({ containerApi, activePanel, group }: IDockviewHeaderActions
   );
 }
 
-export function Workspace({ cluster, views, saved, onSave }: Props) {
+export function Workspace({ cluster, views, saved, onSave, show }: Props) {
   const [api, setApi] = useState<DockviewApi>();
   const [all, setAll] = useState(saved);
   const [naming, setNaming] = useState(false);
@@ -140,6 +145,14 @@ export function Workspace({ cluster, views, saved, onSave }: Props) {
     });
     return () => saving.dispose();
   }, [api, cluster]);
+
+  useEffect(() => {
+    if (!api || !show || shown.has(show)) return;
+    shown.add(show);
+    const open = api.panels.find((panel) => (panel.params as ViewParams | undefined)?.view === show.view);
+    if (open) open.api.setActive();
+    else openView(api, show.view, live.current.views[show.view]?.title ?? show.view);
+  }, [api, show]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
