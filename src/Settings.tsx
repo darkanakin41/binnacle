@@ -1,0 +1,106 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState } from "react";
+import type { ClusterEntry, Connection } from "./App";
+import { DEFAULT_COLOUR, displayName, type AllClusterSettings, type ClusterSettings as Settings, type ConnectionOverride } from "./clusters";
+import { ClusterSettings } from "./components/organisms/ClusterSettings/ClusterSettings";
+import type { SavedLayouts } from "./components/organisms/Workspace/Workspace";
+import { ThemePicker } from "./components/molecules/ThemePicker/ThemePicker";
+import type { Theme } from "./theme/theme";
+import "./Settings.css";
+
+type Props = {
+  theme: Theme;
+  onTheme: (theme: Theme) => void;
+  clusters: ClusterEntry[];
+  settings: AllClusterSettings;
+  onChange: (context: string, settings: Settings) => void;
+  connections: Record<string, Connection>;
+  onConnect: (context: string) => void;
+  layouts: SavedLayouts;
+};
+
+let saving = Promise.resolve();
+
+/** Settings > Appearance, then Settings > Clusters with one page per context, its clusters listed by group. */
+export function SettingsView({ theme, onTheme, clusters, settings, onChange, connections, onConnect, layouts }: Props) {
+  const [page, setPage] = useState<string>();
+  const [kubeconfig, setKubeconfig] = useState("");
+  const [overrides, setOverrides] = useState<Record<string, ConnectionOverride>>({});
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    invoke<{ kubeconfig: string; overrides: Record<string, ConnectionOverride> }>("connection_settings").then(
+      (loaded) => {
+        setKubeconfig(loaded.kubeconfig);
+        setOverrides(loaded.overrides);
+      },
+      (reason: { message: string }) => setError(`Connection overrides unreadable: ${reason.message}`),
+    );
+  }, []);
+
+  const changeOverrides = (context: string, next: ConnectionOverride) => {
+    setOverrides((all) => ({ ...all, [context]: next }));
+    // One save at a time, so an older override never lands after a newer one.
+    saving = saving
+      .then(() => invoke<void>("save_connection", { context, overrides: next }))
+      .then(() => setError(undefined))
+      .catch((reason: { message: string }) => setError(`Override not saved: ${reason.message}`));
+  };
+
+  const groups = [...new Set(clusters.map(({ context }) => settings[context]?.group ?? ""))].sort((a, b) => a.localeCompare(b));
+  const cluster = clusters.find(({ context }) => context === page);
+
+  return (
+    <div className="settings">
+      <nav className="snav" aria-label="Settings sections">
+        <button type="button" className="ritem" aria-current={page === undefined ? "page" : undefined} onClick={() => setPage(undefined)}>
+          Appearance
+        </button>
+        <div className="snav-h">Clusters</div>
+        {groups.map((group) => (
+          <div key={group} role="group" aria-label={group || "No group"}>
+            {group && <div className="rnote">{group}</div>}
+            {clusters
+              .filter(({ context }) => (settings[context]?.group ?? "") === group)
+              .map(({ context }) => (
+                <button
+                  key={context}
+                  type="button"
+                  className="ritem cl"
+                  aria-current={page === context ? "page" : undefined}
+                  onClick={() => setPage(context)}
+                >
+                  <span className="cdot" style={{ background: settings[context]?.colour ?? DEFAULT_COLOUR }} />
+                  <span className="tl">{displayName(context, settings[context])}</span>
+                </button>
+              ))}
+          </div>
+        ))}
+      </nav>
+      <div className="spage">
+        {error && <p role="alert">{error}</p>}
+        {cluster ? (
+          <ClusterSettings
+            key={cluster.context}
+            cluster={cluster}
+            kubeconfig={kubeconfig}
+            settings={settings[cluster.context] ?? {}}
+            onChange={(next) => onChange(cluster.context, next)}
+            overrides={overrides[cluster.context] ?? {}}
+            onOverridesChange={(next) => changeOverrides(cluster.context, next)}
+            connection={connections[cluster.context]}
+            onConnect={() => onConnect(cluster.context)}
+            groups={groups.filter(Boolean)}
+            layouts={layouts[cluster.context]?.layouts.map(({ name }) => name) ?? []}
+          />
+        ) : (
+          <>
+            <h1>Appearance</h1>
+            <p className="lead">Changes apply right away and are saved on this computer.</p>
+            <ThemePicker value={theme} onChange={onTheme} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

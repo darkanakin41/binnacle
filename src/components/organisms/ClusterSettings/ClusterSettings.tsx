@@ -1,0 +1,310 @@
+import { useId, type ReactNode } from "react";
+import type { ClusterEntry, Connection } from "../../../App";
+import {
+  DEFAULT_COLOUR,
+  DEFAULT_OPEN,
+  DEFAULT_PINNED,
+  displayName,
+  type ClusterIcon,
+  type ClusterSettings as Settings,
+  type ConnectionOverride,
+  type Environment,
+} from "../../../clusters";
+import { Button } from "../../atoms/Button/Button";
+import { Input } from "../../atoms/Input/Input";
+import { Segmented } from "../../molecules/Segmented/Segmented";
+import { GROUPS } from "../Sidebar/kinds";
+import "./ClusterSettings.css";
+
+const COLOURS: [string, string][] = [
+  [DEFAULT_COLOUR, "Blue"],
+  ["#5fc9a8", "Green"],
+  ["#e6a35c", "Orange"],
+  ["#c79bf2", "Purple"],
+  ["#e88aa8", "Pink"],
+  ["#9aa5b8", "Grey"],
+];
+
+const icon = (path: ReactNode) => (
+  <svg className="ico sm" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+    {path}
+  </svg>
+);
+
+const ICONS: { value: ClusterIcon; label: ReactNode }[] = [
+  { value: "cube", label: <>{icon(<path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5zM2.5 5 8 8.2 13.5 5M8 8.2v6" />)}Cube</> },
+  { value: "globe", label: <>{icon(<path d="M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2zM2.2 8h11.6M8 2.2c-2.4 3.2-2.4 8.4 0 11.6M8 2.2c2.4 3.2 2.4 8.4 0 11.6" />)}Globe</> },
+  { value: "disk", label: <>{icon(<path d="M2.5 4.5C2.5 3.4 5 2.5 8 2.5s5.5.9 5.5 2v7c0 1.1-2.5 2-5.5 2s-5.5-.9-5.5-2zM2.5 4.5c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2" />)}Disk</> },
+  { value: "shield", label: <>{icon(<path d="M8 1.8 13 3.8v4c0 3-2.2 5.3-5 6.4-2.8-1.1-5-3.4-5-6.4v-4z" />)}Shield</> },
+];
+
+const ENVIRONMENTS: { value: Environment | "auto"; label: string }[] = [
+  { value: "auto", label: "By context name" },
+  { value: "production", label: "Production" },
+  { value: "staging", label: "Staging" },
+  { value: "integration", label: "Integration" },
+  { value: "development", label: "Development" },
+  { value: "none", label: "None" },
+];
+
+const SIDEBAR_GROUPS = [{ id: "pinned", title: "Pinned" }, ...GROUPS.filter((group) => group.kinds.length > 0)];
+
+// Empty fields fall back to the kubeconfig or the default, so they are left out of the saved settings.
+const text = (value: string) => (value.trim() === "" ? undefined : value);
+const whole = (value: string) => Number.parseInt(value, 10) || undefined;
+const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((other) => other !== id) : [...list, id]);
+
+function Row({ label, hint, htmlFor, children }: { label: string; hint?: string; htmlFor?: string; children: ReactNode }) {
+  return (
+    <div className="frow">
+      <div className="fl">
+        {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span>{label}</span>}
+        {hint && <span className="hint">{hint}</span>}
+      </div>
+      <div className="fc">{children}</div>
+    </div>
+  );
+}
+
+type Props = {
+  cluster: ClusterEntry;
+  /** The kubeconfig the app reads, as the user would name it. */
+  kubeconfig: string;
+  settings: Settings;
+  onChange: (settings: Settings) => void;
+  overrides: ConnectionOverride;
+  onOverridesChange: (overrides: ConnectionOverride) => void;
+  connection?: Connection;
+  onConnect: () => void;
+  /** The groups other clusters use, offered when typing one. */
+  groups: string[];
+  /** The names of the saved workspace layouts of this cluster. */
+  layouts: string[];
+};
+
+/** Settings > Clusters for one context. Every change is reported at once; the app saves as the user goes. */
+export function ClusterSettings({ cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts }: Props) {
+  const id = useId();
+  const set = (change: Partial<Settings>) => onChange({ ...settings, ...change });
+  const setOverride = (change: Partial<ConnectionOverride>) => onOverridesChange({ ...overrides, ...change });
+  const logs = settings.logs ?? {};
+  const advanced = settings.advanced ?? {};
+  const pinned = settings.pinned ?? DEFAULT_PINNED;
+  const open = settings.open ?? DEFAULT_OPEN;
+
+  return (
+    <div className="cpage">
+      <header className="chead">
+        <span className="cdot lg" style={{ background: settings.colour ?? DEFAULT_COLOUR }} />
+        <div>
+          <h2>{displayName(cluster.context, settings)}</h2>
+          <div className="faint mono">
+            {kubeconfig} &middot; {cluster.context}
+          </div>
+        </div>
+        <span className="faint saves">Changes save as you go</span>
+      </header>
+
+      <section className="csec" aria-labelledby={`${id}-identity`}>
+        <h3 id={`${id}-identity`}>Identity</h3>
+        <div className="fcard">
+          <Row label="Display name" htmlFor={`${id}-name`}>
+            <Input id={`${id}-name`} className="wide" value={settings.name ?? ""} placeholder={cluster.context} onChange={(e) => set({ name: text(e.target.value) })} />
+          </Row>
+          <Row label="Colour and icon" hint="Shown on the cluster tab and in the palette">
+            <div className="swatches" role="radiogroup" aria-label="Colour">
+              {COLOURS.map(([colour, name]) => (
+                <label key={colour} className="cdot sw" style={{ background: colour }}>
+                  <input type="radio" className="sr" name={`${id}-colour`} aria-label={name} checked={(settings.colour ?? DEFAULT_COLOUR) === colour} onChange={() => set({ colour })} />
+                </label>
+              ))}
+            </div>
+            <Segmented label="Icon" options={ICONS} value={settings.icon ?? "cube"} onChange={(icon) => set({ icon })} />
+          </Row>
+          <Row label="Environment">
+            <Segmented
+              label="Environment"
+              options={ENVIRONMENTS}
+              value={settings.environment ?? "auto"}
+              onChange={(environment) => set({ environment: environment === "auto" ? undefined : environment })}
+            />
+            <span className="hint">
+              By context name: <span className="mono">*prod*</span> Production, <span className="mono">*stag*</span> Staging,{" "}
+              <span className="mono">*int*</span> Integration, <span className="mono">*dev*</span> Development. None shows no tag.
+            </span>
+          </Row>
+          <Row label="Group" hint="Folder in the cluster list" htmlFor={`${id}-group`}>
+            <Input id={`${id}-group`} className="wide" list={`${id}-groups`} value={settings.group ?? ""} placeholder="No group" onChange={(e) => set({ group: text(e.target.value) })} />
+            <datalist id={`${id}-groups`}>
+              {groups.map((group) => (
+                <option key={group} value={group} />
+              ))}
+            </datalist>
+          </Row>
+        </div>
+      </section>
+
+      <section className="csec" aria-labelledby={`${id}-connection`}>
+        <h3 id={`${id}-connection`}>Connection and auth</h3>
+        <div className="fcard">
+          <p className="callout">Binnacle stores these overrides in its own config. It never writes to your kubeconfig.</p>
+          <Row label="Kubeconfig" hint="Read-only">
+            <span className="mono">{kubeconfig}</span>
+          </Row>
+          <Row label="Context">
+            <span className="mono">{cluster.context}</span>
+          </Row>
+          <Row label="Server">
+            <span className="mono">{cluster.server ?? "Not set in the kubeconfig"}</span>
+          </Row>
+          <Row label="Authentication" hint="From the kubeconfig">
+            <span>{cluster.auth ?? "None"}</span>
+            {connection?.version && <span className="faint">Connected, Kubernetes {connection.version}</span>}
+            {connection?.error && <span role="alert">{connection.error.message}</span>}
+            <Button size="sm" loading={connection?.connecting} onClick={onConnect}>
+              {connection?.error?.kind === "login" ? "Log in again" : connection?.version ? "Test again" : "Test connection"}
+            </Button>
+          </Row>
+          <Row label="Proxy URL" htmlFor={`${id}-proxy`}>
+            <Input id={`${id}-proxy`} className="wide" value={overrides.proxyUrl ?? ""} placeholder="From the kubeconfig" onChange={(e) => setOverride({ proxyUrl: text(e.target.value) })} />
+          </Row>
+          <Row label="Custom CA" hint="A PEM file that replaces the kubeconfig CA" htmlFor={`${id}-ca`}>
+            <Input
+              id={`${id}-ca`}
+              className="wide"
+              value={overrides.certificateAuthority ?? ""}
+              placeholder="Use the kubeconfig CA"
+              onChange={(e) => setOverride({ certificateAuthority: text(e.target.value) })}
+            />
+          </Row>
+          <Row label="TLS server name" htmlFor={`${id}-tls`}>
+            <Input id={`${id}-tls`} className="wide" value={overrides.tlsServerName ?? ""} placeholder="From the kubeconfig" onChange={(e) => setOverride({ tlsServerName: text(e.target.value) })} />
+          </Row>
+          <Row label="Connect timeout" hint="Seconds" htmlFor={`${id}-timeout`}>
+            <Input
+              id={`${id}-timeout`}
+              className="short"
+              type="number"
+              min={1}
+              value={overrides.connectTimeoutSeconds ?? ""}
+              placeholder="30"
+              onChange={(e) => setOverride({ connectTimeoutSeconds: whole(e.target.value) })}
+            />
+          </Row>
+        </div>
+      </section>
+
+      <section className="csec" aria-labelledby={`${id}-defaults`}>
+        <h3 id={`${id}-defaults`}>Defaults</h3>
+        <div className="fcard">
+          <Row label="Namespace" htmlFor={`${id}-namespace`}>
+            <Input id={`${id}-namespace`} className="wide" value={settings.namespace ?? ""} placeholder="All namespaces" onChange={(e) => set({ namespace: text(e.target.value) })} />
+          </Row>
+          <Row label="Pinned kinds">
+            <div className="tokens">
+              {pinned.map((kind) => (
+                <span key={kind} className="token">
+                  {kind.split("/")[1]}
+                </span>
+              ))}
+            </div>
+            <details className="choices">
+              <summary>Choose pinned kinds</summary>
+              {GROUPS.filter((group) => group.kinds.length > 0).map((group) => (
+                <fieldset key={group.id}>
+                  <legend>{group.title}</legend>
+                  {group.kinds.map((kind) => (
+                    <label key={kind}>
+                      <input type="checkbox" checked={pinned.includes(kind)} onChange={() => set({ pinned: toggle(pinned, kind) })} />
+                      {kind.split("/")[1]}
+                    </label>
+                  ))}
+                </fieldset>
+              ))}
+            </details>
+          </Row>
+          <Row label="Sidebar groups open" hint="Remembered per cluster after that">
+            <fieldset className="checks">
+              <legend className="sr">Sidebar groups open</legend>
+              {SIDEBAR_GROUPS.map((group) => (
+                <label key={group.id}>
+                  <input type="checkbox" checked={open.includes(group.id)} onChange={() => set({ open: toggle(open, group.id) })} />
+                  {group.title}
+                </label>
+              ))}
+            </fieldset>
+          </Row>
+          <Row label="Saved layouts" hint="Saved and switched from the workspace">
+            {layouts.length > 0 ? (
+              <div className="tokens">
+                {layouts.map((layout) => (
+                  <span key={layout} className="token">
+                    {layout}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <span className="faint">None yet</span>
+            )}
+          </Row>
+          <Row label="Logs">
+            <fieldset className="checks">
+              <legend className="sr">Logs</legend>
+              <label>
+                Tail
+                <Input className="short" type="number" min={1} aria-label="Tail lines" value={logs.tail ?? ""} placeholder="500" onChange={(e) => set({ logs: { ...logs, tail: whole(e.target.value) } })} />
+                lines
+              </label>
+              <label>
+                <input type="checkbox" checked={logs.timestamps ?? true} onChange={(e) => set({ logs: { ...logs, timestamps: e.target.checked } })} />
+                Timestamps
+              </label>
+              <label>
+                <input type="checkbox" checked={logs.previous ?? false} onChange={(e) => set({ logs: { ...logs, previous: e.target.checked } })} />
+                Previous container
+              </label>
+            </fieldset>
+          </Row>
+          <Row label="Shell" hint="Tried in order, separated by commas" htmlFor={`${id}-shells`}>
+            <Input
+              id={`${id}-shells`}
+              className="wide"
+              value={settings.shells?.join(",") ?? ""}
+              placeholder="/bin/bash, /bin/sh, busybox sh"
+              onChange={(e) => set({ shells: text(e.target.value)?.split(",") })}
+            />
+          </Row>
+        </div>
+      </section>
+
+      <details className="csec">
+        <summary>
+          <h3>Advanced</h3>
+        </summary>
+        <div className="fcard">
+          <p className="callout">You rarely need this. The defaults suit clusters up to a few thousand objects per kind.</p>
+          {(
+            [
+              ["lingerSeconds", "Watch linger", "Seconds a watch stays open after you leave a view", 30],
+              ["pageSize", "First page size", "Objects listed before the watch starts", 500],
+              ["maxWatches", "Max live watches", "Older watches close first", 12],
+              ["discoveryRefreshMinutes", "Discovery cache", "Minutes before kinds and CRDs are found again", 10],
+            ] as const
+          ).map(([key, label, hint, fallback]) => (
+            <Row key={key} label={label} hint={hint} htmlFor={`${id}-${key}`}>
+              <Input
+                id={`${id}-${key}`}
+                className="short"
+                type="number"
+                min={1}
+                value={advanced[key] ?? ""}
+                placeholder={String(fallback)}
+                onChange={(e) => set({ advanced: { ...advanced, [key]: whole(e.target.value) } })}
+              />
+            </Row>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+}

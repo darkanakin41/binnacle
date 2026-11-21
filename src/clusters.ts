@@ -1,0 +1,40 @@
+/** Absent means the context-name rules decide. */
+export type Environment = "production" | "staging" | "integration" | "development" | "none";
+export type ClusterIcon = "cube" | "globe" | "disk" | "shield";
+
+/** Settings > Clusters for one context, saved in `clusters.json` of the app config, never in the kubeconfig. */
+export type ClusterSettings = {
+  name?: string;
+  colour?: string;
+  icon?: ClusterIcon;
+  environment?: Environment;
+  /** The folder of the cluster list. */
+  group?: string;
+  /** Absent means all namespaces. */
+  namespace?: string;
+  /** Sidebar kind ids, in order. */
+  pinned?: string[];
+  /** Sidebar groups open on a first visit; the sidebar remembers them per cluster after that. */
+  open?: string[];
+  logs?: { tail?: number; timestamps?: boolean; previous?: boolean };
+  /** Tried in order; entries keep their spaces as typed. */
+  shells?: string[];
+  advanced?: { lingerSeconds?: number; pageSize?: number; maxWatches?: number; discoveryRefreshMinutes?: number };
+};
+
+/** Keyed by context. */
+export type AllClusterSettings = Record<string, ClusterSettings>;
+
+/** Stored in `connections.json` of the app config, never in the kubeconfig. */
+export type ConnectionOverride = {
+  proxyUrl?: string;
+  certificateAuthority?: string;
+  tlsServerName?: string;
+  connectTimeoutSeconds?: number;
+};
+
+export const DEFAULT_COLOUR = "#7aa2ff";
+export const DEFAULT_PINNED = ["/Pod", "apps/Deployment", "/Service"];
+export const DEFAULT_OPEN = ["pinned", "workloads"];
+
+export const displayName = (context: string, settings?: ClusterSettings) => settings?.name?.trim() || context;

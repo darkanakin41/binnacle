@@ -126,11 +126,63 @@ fn theme_script(app: &tauri::App) -> String {
 /// owns their shape.
 #[tauri::command]
 fn load_layouts(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    load_config(&app, "layouts.json")
+}
+
+/// Not async, so it runs on the main thread and saves land in the order the webview sends them.
+#[tauri::command]
+fn save_layouts(app: tauri::AppHandle, layouts: serde_json::Value) -> Result<(), String> {
+    save_config(&app, "layouts.json", &layouts)
+}
+
+/// The Settings > Clusters identity and defaults of every context, keyed by context, from `clusters.json` in the app
+/// config directory, or null before the first save. The webview owns their shape.
+#[tauri::command]
+fn load_cluster_settings(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    load_config(&app, "clusters.json")
+}
+
+/// Not async, so saves land in the order the webview sends them.
+#[tauri::command]
+fn save_cluster_settings(app: tauri::AppHandle, settings: serde_json::Value) -> Result<(), String> {
+    save_config(&app, "clusters.json", &settings)
+}
+
+/// The kubeconfig the app reads, as the user would name it, and the connection overrides of every context.
+#[tauri::command]
+fn connection_settings(app: tauri::AppHandle) -> Result<serde_json::Value, ConnectError> {
+    let kubeconfig = std::env::var("KUBECONFIG").unwrap_or_else(|_| "~/.kube/config".into());
+    Ok(serde_json::json!({ "kubeconfig": kubeconfig, "overrides": connection_overrides(&app)? }))
+}
+
+/// Saves the overrides of `context` to `connections.json`, never to the kubeconfig. The views opened after it connect
+/// with them. Not async, so saves land in the order the webview sends them.
+#[tauri::command]
+fn save_connection(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    overrides: ConnectionOverride,
+) -> Result<(), ConnectError> {
+    let mut all = connection_overrides(&app)?;
+    if overrides == ConnectionOverride::default() {
+        all.remove(&context);
+    } else {
+        all.insert(context.clone(), overrides.clone());
+    }
+    save_config(&app, "connections.json", &serde_json::to_value(all)?)
+        .map_err(|message| ConnectError::Failed { message })?;
+    watches.set_override(&context, overrides);
+    Ok(())
+}
+
+/// The JSON in `file` of the app config directory, or null before the first save.
+fn load_config(app: &tauri::AppHandle, file: &str) -> Result<serde_json::Value, String> {
     let path = app
         .path()
         .app_config_dir()
         .map_err(|e| e.to_string())?
-        .join("layouts.json");
+        .join(file);
     match std::fs::read(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Value::Null),
         Err(error) => Err(error.to_string()),
@@ -138,15 +190,17 @@ fn load_layouts(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     }
 }
 
-/// Not async, so it runs on the main thread and saves land in the order the webview sends them.
-#[tauri::command]
-fn save_layouts(app: tauri::AppHandle, layouts: serde_json::Value) -> Result<(), String> {
+fn save_config(
+    app: &tauri::AppHandle,
+    file: &str,
+    value: &serde_json::Value,
+) -> Result<(), String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // Written aside then renamed, so a crash mid-write keeps the previous layouts.
-    let partial = dir.join("layouts.json.partial");
-    std::fs::write(&partial, layouts.to_string()).map_err(|e| e.to_string())?;
-    std::fs::rename(&partial, dir.join("layouts.json")).map_err(|e| e.to_string())
+    // Written aside then renamed, so a crash mid-write keeps the previous file.
+    let partial = dir.join(format!("{file}.partial"));
+    std::fs::write(&partial, value.to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&partial, dir.join(file)).map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -155,8 +209,8 @@ pub fn run() {
         .manage(table::TableViews::default())
         .setup(|app| {
             table::flush_every_batch(app.handle().clone());
-            // shortcut: the kubeconfig and overrides are read once at start-up, and a broken file leaves them empty
-            // (connect_cluster reports why); rebuild the manager when the settings can change them.
+            // shortcut: the kubeconfig is read once at start-up, and a broken file leaves it or the overrides empty
+            // (connect_cluster reports why); rebuild the manager when the app watches the kubeconfig.
             app.manage(WatchManager::new(
                 Kubeconfig::read().unwrap_or_default(),
                 connection_overrides(app.handle()).unwrap_or_default(),
@@ -176,6 +230,10 @@ pub fn run() {
             save_theme,
             load_layouts,
             save_layouts,
+            load_cluster_settings,
+            save_cluster_settings,
+            connection_settings,
+            save_connection,
             table::open_table,
             table::table_window,
             table::close_table

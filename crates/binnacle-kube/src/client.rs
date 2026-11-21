@@ -4,13 +4,19 @@ use kube::{Client, Config};
 
 /// Connection settings the user overrides for one context. The app stores them in its config directory and never
 /// writes them to the kubeconfig.
-#[derive(Debug, Default, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConnectionOverride {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy_url: Option<String>,
     /// A PEM file that replaces the CA of the kubeconfig cluster.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub certificate_authority: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tls_server_name: Option<String>,
+    /// Only the connection: a read timeout would also cut the watches, which stay quiet for minutes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connect_timeout_seconds: Option<u64>,
 }
 
 /// Why the app could not reach a context.
@@ -88,6 +94,9 @@ pub async fn client(
         ..Default::default()
     };
     let mut config = Config::from_custom_kubeconfig(kubeconfig, &options).await?;
+    if let Some(seconds) = overrides.connect_timeout_seconds {
+        config.connect_timeout = Some(std::time::Duration::from_secs(seconds));
+    }
     // A desktop app has no terminal for the plugin; a non-interactive plugin also gets its stderr captured, which is
     // what the user reads when the login has expired.
     if let Some(exec) = config.auth_info.exec.as_mut() {

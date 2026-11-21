@@ -80,7 +80,7 @@ type Discovered = (Instant, Arc<Vec<Kind>>);
 
 struct Inner {
     kubeconfig: Kubeconfig,
-    overrides: HashMap<String, ConnectionOverride>,
+    overrides: Mutex<HashMap<String, ConnectionOverride>>,
     settings: WatchSettings,
     clients: Mutex<HashMap<String, Client>>,
     kinds: Mutex<HashMap<String, Discovered>>,
@@ -119,7 +119,7 @@ impl WatchManager {
         Self {
             inner: Arc::new(Inner {
                 kubeconfig,
-                overrides,
+                overrides: Mutex::new(overrides),
                 settings,
                 clients: Default::default(),
                 kinds: Default::default(),
@@ -136,6 +136,8 @@ impl WatchManager {
         let overrides = self
             .inner
             .overrides
+            .lock()
+            .unwrap()
             .get(context)
             .cloned()
             .unwrap_or_default();
@@ -146,6 +148,17 @@ impl WatchManager {
             .unwrap()
             .insert(context.into(), client.clone());
         Ok(client)
+    }
+
+    /// Replaces the overrides of `context`: the views opened after it connect with them, the open watches keep their
+    /// connection.
+    pub fn set_override(&self, context: &str, overrides: ConnectionOverride) {
+        self.inner
+            .overrides
+            .lock()
+            .unwrap()
+            .insert(context.into(), overrides);
+        self.inner.clients.lock().unwrap().remove(context);
     }
 
     /// The kinds `context` serves with list and watch, at their preferred version. Kinds the cluster does not serve
@@ -437,5 +450,42 @@ fn set_version(version: &mut String, table: &Value) {
         .and_then(Value::as_str)
     {
         *version = row_version.into();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn connects_with_the_overrides_set_after_the_first_connection() {
+        let kubeconfig = Kubeconfig::from_yaml(
+            r#"
+apiVersion: v1
+kind: Config
+clusters:
+  - name: lab
+    cluster: { server: "https://127.0.0.1:1" }
+contexts:
+  - name: lab
+    context: { cluster: lab, user: admin }
+users:
+  - name: admin
+    user: { token: secret }
+"#,
+        )
+        .unwrap();
+        let manager = WatchManager::new(kubeconfig, HashMap::new(), WatchSettings::default());
+        manager.client("lab").await.unwrap();
+
+        manager.set_override(
+            "lab",
+            ConnectionOverride {
+                certificate_authority: Some("/missing/ca.pem".into()),
+                ..Default::default()
+            },
+        );
+
+        assert!(manager.client("lab").await.is_err());
     }
 }

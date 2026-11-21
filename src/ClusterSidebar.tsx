@@ -3,25 +3,25 @@ import { useEffect, useState } from "react";
 import { Sidebar } from "./components/organisms/Sidebar/Sidebar";
 import type { ServedKind } from "./components/organisms/Sidebar/kinds";
 import type { ConnectError } from "./App";
+import { DEFAULT_OPEN, DEFAULT_PINNED, type ClusterSettings } from "./clusters";
 
-type Layout = { pinned: string[]; open: string[]; rail: boolean };
+type Layout = { open: string[]; rail: boolean };
 
-const DEFAULT: Layout = { pinned: ["/Pod", "apps/Deployment", "/Service"], open: ["pinned", "workloads"], rail: false };
-
-// shortcut: kept in the webview's localStorage per context; move to the cluster settings file (PRD: pinned kinds and
-// open sidebar groups are cluster defaults) when Settings > Clusters lands.
-function stored(key: string): Layout {
+// The open groups and the rail are remembered in the webview's localStorage per context; Settings > Clusters only
+// sets the groups open on a first visit.
+function stored(key: string, open: string[]): Layout {
+  const first = { open, rail: false };
   try {
-    return { ...DEFAULT, ...JSON.parse(localStorage.getItem(key) ?? "{}") };
+    return { ...first, ...JSON.parse(localStorage.getItem(key) ?? "{}") };
   } catch {
-    return DEFAULT;
+    return first;
   }
 }
 
 /** The sidebar of a connected cluster; mount it with `key={context}` so each cluster keeps its own layout. */
-export function ClusterSidebar({ context }: { context: string }) {
+export function ClusterSidebar({ context, settings }: { context: string; settings?: ClusterSettings }) {
   const key = `binnacle.sidebar.${context}`;
-  const [layout, setLayout] = useState(() => stored(key));
+  const [layout, setLayout] = useState(() => stored(key, settings?.open ?? DEFAULT_OPEN));
   const [kinds, setKinds] = useState<ServedKind[]>([]);
   const [current, setCurrent] = useState<string>();
   const [error, setError] = useState<string>();
@@ -35,7 +35,7 @@ export function ClusterSidebar({ context }: { context: string }) {
     <>
       <Sidebar
         kinds={kinds}
-        pinned={layout.pinned}
+        pinned={settings?.pinned ?? DEFAULT_PINNED}
         open={layout.open}
         onToggleGroup={(id) =>
           setLayout((all) => ({ ...all, open: all.open.includes(id) ? all.open.filter((other) => other !== id) : [...all.open, id] }))

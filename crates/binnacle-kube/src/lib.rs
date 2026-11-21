@@ -13,6 +13,8 @@ pub use watch::{Kind, Subscription, Update, WatchManager, WatchSettings};
 pub struct ClusterEntry {
     pub context: String,
     pub server: Option<String>,
+    /// How the context user authenticates, as Settings > Clusters names it.
+    pub auth: Option<String>,
 }
 
 pub fn version() -> &'static str {
@@ -32,12 +34,39 @@ pub fn cluster_entries(config: &Kubeconfig) -> Vec<ClusterEntry> {
                     .find(|cluster| cluster.name == context.cluster)
                     .and_then(|cluster| cluster.cluster.as_ref()?.server.clone())
             });
+            let auth = named.context.as_ref().and_then(|context| {
+                config
+                    .auth_infos
+                    .iter()
+                    .find(|user| Some(&user.name) == context.user.as_ref())
+                    .and_then(|user| auth_method(user.auth_info.as_ref()?))
+            });
             ClusterEntry {
                 context: named.name.clone(),
                 server,
+                auth,
             }
         })
         .collect()
+}
+
+fn auth_method(user: &kube::config::AuthInfo) -> Option<String> {
+    if let Some(exec) = &user.exec {
+        let command = exec.command.as_deref().unwrap_or_default();
+        return Some(format!("Exec plugin: {command}"));
+    }
+    if let Some(provider) = &user.auth_provider {
+        return Some(format!("Auth provider: {}", provider.name));
+    }
+    if user.client_certificate.is_some() || user.client_certificate_data.is_some() {
+        return Some("Client certificate".into());
+    }
+    if user.token.is_some() || user.token_file.is_some() {
+        return Some("Token".into());
+    }
+    user.username
+        .as_ref()
+        .map(|_| "Username and password".into())
 }
 
 #[cfg(test)]
@@ -62,10 +91,12 @@ contexts:
   - name: lab-admin
     context: { cluster: lab, user: admin }
   - name: orphan
-    context: { cluster: missing, user: admin }
+    context: { cluster: missing, user: sso }
 users:
   - name: admin
-    user: {}
+    user: { client-certificate-data: Y2VydA== }
+  - name: sso
+    user: { exec: { apiVersion: client.authentication.k8s.io/v1, command: aws } }
 "#,
         )
         .unwrap();
@@ -76,10 +107,12 @@ users:
                 ClusterEntry {
                     context: "lab-admin".into(),
                     server: Some("https://lab.example:6443".into()),
+                    auth: Some("Client certificate".into()),
                 },
                 ClusterEntry {
                     context: "orphan".into(),
                     server: None,
+                    auth: Some("Exec plugin: aws".into()),
                 },
             ]
         );

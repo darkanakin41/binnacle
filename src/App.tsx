@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { Button } from "./components/atoms/Button/Button";
 import { ClusterSidebar } from "./ClusterSidebar";
-import { ThemePicker } from "./components/molecules/ThemePicker/ThemePicker";
+import { SettingsView } from "./Settings";
+import { displayName, type AllClusterSettings, type ClusterSettings } from "./clusters";
 import { applyTheme, followSystem, storedTheme, THEMES } from "./theme/theme";
 import { Workspace, type SavedLayouts, type View } from "./components/organisms/Workspace/Workspace";
 import { KeyboardMap } from "./components/organisms/KeyboardMap/KeyboardMap";
@@ -13,7 +14,7 @@ import { Palette, type Command, type Resource } from "./Palette";
 import { ResourcePlaceholder } from "./components/molecules/ResourcePlaceholder/ResourcePlaceholder";
 import "./App.css";
 
-export type ClusterEntry = { context: string; server: string | null };
+export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
 // A `login` error comes from the exec credential plugin; connecting again runs the plugin again.
 export type ConnectError = { kind: "login" | "failed"; message: string };
 export type Connection = { connecting?: boolean; version?: string; error?: ConnectError };
@@ -22,16 +23,17 @@ type Props = {
   clusters: ClusterEntry[];
   connections: Record<string, Connection>;
   onConnect: (context: string) => void;
+  settings?: AllClusterSettings;
 };
 
-export function ClusterList({ clusters, connections, onConnect }: Props) {
+export function ClusterList({ clusters, connections, onConnect, settings = {} }: Props) {
   return (
     <ul aria-label="Clusters" className="cluster-list">
       {clusters.map(({ context, server }) => {
         const { connecting, version, error } = connections[context] ?? {};
         return (
           <li key={context}>
-            <span className="cluster-name">{context}</span>
+            <span className="cluster-name">{displayName(context, settings[context])}</span>
             {server && <span className="cluster-server">{server}</span>}
             {version && <span className="cluster-version">{version}</span>}
             {error && <span role="alert">{error.message}</span>}
@@ -46,9 +48,9 @@ export function ClusterList({ clusters, connections, onConnect }: Props) {
 }
 
 let saving = Promise.resolve();
-// One save at a time, so an older layout never lands after a newer one.
-function saveLayouts(layouts: SavedLayouts) {
-  saving = saving.then(() => invoke<void>("save_layouts", { layouts })).catch((reason) => console.error(reason));
+// One save at a time, so an older file never lands after a newer one.
+function save(command: string, args: Record<string, unknown>) {
+  saving = saving.then(() => invoke<void>(command, args)).catch((reason) => console.error(reason));
 }
 
 export default function App() {
@@ -59,6 +61,8 @@ export default function App() {
   const [settings, setSettings] = useState(false);
   const [theme, setTheme] = useState(storedTheme);
   const [layouts, setLayouts] = useState<SavedLayouts>();
+  // Undefined until loaded, and after a failed load, so a save never replaces a file the app could not read.
+  const [clusterSettings, setClusterSettings] = useState<AllClusterSettings>();
   const [keys, setKeys] = useState(false);
   const [palette, setPalette] = useState(false);
   // The resources opened from the palette, each a workspace view, and the one to show.
@@ -86,6 +90,10 @@ export default function App() {
 
   useEffect(() => {
     invoke<ClusterEntry[]>("list_clusters").then(setClusters, (reason) => setError(String(reason)));
+    invoke<AllClusterSettings | null>("load_cluster_settings").then(
+      (saved) => setClusterSettings(saved ?? {}),
+      (reason) => setError(`Cluster settings unreadable: ${reason}`),
+    );
     // shortcut: unreadable layouts start over and the next save replaces the file; keep a copy if users lose layouts.
     invoke<SavedLayouts | null>("load_layouts").then(
       (saved) => setLayouts(saved ?? {}),
@@ -108,6 +116,13 @@ export default function App() {
     );
   };
 
+  const changeCluster = (context: string, next: ClusterSettings) => {
+    if (!clusterSettings) return;
+    const all = { ...clusterSettings, [context]: next };
+    setClusterSettings(all);
+    save("save_cluster_settings", { settings: all });
+  };
+
   const chooseTheme = (choice: typeof theme) => {
     setTheme(choice);
     applyTheme(choice);
@@ -117,7 +132,7 @@ export default function App() {
   const contexts = clusters.flatMap(({ context }) => (connections[context]?.version ? [context] : []));
   const commands: Command[] = [
     ...clusters.flatMap(({ context }) =>
-      contexts.includes(context) ? [] : [{ id: `connect:${context}`, label: `Connect to ${context}`, run: () => connect(context) }],
+      contexts.includes(context) ? [] : [{ id: `connect:${context}`, label: `Connect to ${displayName(context, clusterSettings?.[context])}`, run: () => connect(context) }],
     ),
     { id: "settings", label: settings ? "Close settings" : "Open settings", run: () => setSettings(!settings) },
     { id: "keys", label: "Show all keys", keys: ["?"], run: () => setKeys(true) },
@@ -139,17 +154,22 @@ export default function App() {
   return (
     <div className="app">
       <div className="app-body">
-        {connected && <ClusterSidebar key={connected} context={connected} />}
+        {connected && <ClusterSidebar key={connected} context={connected} settings={clusterSettings?.[connected]} />}
         <main>
           <Button size="sm" className="settings-toggle" onClick={() => setSettings(!settings)}>
             {settings ? "Close settings" : "Settings"}
           </Button>
           {settings ? (
-            <>
-              <h1>Appearance</h1>
-              <p className="lead">Changes apply right away and are saved on this computer.</p>
-              <ThemePicker value={theme} onChange={chooseTheme} />
-            </>
+            <SettingsView
+              theme={theme}
+              onTheme={chooseTheme}
+              clusters={clusters}
+              settings={clusterSettings ?? {}}
+              onChange={changeCluster}
+              connections={connections}
+              onConnect={connect}
+              layouts={layouts ?? {}}
+            />
           ) : keys ? (
             <KeyboardMap groups={KEYMAP} onClose={() => setKeys(false)} />
           ) : (
@@ -163,12 +183,12 @@ export default function App() {
                   onSave={(saved) => {
                     // Kept here too, so the workspace comes back as it was after the settings.
                     setLayouts(saved);
-                    saveLayouts(saved);
+                    save("save_layouts", { layouts: saved });
                   }}
                   views={{
                     clusters: {
                       title: "Clusters",
-                      content: <ClusterList clusters={clusters} connections={connections} onConnect={connect} />,
+                      content: <ClusterList clusters={clusters} connections={connections} onConnect={connect} settings={clusterSettings} />,
                     },
                     ...opened,
                   }}
