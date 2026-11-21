@@ -207,6 +207,30 @@ async fn search_resources(
     binnacle_kube::search::find(&client, &wanted, namespace.as_deref(), &text, 50).await
 }
 
+/// The object `name` of the `group`/`kind` of a context, with its events, for its detail. `namespace` is empty for a
+/// cluster-scoped kind.
+#[tauri::command]
+async fn resource_detail(
+    watches: State<'_, WatchManager>,
+    context: String,
+    group: String,
+    kind: String,
+    namespace: String,
+    name: String,
+) -> Result<binnacle_kube::detail::Detail, ConnectError> {
+    let client = watches.client(&context).await?;
+    let served = watches
+        .kinds(&context)
+        .await?
+        .iter()
+        .find(|served| served.resource.group == group && served.resource.kind == kind)
+        .cloned()
+        .ok_or_else(|| ConnectError::Failed {
+            message: format!("{context} does not serve {kind} in the API group \"{group}\""),
+        })?;
+    binnacle_kube::detail::read(&client, &served, &namespace, &name).await
+}
+
 /// The user's overrides for a context, from `connections.json` in the app config directory: an object keyed by
 /// context name. The app never writes them to the kubeconfig.
 fn connection_override(
@@ -372,6 +396,7 @@ pub fn run() {
             save_favourites,
             sidebar_kinds,
             search_resources,
+            resource_detail,
             save_theme,
             load_layouts,
             save_layouts,

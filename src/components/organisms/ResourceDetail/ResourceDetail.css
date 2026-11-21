@@ -1,0 +1,114 @@
+.detail {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg1);
+}
+
+.detail-error {
+  margin: 0;
+  padding: var(--s2) var(--s4);
+  color: var(--fail);
+  font-size: var(--t12);
+}
+
+.dbody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--s4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  border-top: 1px solid var(--line);
+}
+
+.sect h3 {
+  margin: 0 0 var(--s2);
+  font: 600 var(--t11) / 16px var(--sans);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg3);
+}
+
+.sect p {
+  margin: 0;
+  font-size: var(--t12);
+}
+
+.chain {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  flex-wrap: wrap;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);
+  gap: var(--s1) var(--s3);
+  margin: 0;
+  font-size: var(--t12);
+}
+
+/* The wrapper keeps each dt with its dd for assistive tech; the grid lays them out as if it were not there. */
+.kv-row {
+  display: contents;
+}
+
+.kv dt {
+  color: var(--fg3);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv dd {
+  margin: 0;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv dd.labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  white-space: normal;
+}
+
+.lbl {
+  font: var(--t11) / 18px var(--mono);
+  padding: 0 6px;
+  border-radius: var(--r1);
+  background: var(--bg3);
+  color: var(--fg2);
+  white-space: nowrap;
+}
+
+.events {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evline {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  gap: var(--s2);
+  padding: var(--s1) 0;
+  font-size: var(--t12);
+  align-items: start;
+}
+
+.evline .m {
+  color: var(--fg2);
+}
+
+.evline .m b {
+  color: var(--fg);
+  font-weight: 500;
+}

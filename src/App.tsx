@@ -7,14 +7,14 @@ import { displayName, environmentOf, type AllClusterSettings, type ClusterSettin
 import { useHome } from "./useHome";
 import { KindList } from "./KindList";
 import { applyTheme, followSystem, storedTheme, THEMES } from "./theme/theme";
-import { Workspace, type SavedLayouts, type View } from "./components/organisms/Workspace/Workspace";
+import { Workspace, type SavedLayouts } from "./components/organisms/Workspace/Workspace";
 import { KeyboardMap } from "./components/organisms/KeyboardMap/KeyboardMap";
 import { StatusBar } from "./components/organisms/StatusBar/StatusBar";
 import { ClusterTabs } from "./components/organisms/ClusterTabs/ClusterTabs";
 import { ANYWHERE, editable, KEYMAP, PALETTE_HINTS, REGION_HINTS } from "./keyboard/keys";
 import { useFocusRegions } from "./keyboard/useFocusRegions";
 import { Palette, type Command, type Resource } from "./Palette";
-import { ResourcePlaceholder } from "./components/molecules/ResourcePlaceholder/ResourcePlaceholder";
+import { ResourceView, resourceView, viewResource } from "./ResourceView";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
@@ -39,9 +39,7 @@ export default function App() {
   const home = useHome(setConnected, clusterSettings ?? {});
   const [keys, setKeys] = useState(false);
   const [palette, setPalette] = useState(false);
-  // The resources opened from the palette, each a workspace view, and the one to show.
-  const [opened, setOpened] = useState<Record<string, View>>({});
-  const [show, setShow] = useState<{ view: string; title?: string }>();
+  const [show, setShow] = useState<{ view: string; title?: string; beside?: boolean }>();
   const region = useFocusRegions();
 
   useEffect(() => followSystem(theme), [theme]);
@@ -100,15 +98,11 @@ export default function App() {
     ...THEMES.map(({ id, label }) => ({ id: `theme:${id}`, label: `Choose theme: ${label}`, run: () => chooseTheme(id) })),
   ];
 
-  // shortcut: resource tabs restored from a saved layout stay empty after a restart; render them from the view id
-  // when the detail view (#19) lands.
-  const openResource = (resource: Resource) => {
-    const view = `resource:${resource.context}/${resource.group}/${resource.kind}/${resource.namespace}/${resource.name}`;
-    const content = <ResourcePlaceholder resource={resource} />;
-    setOpened((all) => ({ ...all, [view]: { title: `${resource.kind} ${resource.name}`, content } }));
+  // `beside` opens it next to the list it was selected in.
+  const openResource = (resource: Resource, beside = false) => {
     setSettings(false);
     setKeys(false);
-    setShow({ view });
+    setShow({ view: resourceView(resource), title: `${resource.kind} ${resource.name}`, beside });
   };
 
   // shortcut: a plain toggle stands in for the settings view until the workspace can open it as a tab.
@@ -159,14 +153,25 @@ export default function App() {
                       title: "Home",
                       content: <div data-region="list">{home.home}</div>,
                     },
-                    ...opened,
                   }}
                   show={show}
-                  // A kind's list, `kind:<API group>/<Kind>`, needs the cluster the layout belongs to.
-                  render={(view, title) =>
-                    connected &&
-                    view.startsWith("kind:") && <KindList key={`${connected} ${view}`} context={connected} kind={view.slice(5)} label={title} />
-                  }
+                  // A kind's list, `kind:<API group>/<Kind>`, needs the cluster the layout belongs to; an object names its own.
+                  render={(view, title) => {
+                    const resource = viewResource(view);
+                    if (resource) return <ResourceView resource={resource} onOpen={openResource} />;
+                    return (
+                      connected &&
+                      view.startsWith("kind:") && (
+                        <KindList
+                          key={`${connected} ${view}`}
+                          context={connected}
+                          kind={view.slice(5)}
+                          label={title}
+                          onOpen={(resource) => openResource(resource, true)}
+                        />
+                      )
+                    );
+                  }}
                 />
               )}
             </>

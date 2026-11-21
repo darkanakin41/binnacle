@@ -78,9 +78,15 @@ test("opens the list of the kind and moves through its rows", async () => {
   assert.equal(await rowIndex(), "3");
   await press(Key.ARROW_UP);
   assert.equal(await rowIndex(), "2");
-  // No detail pane yet (#19): Enter selects the row.
+});
+
+test("opens the detail of the row beside the list with Enter and reaches it with F6", async () => {
   await press(Key.ENTER);
-  assert.equal(await (await focused()).getAttribute("aria-selected"), "true");
+  assert.equal(await (await focused()).getAttribute("aria-selected"), "true", "the list keeps the focus and the selection");
+  await driver.wait(panes(2), 10_000, "the detail opens in a pane beside the list");
+  await driver.wait(until.elementLocated(By.css('[data-region="detail"] .dbody')), 30_000, "the detail loaded");
+  await press(Key.F6);
+  assert.equal(await region(), "detail");
 });
 
 test("returns to the list with Esc and splits the pane", async () => {
@@ -89,7 +95,7 @@ test("returns to the list with Esc and splits the pane", async () => {
   // The pane's actions come before its toolbar and rows.
   await pressUntil(() => pressShift(Key.TAB), "Split right");
   await press(Key.ENTER);
-  await driver.wait(panes(2), 10_000, "two panes after the split");
+  await driver.wait(panes(3), 10_000, "three panes after the split");
   await press(Key.ESCAPE);
   assert.equal(await region(), "list");
   await pressShift(Key.F6);

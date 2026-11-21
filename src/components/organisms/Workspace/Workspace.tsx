@@ -26,8 +26,11 @@ type Props = {
   views: Record<string, View>;
   saved: SavedLayouts;
   onSave: (saved: SavedLayouts) => void;
-  /** Shows the tab of this view, and opens one if none is open, titled `title` or after `views`. A new object asks again. */
-  show?: { view: string; title?: string };
+  /**
+   * Shows the tab of this view, and opens one if none is open, titled `title` or after `views`. A new object asks again.
+   * `beside` opens it in a pane right of the active one, in place of the view the last `beside` request opened.
+   */
+  show?: { view: string; title?: string; beside?: boolean };
   /** Renders the views that are not in `views`, such as the ones `show` opens, with the title they opened with. */
   render?: (view: string, title: string) => ReactNode;
 };
@@ -53,6 +56,7 @@ function openView(api: DockviewApi, view: string, title: string, position?: Para
   while (api.getPanel(`${view}-${n}`)) n++;
   // Dockview names each pane after its active tab, so copies get a number to keep the names apart.
   api.addPanel({ id: `${view}-${n}`, component: "view", params: { view, title }, title: n > 1 ? `${title} ${n}` : title, position });
+  return `${view}-${n}`;
 }
 
 // Without a nested close button, which screen readers cannot reach inside a tab; Delete closes the focused tab.
@@ -106,6 +110,7 @@ export function Workspace({ cluster, views, saved, onSave, show, render }: Props
   live.current.views = views;
   live.current.onSave = onSave;
   const menu = useRef<HTMLDivElement>(null);
+  const beside = useRef<string>(undefined);
   const current = all[cluster] ?? FIRST_LAYOUT;
 
   const commit = (next: SavedLayouts) => {
@@ -152,9 +157,19 @@ export function Workspace({ cluster, views, saved, onSave, show, render }: Props
   useEffect(() => {
     if (!api || !show || shown.has(show)) return;
     shown.add(show);
-    const open = api.panels.find((panel) => (panel.params as ViewParams | undefined)?.view === show.view);
+    // A view asked for beside the active pane is not shown in it, where it would cover what the user selected it in.
+    const open = api.panels.find(
+      (panel) => (panel.params as ViewParams | undefined)?.view === show.view && !(show.beside && panel.group === api.activeGroup),
+    );
+    const title = show.title ?? live.current.views[show.view]?.title ?? show.view;
     if (open) open.api.setActive();
-    else openView(api, show.view, show.title ?? live.current.views[show.view]?.title ?? show.view);
+    else if (!show.beside) openView(api, show.view, title);
+    else {
+      const previous = beside.current ? api.getPanel(beside.current) : undefined;
+      const group = api.activeGroup;
+      beside.current = openView(api, show.view, title, previous ? { referencePanel: previous } : group && { referenceGroup: group, direction: "right" });
+      previous?.api.close();
+    }
   }, [api, show]);
 
   useEffect(() => {

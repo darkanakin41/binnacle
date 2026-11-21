@@ -32,9 +32,10 @@ export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
   ],
   list: [
     { keys: ["Up", "Down"], label: "Move" },
-    { keys: ["Enter"], label: "Select" },
+    { keys: ["Enter"], label: "Open" },
     { keys: ["Alt", "1-9"], label: "Layout" },
   ],
+  detail: [{ keys: ["Esc"], label: "Back to the list" }],
 };
 
 /** Only the keys the app handles today; add a key here when its handler lands. */
@@ -73,7 +74,7 @@ export const KEYMAP: ShortcutGroup[] = [
     shortcuts: [
       { keys: ["Up", "Down"], label: "Move the row cursor" },
       { keys: ["Home", "End"], label: "First or last row" },
-      { keys: ["Enter"], label: "Select the row" },
+      { keys: ["Enter"], label: "Open the detail of the row beside the list" },
     ],
   },
   {

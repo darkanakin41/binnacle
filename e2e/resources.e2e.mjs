@@ -22,6 +22,11 @@ const names = () =>
   );
 
 test("opens the pods of the cluster from the sidebar", async () => {
+  // Start from one pane whatever an earlier run saved, so no earlier tab of the pod covers the list.
+  await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
+  await driver.findElement(By.css('button[popovertarget="ws-layouts"]')).click();
+  await driver.findElement(By.xpath('//button[normalize-space()="Reset to default"]')).click();
+  await driver.wait(async () => (await driver.findElements(By.css(".dv-groupview"))).length === 1, 10_000, "one pane after the reset");
   const pods = await driver.wait(until.elementLocated(By.xpath('//nav[@aria-label="Resources"]//button[.//span[@class="tl" and .="Pods"]]')), 30_000);
   await pods.click();
   await driver.wait(async () => (await names()).length > 2, 30_000, "pods listed");
@@ -56,11 +61,21 @@ test("sorts the pods by name both ways", async () => {
   assert.equal(await th.getAttribute("aria-sort"), "descending");
 });
 
-test("opens a pod", async () => {
+test("opens the detail of a pod beside the list, which stays visible and selected", async () => {
   // Sorted descending, coredns may sit below the fold of the pane. WebKitWebDriver clicks cells, not table rows.
   const cell = await driver.findElement(By.xpath(`//*[@role="grid" and @aria-label="Pods"]//td[contains(., "coredns-")]`));
+  // getText reads only the visible text, and the cell may sit below the fold.
+  const name = await cell.getAttribute("textContent");
   await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", cell);
   await cell.click();
+  const detail = await driver.wait(until.elementLocated(By.css(`section.detail[aria-label="Pod ${name}"]`)), 10_000);
+  // The node and the owning ReplicaSet are read from the full object, so they show once it loaded.
+  await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Related"]//button[contains(., "ReplicaSet")]`)), 30_000);
+  assert.match(await detail.getText(), /kube-system/);
+
   const row = await cell.findElement(By.xpath("./.."));
   assert.equal(await row.getAttribute("aria-selected"), "true");
+  assert.ok(await cell.isDisplayed(), "the list stays visible");
+  const [list, pane] = await Promise.all([GRID, `section.detail[aria-label="Pod ${name}"]`].map((css) => driver.findElement(By.css(css)).getRect()));
+  assert.ok(pane.x >= list.x + list.width, "the detail sits right of the list");
 });

@@ -1,5 +1,6 @@
 pub mod access;
 mod client;
+pub mod detail;
 pub mod search;
 pub mod snapshot;
 pub mod store;

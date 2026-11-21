@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor } from "storybook/test";
 import { Workspace } from "./Workspace";
@@ -111,5 +112,36 @@ export const RendersAView: Story = {
     await expect(await canvas.findByText("Pods from kind:/Pod")).toBeVisible();
     // The first view of the new layout, then the opened one.
     await expect([...canvasElement.querySelectorAll(".dv-tab")].map((tab) => tab.textContent)).toEqual(["Pods", "Pods"]);
+  },
+};
+
+function Beside(args: Parameters<typeof Workspace>[0]) {
+  const [show, setShow] = useState<{ view: string; beside: boolean }>();
+  return (
+    <>
+      {["pod-a", "pod-b"].map((view) => (
+        <button key={view} type="button" onClick={() => setShow({ view, beside: true })}>
+          {`Select ${view}`}
+        </button>
+      ))}
+      <Workspace {...args} show={show} />
+    </>
+  );
+}
+
+/** A list's selected row opens beside it; the next one replaces it there, so the list stays in view. */
+export const ShowBeside: Story = {
+  args: { render: (view) => <p style={{ padding: 16 }}>{`Detail of ${view}`}</p> },
+  render: (args) => <Beside {...args} />,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByText("64 pods");
+    await userEvent.click(canvas.getByRole("button", { name: "Select pod-a" }));
+    await expect(await canvas.findByText("Detail of pod-a")).toBeVisible();
+    await waitFor(() => expect(groups(canvasElement)).toHaveLength(2));
+    await userEvent.click(canvas.getByRole("button", { name: "Select pod-b" }));
+    await expect(await canvas.findByText("Detail of pod-b")).toBeVisible();
+    await expect(canvas.queryByText("Detail of pod-a")).toBeNull();
+    await expect(groups(canvasElement)).toHaveLength(2);
+    await expect(canvas.getByText("64 pods")).toBeVisible();
   },
 };

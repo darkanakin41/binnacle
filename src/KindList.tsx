@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import type { ConnectError } from "./App";
+import type { Resource } from "./Palette";
 import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
 import { closeTable, openTable, tableWindow, type Column, type Filter, type Row, type Sort } from "./table";
 
 type Shown = { total: number; offset: number; columns: Column[]; rows: Row[] };
 
+type Props = { context: string; kind: string; label: string; onOpen: (resource: Resource) => void };
+
 /** The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust. */
-export function KindList({ context, kind: id, label }: { context: string; kind: string; label: string }) {
+export function KindList({ context, kind: id, label, onOpen }: Props) {
   const slash = id.lastIndexOf("/");
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
@@ -63,8 +66,11 @@ export function KindList({ context, kind: id, label }: { context: string; kind: 
       onFilter={setFilter}
       labelError={labelError}
       selectedKey={selected}
-      // shortcut: selecting marks the row only; it opens the detail pane once #19 lands.
-      onSelect={setSelected}
+      onSelect={(key) => {
+        setSelected(key);
+        const row = shown.rows.find((row) => row.key === key);
+        if (row) onOpen({ context, group, kind, namespace: row.namespace, name: row.name });
+      }}
       onRange={(offset, limit) =>
         setRange((before) => (before.offset === offset && before.limit === limit ? before : { offset, limit }))
       }
