@@ -1,0 +1,52 @@
+// The keyboard model of the "Focus order" and "Keyboard map" prototypes.
+
+/** The focus regions, in F6 order. A region joins the cycle when an element with `data-region="<id>"` is mounted. */
+export const REGIONS = ["cluster-tabs", "search", "context", "sidebar", "list-toolbar", "list", "detail-actions", "detail"] as const;
+export type Region = (typeof REGIONS)[number];
+
+export type Shortcut = { keys: string[]; label: string };
+export type ShortcutGroup = { title: string; shortcuts: Shortcut[] };
+
+/** Shown in the status bar after the hints of the focused region. */
+export const ANYWHERE: Shortcut[] = [
+  { keys: ["F6"], label: "Next area" },
+  { keys: ["?"], label: "All keys" },
+];
+
+export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
+  sidebar: [
+    { keys: [":"], label: "Go to kind" },
+    { keys: ["Ctrl", "B"], label: "Collapse" },
+    { keys: ["Esc"], label: "Back to the list" },
+  ],
+  list: [{ keys: ["Alt", "1-9"], label: "Layout" }],
+};
+
+/** Only the keys the app handles today; add a key here when its handler lands. */
+export const KEYMAP: ShortcutGroup[] = [
+  {
+    title: "Anywhere",
+    shortcuts: [
+      { keys: ["F6"], label: "Next area" },
+      { keys: ["Shift", "F6"], label: "Previous area" },
+      { keys: ["Tab"], label: "Next control in the area" },
+      { keys: ["Esc"], label: "Back to the list" },
+      { keys: [":"], label: "Go to kind" },
+      { keys: ["?"], label: "Show or hide all keys" },
+    ],
+  },
+  {
+    title: "Sidebar",
+    shortcuts: [
+      { keys: ["Ctrl", "B"], label: "Collapse or expand the sidebar" },
+      { keys: ["Enter"], label: "In Go to kind: open the first match" },
+    ],
+  },
+  {
+    title: "Tabs, panes and layouts",
+    shortcuts: [{ keys: ["Alt", "1-9"], label: "Go to a layout" }],
+  },
+];
+
+export const editable = (target: EventTarget | null) =>
+  target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));

@@ -1,0 +1,26 @@
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  height: 24px;
+  flex: none;
+  padding: 0 var(--s3);
+  background: var(--bg0);
+  border-top: 1px solid var(--line);
+  font-size: var(--t11);
+  color: var(--fg3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.statusbar .hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.statusbar .kbd {
+  font-size: 10px;
+  line-height: 14px;
+  border-bottom-width: 1px;
+}

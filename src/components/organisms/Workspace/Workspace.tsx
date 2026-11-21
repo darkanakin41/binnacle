@@ -158,8 +158,9 @@ export function Workspace({ cluster, views, saved, onSave }: Props) {
     select(current.layouts.length, [...current.layouts, { name, layout: api.toJSON() }]);
   };
 
+  // The list focus region until the resource list (#16) opens in a pane.
   return (
-    <div className="ws">
+    <div className="ws" data-region="list">
       <div className="ws-bar">
         <button
           type="button"

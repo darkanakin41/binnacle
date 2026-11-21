@@ -5,6 +5,10 @@ import { ClusterSidebar } from "./ClusterSidebar";
 import { ThemePicker } from "./components/molecules/ThemePicker/ThemePicker";
 import { applyTheme, followSystem, storedTheme } from "./theme/theme";
 import { Workspace, type SavedLayouts } from "./components/organisms/Workspace/Workspace";
+import { KeyboardMap } from "./components/organisms/KeyboardMap/KeyboardMap";
+import { StatusBar } from "./components/organisms/StatusBar/StatusBar";
+import { ANYWHERE, editable, KEYMAP, REGION_HINTS } from "./keyboard/keys";
+import { useFocusRegions } from "./keyboard/useFocusRegions";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null };
@@ -53,8 +57,23 @@ export default function App() {
   const [settings, setSettings] = useState(false);
   const [theme, setTheme] = useState(storedTheme);
   const [layouts, setLayouts] = useState<SavedLayouts>();
+  const [keys, setKeys] = useState(false);
+  const region = useFocusRegions();
 
   useEffect(() => followSystem(theme), [theme]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "?" && !editable(event.target)) {
+        event.preventDefault();
+        setKeys((open) => !open);
+      } else if (event.key === "Escape") {
+        setKeys(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     invoke<ClusterEntry[]>("list_clusters").then(setClusters, (reason) => setError(String(reason)));
@@ -89,41 +108,46 @@ export default function App() {
   // shortcut: a plain toggle stands in for the settings view until the workspace can open it as a tab.
   return (
     <div className="app">
-      {connected && <ClusterSidebar key={connected} context={connected} />}
-      <main>
-        <Button size="sm" className="settings-toggle" onClick={() => setSettings(!settings)}>
-          {settings ? "Close settings" : "Settings"}
-        </Button>
-        {settings ? (
-          <>
-            <h1>Appearance</h1>
-            <p className="lead">Changes apply right away and are saved on this computer.</p>
-            <ThemePicker value={theme} onChange={chooseTheme} />
-          </>
-        ) : (
-          <>
-            {error && <p role="alert">{error}</p>}
-            {layouts && (
-              <Workspace
-                // The layouts belong to the last cluster connected; "" before any.
-                cluster={connected ?? ""}
-                saved={layouts}
-                onSave={(saved) => {
-                  // Kept here too, so the workspace comes back as it was after the settings.
-                  setLayouts(saved);
-                  saveLayouts(saved);
-                }}
-                views={{
-                  clusters: {
-                    title: "Clusters",
-                    content: <ClusterList clusters={clusters} connections={connections} onConnect={connect} />,
-                  },
-                }}
-              />
-            )}
-          </>
-        )}
-      </main>
+      <div className="app-body">
+        {connected && <ClusterSidebar key={connected} context={connected} />}
+        <main>
+          <Button size="sm" className="settings-toggle" onClick={() => setSettings(!settings)}>
+            {settings ? "Close settings" : "Settings"}
+          </Button>
+          {settings ? (
+            <>
+              <h1>Appearance</h1>
+              <p className="lead">Changes apply right away and are saved on this computer.</p>
+              <ThemePicker value={theme} onChange={chooseTheme} />
+            </>
+          ) : keys ? (
+            <KeyboardMap groups={KEYMAP} onClose={() => setKeys(false)} />
+          ) : (
+            <>
+              {error && <p role="alert">{error}</p>}
+              {layouts && (
+                <Workspace
+                  // The layouts belong to the last cluster connected; "" before any.
+                  cluster={connected ?? ""}
+                  saved={layouts}
+                  onSave={(saved) => {
+                    // Kept here too, so the workspace comes back as it was after the settings.
+                    setLayouts(saved);
+                    saveLayouts(saved);
+                  }}
+                  views={{
+                    clusters: {
+                      title: "Clusters",
+                      content: <ClusterList clusters={clusters} connections={connections} onConnect={connect} />,
+                    },
+                  }}
+                />
+              )}
+            </>
+          )}
+        </main>
+      </div>
+      <StatusBar hints={keys ? [{ keys: ["?"], label: "Close" }] : [...((region && REGION_HINTS[region]) ?? []), ...ANYWHERE]} />
     </div>
   );
 }

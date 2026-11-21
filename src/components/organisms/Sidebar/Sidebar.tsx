@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Status } from "../../../theme/status";
 import { Input } from "../../atoms/Input/Input";
 import { Kbd } from "../../atoms/Kbd/Kbd";
+import { editable } from "../../../keyboard/keys";
 import { SidebarGroup, type Problems, type SidebarItem } from "../SidebarGroup/SidebarGroup";
 import { groupKinds, type KindGroup, type ServedKind, type SidebarKind } from "./kinds";
 import "./Sidebar.css";
@@ -94,9 +95,6 @@ function sumProblems(kinds: SidebarKind[], problems: Record<string, Problems>): 
   };
 }
 
-const editable = (target: EventTarget | null) =>
-  target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
-
 export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail, currentId, onSelect, counts = {}, problems = {} }: Props) {
   // The kind finder's text; null while it is closed.
   const [query, setQuery] = useState<string | null>(null);
@@ -146,7 +144,7 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
   if (rail) {
     const railGroups: KindGroup[] = [...groups, ...(custom.length ? [{ id: "custom", title: "Custom resources", kinds: customKinds }] : [])];
     return (
-      <nav className="sidebar rail" aria-label="Resources">
+      <nav className="sidebar rail" aria-label="Resources" data-region="sidebar">
         <button type="button" className="rmini" aria-label="Expand sidebar (Ctrl B)" title="Expand sidebar (Ctrl B)" onClick={onToggleRail}>
           {RAIL}
         </button>
@@ -198,7 +196,7 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
   };
 
   return (
-    <nav className="sidebar" aria-label="Resources">
+    <nav className="sidebar" aria-label="Resources" data-region="sidebar">
       <div className="rtop">
         {query === null ? (
           <button type="button" className="find" onClick={() => setQuery("")}>
