@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev storybook test it e2e eso lint fmt fmt-check licences ci dev-image cluster cluster-delete bench bench-check release-linux release-windows
+.PHONY: help dev storybook test it e2e eso lint fmt fmt-check licences ci dev-image cluster cert-manager cluster-delete bench bench-check release-linux release-windows
 
 ifneq ($(OS),Windows_NT)
 export UID := $(shell id -u)
@@ -43,7 +43,7 @@ test: dev-image ## Run the Rust and frontend tests, and the Storybook interactio
 # The tests get a kubeconfig with only the k3d cluster, at 127.0.0.1: the API port k3d publishes on the Docker host,
 # local or docker-in-docker, where k3d may name another host. Add more with `#[ignore]` tests in crates/binnacle-kube/tests.
 # The kwok controller runs the fake pods of the log stream cap test, on a node the test adds.
-it: dev-image cluster eso ## Run the Rust integration tests against the k3d cluster
+it: dev-image cluster eso cert-manager ## Run the Rust integration tests against the k3d cluster
 	@mkdir -p $(dir $(IT_KUBECONFIG))
 	CLUSTER=$(CLUSTER) scripts/bench/run.sh kwok_controller
 	(umask 077 && k3d kubeconfig get $(CLUSTER) | sed 's#server: https://[^:]*:#server: https://127.0.0.1:#' > $(IT_KUBECONFIG))
@@ -54,12 +54,12 @@ it: dev-image cluster eso ## Run the Rust integration tests against the k3d clus
 # through the Docker host gateway, a name the server certificate lacks, so TLS checks the name localhost instead.
 # The kubectl inside the k3d node installs the test CRD, the unhealthy pod, the pod to delete, the objects of the kind
 # details, the logging pods, the deployment to edit, the pod to open shells in, the service to forward, an object as
-# Helm labels it, the Secret to reveal, the ESO chains and a Secret an ExternalSecret owns, with the cluster's own admin
-# credentials.
+# Helm labels it, the Secret to reveal, the ESO chains, a Secret an ExternalSecret owns and the self-signed Certificate
+# to renew, with the cluster's own admin credentials.
 # The Job is created from the CronJob, so the CronJob owns it. The read-only user gets a kubeconfig of its own: the
 # e2e one with its token in place of the admin certificate, and its names suffixed with -readonly.
 # Plain cargo builds the app: tauri-cli starts an inotify watcher, which fails on runners whose inotify instances run out.
-e2e: dev-image cluster eso ## Run the end-to-end tests on the built app against the k3d cluster
+e2e: dev-image cluster eso cert-manager ## Run the end-to-end tests on the built app against the k3d cluster
 	@mkdir -p node_modules $(dir $(E2E_KUBECONFIG))
 	(umask 077 && k3d kubeconfig get $(CLUSTER) \
 		| sed -e 's#server: https://[^:]*:#server: https://host.docker.internal:#' -e '/server: /a\    tls-server-name: localhost' > $(E2E_KUBECONFIG))
@@ -87,6 +87,8 @@ e2e: dev-image cluster eso ## Run the end-to-end tests on the built app against 
 	uid=$$(docker exec k3d-$(CLUSTER)-server-0 kubectl get externalsecret e2e-eso-db -o jsonpath='{.metadata.uid}') \
 		&& docker exec k3d-$(CLUSTER)-server-0 kubectl patch secret e2e-eso-db --type merge -p \
 		'{"metadata":{"ownerReferences":[{"apiVersion":"external-secrets.io/v1","kind":"ExternalSecret","name":"e2e-eso-db","uid":"'$$uid'","controller":true}]}}'
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/certificate.yaml
+	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for=condition=Ready certificate/e2e-cert --timeout=120s
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/readonly-user.yaml
 	(umask 077 && token=$$(docker exec k3d-$(CLUSTER)-server-0 kubectl create token binnacle-e2e-readonly --duration=2h) \
 		&& grep -v client-key-data $(E2E_KUBECONFIG) \
@@ -137,6 +139,21 @@ dev-image:
 K3D_EVICTION := --k3s-arg '--kubelet-arg=eviction-hard=imagefs.available<2Gi,nodefs.available<2Gi@server:*'
 cluster: ## Create the local k3d cluster if it does not exist
 	k3d cluster list $(CLUSTER) >/dev/null 2>&1 || k3d cluster create $(CLUSTER) --kubeconfig-update-default=false --kubeconfig-switch-context=false $(K3D_EVICTION)
+
+# cert-manager for the tests of its integration, from its official static manifest, which the node's kubectl fetches.
+# Applied only when the cluster runs another version. The webhook serves only once its CA is injected, after the
+# deployments are available, so a server-side dry run of an Issuer waits for it.
+CERT_MANAGER_VERSION := v1.21.3
+CERT_MANAGER_PROBE := {"apiVersion":"cert-manager.io/v1","kind":"Issuer","metadata":{"name":"probe","namespace":"default"},"spec":{"selfSigned":{}}}
+cert-manager: cluster
+	docker exec k3d-$(CLUSTER)-server-0 kubectl -n cert-manager get deploy cert-manager -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null \
+		| grep -q ':$(CERT_MANAGER_VERSION)$$' \
+		|| docker exec k3d-$(CLUSTER)-server-0 kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/$(CERT_MANAGER_VERSION)/cert-manager.yaml
+	docker exec k3d-$(CLUSTER)-server-0 kubectl -n cert-manager wait --for=condition=Available deploy --all --timeout=300s
+	for attempt in $$(seq 60); do \
+		echo '$(CERT_MANAGER_PROBE)' | docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply --dry-run=server -f - >/dev/null 2>&1 && exit 0; \
+		sleep 2; \
+	done; echo 'the cert-manager webhook did not answer within 120 s' >&2; exit 1
 
 cluster-delete: ## Delete the local k3d cluster
 	k3d cluster delete $(CLUSTER)
