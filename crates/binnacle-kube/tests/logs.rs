@@ -1,14 +1,16 @@
 //! Integration tests of the pod log streams against the k3d cluster; see tests/auth.rs for how `make it` runs them.
 //! `make it` installs the kwok controller, which runs the 400 pods of the cap test on a fake node without containers.
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use binnacle_kube::logs::{LogOptions, LogStreams, MAX_STREAMS, Order, pods};
 use binnacle_kube::{Kubeconfig, client};
+use futures::FutureExt;
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
 use kube::Client;
-use kube::api::{Api, DeleteParams, PostParams};
+use kube::api::{Api, DeleteParams, ListParams, PostParams, ResourceExt};
 use serde_json::json;
 
 async fn k3d() -> Client {
@@ -22,11 +24,11 @@ async fn k3d() -> Client {
 }
 
 /// The process id repeats from one container to the next, and a failed test leaves its namespace behind.
-async fn namespace(client: &Client, prefix: &str) -> String {
+async fn namespace(client: &Client, prefix: &str, labels: serde_json::Value) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let name = format!("{prefix}-{}", now.unwrap().as_millis());
     let namespace: Namespace =
-        serde_json::from_value(json!({ "metadata": { "name": name } })).unwrap();
+        serde_json::from_value(json!({ "metadata": { "name": name, "labels": labels } })).unwrap();
     Api::<Namespace>::all(client.clone())
         .create(&PostParams::default(), &namespace)
         .await
@@ -54,11 +56,56 @@ async fn wait_until(limit: Duration, what: &str, mut check: impl AsyncFnMut() ->
 #[ignore = "needs the k3d cluster with kwok; run make it"]
 async fn follows_at_most_the_stream_cap_of_a_400_pod_deployment() {
     let client = k3d().await;
-    let namespace = namespace(&client, "binnacle-it-logcap").await;
-    // A node of its own, deleted at the end, so the other tests count the k3d node only. The taint keeps the
-    // scheduler from placing their pods on it; this test's pods name it instead.
+    remove_cap_fakes(&client).await;
+    let outcome = AssertUnwindSafe(follow_at_most_the_cap(client.clone()))
+        .catch_unwind()
+        .await;
+    remove_cap_fakes(&client).await;
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// Labels the fake node and the namespace of the cap test, so that any run removes what a failed one left.
+const CAP_FAKES: &str = "binnacle.dev/it=logcap";
+
+/// Deletes the fake nodes and namespaces of the cap test, and waits until the nodes are gone, as other tests count
+/// the nodes. The pod garbage collector removes the pods of a deleted node.
+async fn remove_cap_fakes(client: &Client) {
+    let fakes = ListParams::default().labels(CAP_FAKES);
+    let nodes = Api::<Node>::all(client.clone());
+    let namespaces = Api::<Namespace>::all(client.clone());
+    for node in nodes.list(&fakes).await.unwrap() {
+        nodes
+            .delete(&node.name_any(), &DeleteParams::default())
+            .await
+            .unwrap();
+    }
+    for namespace in namespaces.list(&fakes).await.unwrap() {
+        if namespace.metadata.deletion_timestamp.is_none() {
+            delete_namespace(client, &namespace.name_any()).await;
+        }
+    }
+    wait_until(
+        Duration::from_secs(60),
+        "the fake nodes are gone",
+        async || nodes.list(&fakes).await.unwrap().items.is_empty(),
+    )
+    .await;
+}
+
+async fn follow_at_most_the_cap(client: Client) {
+    let namespace = namespace(
+        &client,
+        "binnacle-it-logcap",
+        json!({ "binnacle.dev/it": "logcap" }),
+    )
+    .await;
+    // A node of its own, so the other tests count the k3d node only. The taint keeps the scheduler from placing their
+    // pods on it; this test's pods name it instead.
     let node: Node = serde_json::from_value(json!({
-        "metadata": { "name": namespace, "annotations": { "kwok.x-k8s.io/node": "fake" } },
+        "metadata": { "name": namespace, "labels": { "binnacle.dev/it": "logcap" },
+                      "annotations": { "kwok.x-k8s.io/node": "fake" } },
         "spec": { "taints": [{ "key": "kwok.x-k8s.io/node", "value": "fake", "effect": "NoSchedule" }] },
         "status": { "allocatable": { "cpu": "100", "memory": "100Gi", "pods": "1000" },
                     "capacity": { "cpu": "100", "memory": "100Gi", "pods": "1000" } },
@@ -137,18 +184,13 @@ async fn follows_at_most_the_stream_cap_of_a_400_pod_deployment() {
         live.load(Ordering::SeqCst) + raised_live.load(Ordering::SeqCst) == 0
     })
     .await;
-    nodes
-        .delete(&namespace, &DeleteParams::default())
-        .await
-        .unwrap();
-    delete_namespace(&client, &namespace).await;
 }
 
 #[tokio::test]
 #[ignore = "needs the k3d cluster; run make it"]
 async fn follows_new_lines_until_the_view_closes() {
     let client = k3d().await;
-    let namespace = namespace(&client, "binnacle-it-logs").await;
+    let namespace = namespace(&client, "binnacle-it-logs", json!({})).await;
     let pod: Pod = serde_json::from_value(json!({
         "metadata": { "name": "counter" },
         "spec": {
