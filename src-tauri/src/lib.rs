@@ -12,6 +12,7 @@ use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 mod access;
+pub mod forward;
 pub mod logs;
 pub mod shell;
 pub mod table;
@@ -503,7 +504,7 @@ fn save_layouts(app: tauri::AppHandle, layouts: serde_json::Value) -> Result<(),
 
 /// The Settings > Clusters identity and defaults of every context, keyed by context, from `clusters.json` in the app
 /// config directory, or null before the first save. The webview owns their shape;
-/// the write commands read only `safety.readOnly`.
+/// the write commands read only `safety.readOnly`, and the launch only `forwards`.
 #[tauri::command]
 fn load_cluster_settings(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     load_config(&app, CLUSTERS_FILE)
@@ -578,6 +579,7 @@ pub fn run() {
         .manage(logs::LogViews::default())
         .manage(access::Reviews::default())
         .manage(shell::ShellViews::default())
+        .manage(forward::Forwards::default())
         .setup(|app| {
             table::flush_every_batch(app.handle().clone());
             logs::flush_every_batch(app.handle().clone());
@@ -592,6 +594,11 @@ pub fn run() {
                 connection_overrides(app.handle()).unwrap_or_default(),
                 Default::default(),
             ));
+            // An unreadable file restores nothing; the webview reports it when it loads the settings.
+            forward::restore(
+                app.handle(),
+                load_config(app.handle(), CLUSTERS_FILE).unwrap_or_default(),
+            );
             // tauri.conf.json leaves the main window to this, as config windows open before setup runs.
             tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
                 .initialization_script(theme_script(app))
@@ -636,7 +643,11 @@ pub fn run() {
             shell::open_shell,
             shell::shell_input,
             shell::resize_shell,
-            shell::close_shell
+            shell::close_shell,
+            forward::start_forward,
+            forward::list_forwards,
+            forward::stop_forward,
+            forward::suggest_port
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

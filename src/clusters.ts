@@ -25,7 +25,12 @@ export type ClusterSettings = {
   advanced?: { lingerSeconds?: number; pageSize?: number; maxWatches?: number; discoveryRefreshMinutes?: number };
   /** The app reads `safety.readOnly` in Rust too, to refuse writes. */
   safety?: Safety;
+  /** Started again on launch, in Rust. */
+  forwards?: SavedForward[];
 };
+
+/** A port-forward to restore on launch: `port` of the pod or the Service, on 127.0.0.1:`localPort`. */
+export type SavedForward = { namespace: string; kind: "Pod" | "Service"; name: string; port: number; localPort: number };
 
 /** Keyed by context. */
 export type AllClusterSettings = Record<string, ClusterSettings>;

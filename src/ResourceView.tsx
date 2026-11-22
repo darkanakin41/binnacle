@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useId, useMemo, useState } from "react";
 import type { ConnectError } from "./App";
-import { displayName, environmentOf, type ClusterSettings } from "./clusters";
+import { displayName, environmentOf, type ClusterSettings, type SavedForward } from "./clusters";
 import type { Resource } from "./Palette";
 import { useDenial, type Denial } from "./access";
 import { actionCheck, objectActions, type ObjectAction } from "./actions";
@@ -11,6 +11,7 @@ import { Input } from "./components/atoms/Input/Input";
 import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
+import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
 import type { ShellTarget } from "./PodShell";
@@ -36,6 +37,8 @@ type Props = {
   /** Opens the logs of the pods a workload selects. */
   onLogs: (target: LogTarget) => void;
   onShell: (target: ShellTarget) => void;
+  /** A forward started from the header; `restore` saves it to start again on launch. */
+  onForwarded: (context: string, forward: SavedForward, restore: boolean) => void;
 };
 
 const LABELS: Record<ObjectAction, { verb: string; done: string }> = {
@@ -58,7 +61,7 @@ const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
 const either = (a: Denial | null | undefined, b: Denial | null | undefined) => (a === undefined || b === undefined ? undefined : (a ?? b));
 
 /** The detail of one object, read when it opens, and the actions on it; a pod's has its logs, a workload's opens the logs of its pods. */
-export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Props) {
+export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onForwarded }: Props) {
   const { context, group, kind, namespace, name } = resource;
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState<string>();
@@ -104,6 +107,11 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Pr
   const shellDenied = useDenial(pod ? "create" : undefined, resource, "exec");
   const shell = pod && object && shellDenied !== undefined && { context, namespace, pod: name, containers: containersOf(object) };
   const shellReasonId = useId();
+  // A forward changes nothing on the cluster, so read-only mode keeps it. A Service forward goes through its pods.
+  const forwardKind = group === "" && (kind === "Pod" || kind === "Service") ? kind : undefined;
+  const forwardDenied = useDenial(forwardKind && "create", { context, group: "", kind: "Pod", namespace, name: forwardKind === "Pod" ? name : "" }, "portforward");
+  const forwardReasonId = useId();
+  const [forwarding, setForwarding] = useState<{ port: number; localPort: number; restore: boolean; busy?: boolean; error?: string }>();
   // Apply always goes through the diff and the dry run of the YAML view, as production requires.
   const edit = useMemo<Edit | undefined>(
     () =>
@@ -121,6 +129,27 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Pr
           },
     [readOnly, editDenied, context, group, kind, namespace, name],
   );
+
+  const openForward = () => {
+    const port = object && firstPort(object);
+    setForwarding({ port: port ?? NaN, localPort: NaN, restore: true });
+    if (port) invoke<number>("suggest_port", { remote: port }).then((localPort) => setForwarding((shown) => shown && { ...shown, localPort }));
+  };
+
+  const startForward = () => {
+    if (!forwarding || !forwardKind) return;
+    const { port, localPort, restore } = forwarding;
+    if (![port, localPort].every((p) => Number.isInteger(p) && p >= 1 && p <= 65535)) return setForwarding({ ...forwarding, error: "Enter ports from 1 to 65535." });
+    setForwarding({ ...forwarding, busy: true, error: undefined });
+    const forward: SavedForward = { namespace, kind: forwardKind, name, port, localPort };
+    invoke<SavedForward>("start_forward", { context, forward }).then(
+      (started) => {
+        setForwarding(undefined);
+        onForwarded(context, { ...forward, localPort: started.localPort }, restore);
+      },
+      (reason: ConnectError) => setForwarding({ ...forwarding, busy: false, error: reason.message }),
+    );
+  };
 
   const confirm = () => {
     if (!running) return;
@@ -163,7 +192,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Pr
         }
         edit={edit}
         actions={
-          (done || logs || shell || actions.length > 0) && (
+          (done || logs || shell || forwardKind || actions.length > 0) && (
             <>
               {done && (
                 <span role="status">
@@ -182,6 +211,12 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Pr
                 </Button>
               )}
               {shell && done?.action !== "delete" && shellDenied && <AccessDenied denial={shellDenied} reasonId={shellReasonId} />}
+              {forwardKind && object && forwardDenied !== undefined && done?.action !== "delete" && (
+                <Button size="sm" onClick={openForward} disabled={!!forwardDenied} aria-describedby={forwardDenied ? forwardReasonId : undefined}>
+                  Forward
+                </Button>
+              )}
+              {forwardKind && done?.action !== "delete" && forwardDenied && <AccessDenied denial={forwardDenied} reasonId={forwardReasonId} />}
               {actions.map((action) => {
                 const denied = denialOf(action);
                 return (
@@ -207,6 +242,44 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Pr
           )
         }
       />
+      {forwarding && forwardKind && (
+        <ConfirmDialog
+          open
+          title={`Forward ${what} ${name}`}
+          where={
+            <span>
+              {kind} in <b>{namespace}</b> on <b>{cluster}</b>
+            </span>
+          }
+          env={TAGS[environment]}
+          confirmLabel="Start forward"
+          confirmVariant="primary"
+          busy={forwarding.busy}
+          error={forwarding.error}
+          onConfirm={startForward}
+          onCancel={() => setForwarding(undefined)}
+        >
+          <label>
+            Remote port{" "}
+            <Input type="number" min={1} max={65535} value={Number.isNaN(forwarding.port) ? "" : forwarding.port} onChange={(e) => setForwarding({ ...forwarding, port: e.target.valueAsNumber, error: undefined })} />
+          </label>{" "}
+          <label>
+            Local port{" "}
+            <Input
+              type="number"
+              min={1}
+              max={65535}
+              value={Number.isNaN(forwarding.localPort) ? "" : forwarding.localPort}
+              onChange={(e) => setForwarding({ ...forwarding, localPort: e.target.valueAsNumber, error: undefined })}
+            />
+          </label>{" "}
+          <label>
+            <input type="checkbox" checked={forwarding.restore} onChange={(e) => setForwarding({ ...forwarding, restore: e.target.checked })} /> Restore on launch
+          </label>
+          <br />
+          Binds to 127.0.0.1 only.{kind === "Service" && " The forward follows the pods of the service when they restart."}
+        </ConfirmDialog>
+      )}
       {running && check?.allowed && (
         <ConfirmDialog
           open
@@ -251,4 +324,10 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Pr
       )}
     </>
   );
+}
+
+/** The first port a Service exposes or a pod's containers declare. */
+function firstPort(object: KubeObject): number | undefined {
+  const spec = object.spec as { ports?: { port: number }[]; containers?: { ports?: { containerPort: number }[] }[] } | undefined;
+  return spec?.ports?.[0]?.port ?? spec?.containers?.flatMap((container) => container.ports ?? [])[0]?.containerPort;
 }

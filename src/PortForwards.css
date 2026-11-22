@@ -1,0 +1,38 @@
+.pfw {
+  padding: var(--s3);
+  overflow: auto;
+}
+
+.pfw-table {
+  border-collapse: collapse;
+  font-size: var(--t12);
+}
+
+.pfw-table th,
+.pfw-table td {
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.pfw-table th {
+  color: var(--fg2);
+  font-weight: 500;
+}
+
+.pfw-mono {
+  font-family: var(--mono);
+}
+
+.pfw-ok {
+  color: var(--ok);
+}
+
+.pfw-pend {
+  color: var(--pend);
+}
+
+.pfw-fail {
+  color: var(--fail);
+}

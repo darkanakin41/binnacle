@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "./components/atoms/Button/Button";
 import { ClusterSidebar } from "./ClusterSidebar";
 import { SettingsView } from "./Settings";
-import { displayName, environmentOf, readOnlyWhileDown, type AllClusterSettings, type ClusterSettings } from "./clusters";
+import { displayName, environmentOf, readOnlyWhileDown, type AllClusterSettings, type ClusterSettings, type SavedForward } from "./clusters";
 import type { Outage } from "./table";
 import { useHome } from "./useHome";
 import { KindList } from "./KindList";
@@ -18,6 +18,7 @@ import { Palette, type Command, type Resource } from "./Palette";
 import { ResourceView, resourceView, viewResource } from "./ResourceView";
 import { PodLogs, logsView, viewLogs, type LogTarget } from "./PodLogs";
 import { PodShell, shellView, viewShell, type ShellTarget } from "./PodShell";
+import { FORWARDS_VIEW, PortForwards, sameForward } from "./PortForwards";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
@@ -102,6 +103,7 @@ export default function App() {
     ),
     { id: "settings", label: settings ? "Close settings" : "Open settings", run: () => setSettings(!settings) },
     { id: "keys", label: "Show all keys", keys: ["?"], run: () => setKeys(true) },
+    { id: "forwards", label: "Show port forwards", run: () => openForwards() },
     ...THEMES.map(({ id, label }) => ({ id: `theme:${id}`, label: `Choose theme: ${label}`, run: () => chooseTheme(id) })),
   ];
 
@@ -115,6 +117,20 @@ export default function App() {
   // A tab next to the detail it opens from, which stays open.
   const openLogs = (target: LogTarget) => setShow({ view: logsView(target), title: `Logs: ${target.label}` });
   const openShell = (target: ShellTarget) => setShow({ view: shellView(target), title: `Shell: ${target.pod}` });
+  const openForwards = () => {
+    setSettings(false);
+    setKeys(false);
+    setShow({ view: FORWARDS_VIEW, title: "Port forwards" });
+  };
+  const forwardsOf = (context: string) => clusterSettings?.[context]?.forwards ?? [];
+  const forwarded = (context: string, forward: SavedForward, restore: boolean) => {
+    if (restore) changeCluster(context, { ...clusterSettings?.[context], forwards: [...forwardsOf(context), forward] });
+    openForwards();
+  };
+  const stopped = (context: string, forward: SavedForward) => {
+    const kept = forwardsOf(context).filter((saved) => !sameForward(saved, forward));
+    if (kept.length < forwardsOf(context).length) changeCluster(context, { ...clusterSettings?.[context], forwards: kept });
+  };
 
   // shortcut: a plain toggle stands in for the settings view until the workspace can open it as a tab.
   return (
@@ -177,8 +193,10 @@ export default function App() {
                           onOpen={openResource}
                           onLogs={openLogs}
                           onShell={openShell}
+                          onForwarded={forwarded}
                         />
                       );
+                    if (view === FORWARDS_VIEW) return <PortForwards settings={clusterSettings ?? {}} onStopped={stopped} />;
                     const logs = viewLogs(view);
                     if (logs) return <PodLogs {...logs} settings={clusterSettings?.[logs.context]?.logs} />;
                     const shell = viewShell(view);

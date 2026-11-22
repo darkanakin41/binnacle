@@ -14,6 +14,8 @@ type Props = {
   /** What the action does. */
   children: ReactNode;
   confirmLabel: string;
+  /** Primary for an action that destroys nothing, such as starting a port-forward. */
+  confirmVariant?: "primary" | "danger";
   /** The name the user must type before the action is allowed. */
   typeToConfirm?: string;
   busy?: boolean;
@@ -23,7 +25,7 @@ type Props = {
 };
 
 export function ConfirmDialog(props: Props) {
-  const { open, title, where, env, prod, children, confirmLabel, typeToConfirm, busy, error, onConfirm, onCancel } =
+  const { open, title, where, env, prod, children, confirmLabel, confirmVariant = "danger", typeToConfirm, busy, error, onConfirm, onCancel } =
     props;
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -89,7 +91,7 @@ export function ConfirmDialog(props: Props) {
           <Button ref={cancel} variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
-          <Button ref={confirm} type="submit" variant="danger" disabled={!allowed} loading={busy}>
+          <Button ref={confirm} type="submit" variant={confirmVariant} disabled={!allowed} loading={busy}>
             {confirmLabel}
           </Button>
         </div>
