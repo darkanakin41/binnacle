@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::health::{Health, evaluate};
-use crate::provenance::{self, Metadata, Provenance, Rule};
+use crate::provenance::{self, Confidence, Metadata, Provenance, Rule};
 use crate::secrets::{is_secret, masked};
 use crate::store::Column;
 use crate::watch::table_request;
@@ -28,6 +28,21 @@ pub struct Detail {
     pub children: Option<Vec<Child>>,
     /// When a CronJob runs next, RFC 3339; None for the other kinds, a suspended CronJob or a schedule it cannot read.
     pub next_run: Option<String>,
+    /// The Argo CD Application that deployed the object, with medium or high confidence; None when the user cannot
+    /// read it, or Argo CD did not deploy the object.
+    pub argo_application: Option<ArgoApplication>,
+}
+
+/// An Argo CD Application and its sync policy, which says whether Argo CD reverts a change made on the cluster.
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArgoApplication {
+    pub namespace: String,
+    pub name: String,
+    /// Syncs when Git changes.
+    pub automated: bool,
+    /// Also syncs when the cluster drifts from Git, so it reverts a change made on the cluster.
+    pub self_heal: bool,
 }
 
 /// A pod on a Node, or a Job of a CronJob, as its list row shows it.
@@ -80,6 +95,16 @@ pub async fn read(
     }
     let metadata = Metadata::deserialize(&object["metadata"]).unwrap_or_default();
     let provenance = provenance::evaluate(&metadata.facts(), rules);
+    let argo_application = match &provenance.deployed_by {
+        Some(owner)
+            if owner.kind == "Argo CD"
+                && owner.confidence != Confidence::Low
+                && !owner.name.is_empty() =>
+        {
+            argo_application(client, &owner.name).await
+        }
+        _ => None,
+    };
     let object = masked(kind, shown(object));
     let uid = object["metadata"]["uid"]
         .as_str()
@@ -132,6 +157,43 @@ pub async fn read(
         events,
         children,
         next_run,
+        argo_application,
+    })
+}
+
+/// The Argo CD Application `app`, as the tracking id names it; None when the user cannot read it or it does not exist.
+pub async fn argo_application(client: &Client, app: &str) -> Option<ArgoApplication> {
+    let resource = ApiResource {
+        group: "argoproj.io".into(),
+        version: "v1alpha1".into(),
+        api_version: "argoproj.io/v1alpha1".into(),
+        kind: "Application".into(),
+        plural: "applications".into(),
+    };
+    // The tracking id names an Application outside the Argo CD namespace `<namespace>_<name>`, and a name holds no `_`.
+    let (api, name) = match app.split_once('_') {
+        Some((namespace, name)) => (
+            Api::namespaced_with(client.clone(), namespace, &resource),
+            name,
+        ),
+        None => (
+            Api::<DynamicObject>::all_with(client.clone(), &resource),
+            app,
+        ),
+    };
+    let list = api
+        .list(&ListParams::default().fields(&format!("metadata.name={name}")))
+        .await
+        .ok()?;
+    let found = list.items.into_iter().next()?;
+    let automated = &found.data["spec"]["syncPolicy"]["automated"];
+    // Argo CD 3 can keep the automated block and turn it off with `enabled: false`.
+    let automated = automated.is_object() && automated["enabled"] != false;
+    Some(ArgoApplication {
+        namespace: found.metadata.namespace.unwrap_or_default(),
+        name: name.into(),
+        automated,
+        self_heal: automated && found.data["spec"]["syncPolicy"]["automated"]["selfHeal"] == true,
     })
 }
 

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
-import { provenanceRows, type Provenance } from "../../../provenance";
+import { provenanceRows, type ArgoApplication, type Provenance } from "../../../provenance";
 import type { SecretAccess } from "../../../secrets";
 import type { Health } from "../../../table";
 import type { Edit } from "../YamlView/YamlView";
@@ -21,7 +21,8 @@ export type ObjectEvent = { type: string; reason: string; message: string; count
 export type Child = { namespace: string; name: string; created: string; status: string; health: Health };
 /**
  * As `resource_detail` returns it; `events` and `children` are null when the user may not list them. `children` holds
- * the pods of a Node or the jobs of a CronJob, `nextRun` when a CronJob runs next (RFC 3339).
+ * the pods of a Node or the jobs of a CronJob, `nextRun` when a CronJob runs next (RFC 3339). `argoApplication` is null
+ * unless Argo CD deployed the object and the user can read its Application.
  */
 export type Detail = {
   object: KubeObject;
@@ -30,6 +31,7 @@ export type Detail = {
   events: ObjectEvent[] | null;
   children: Child[] | null;
   nextRun: string | null;
+  argoApplication: ArgoApplication | null;
 };
 
 type Props = {

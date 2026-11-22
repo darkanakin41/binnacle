@@ -8,7 +8,7 @@ import { ResourceDetail, type Detail } from "./ResourceDetail";
 // error states, and no hover of its own.
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const OK = { status: "ok", problem: false } as const;
-const EXTRA = { health: OK, children: [], nextRun: null, provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
+const EXTRA = { health: OK, children: [], nextRun: null, argoApplication: null, provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
 
 const POD: Detail = {
   object: {
