@@ -3,7 +3,7 @@ import { forceLinting, lintGutter, linter } from "@codemirror/lint";
 import { MergeView } from "@codemirror/merge";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { parse } from "yaml";
 import { Button } from "../../atoms/Button/Button";
 import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
@@ -16,7 +16,10 @@ import { problems, type OpenApi } from "./schema";
 export type Edit = {
   /** The OpenAPI v3 document that holds the schema of the kind. */
   schema: () => Promise<unknown>;
-  /** Replaces the object with the edited one; a dry run only checks it. "conflict" means it changed since the read. */
+  /**
+   * Replaces the object with the edited one; a dry run only checks it. "conflict" means it changed since the read,
+   * "cancelled" that the user declined the confirm of a managed object.
+   */
   save: (object: unknown, dryRun: boolean) => Promise<void>;
   /** Reads the live object again. */
   reload: () => void;
@@ -24,6 +27,8 @@ export type Edit = {
   denied?: Denial | null;
   /** For a Secret: the diff masks every value and reveals the live value of a changed key on request. */
   secret?: SecretAccess;
+  /** Warns that what manages the object overwrites the change; Apply then asks for a confirm. */
+  guard?: ReactNode;
 };
 
 type Review = { text: string; object: unknown; live: string; edited: string; changed: string[] };
@@ -138,7 +143,7 @@ export function YamlEdit({ text, label, edit, onClose }: Props) {
     setApplying(true);
     edit.save(review!.object, false).then(onClose, (refusal: Refusal) => {
       setApplying(false);
-      setCheck({ state: "refused", refusal });
+      if (refusal.kind !== "cancelled") setCheck({ state: "refused", refusal });
     });
   };
 
@@ -157,7 +162,7 @@ export function YamlEdit({ text, label, edit, onClose }: Props) {
               Back to edit
             </Button>
             <Button size="sm" variant="primary" disabled={check?.state !== "passed"} loading={applying} onClick={apply}>
-              Apply
+              {edit.guard ? "Apply anyway..." : "Apply"}
             </Button>
             <Outcome check={check} onReload={edit.reload} />
           </>
@@ -175,6 +180,7 @@ export function YamlEdit({ text, label, edit, onClose }: Props) {
           </>
         )}
       </div>
+      {edit.guard}
       {review && edit.secret && review.changed.length > 0 && <ChangedValues keys={review.changed} live={parse(text)} edited={(review.object ?? {}) as SecretObject} access={edit.secret} />}
       {review && (
         <div className="yaml-sides" aria-hidden="true">

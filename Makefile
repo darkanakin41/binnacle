@@ -54,9 +54,9 @@ it: dev-image cluster ## Run the Rust integration tests against the k3d cluster
 # through the Docker host gateway, a name the server certificate lacks, so TLS checks the name localhost instead.
 # The kubectl inside the k3d node installs the test CRD, the unhealthy pod, the pod to delete, the objects of the kind
 # details, the logging pods, the deployment to edit, the pod to open shells in, the service to forward, an object as
-# Helm labels it and the Secret to reveal, with the cluster's own admin credentials. The Job is created from the
-# CronJob, so the CronJob owns it. The read-only user gets a kubeconfig of its own: the e2e one with its token in place
-# of the admin certificate, and its names suffixed with -readonly.
+# Helm labels it, the Secret to reveal and a Secret an ExternalSecret owns, with the cluster's own admin credentials.
+# The Job is created from the CronJob, so the CronJob owns it. The read-only user gets a kubeconfig of its own: the
+# e2e one with its token in place of the admin certificate, and its names suffixed with -readonly.
 # Plain cargo builds the app: tauri-cli starts an inotify watcher, which fails on runners whose inotify instances run out.
 e2e: dev-image cluster ## Run the end-to-end tests on the built app against the k3d cluster
 	@mkdir -p node_modules $(dir $(E2E_KUBECONFIG))
@@ -81,6 +81,12 @@ e2e: dev-image cluster ## Run the end-to-end tests on the built app against the 
 	docker exec k3d-$(CLUSTER)-server-0 kubectl rollout status deploy/e2e-forward --timeout=180s
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/provenance.yaml
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/secret.yaml
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/external-secret-crd.yaml
+	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established crd/externalsecrets.external-secrets.io
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/managed-secret.yaml
+	uid=$$(docker exec k3d-$(CLUSTER)-server-0 kubectl get externalsecret e2e-eso-db -o jsonpath='{.metadata.uid}') \
+		&& docker exec k3d-$(CLUSTER)-server-0 kubectl patch secret e2e-eso-db --type merge -p \
+		'{"metadata":{"ownerReferences":[{"apiVersion":"external-secrets.io/v1","kind":"ExternalSecret","name":"e2e-eso-db","uid":"'$$uid'","controller":true}]}}'
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/readonly-user.yaml
 	(umask 077 && token=$$(docker exec k3d-$(CLUSTER)-server-0 kubectl create token binnacle-e2e-readonly --duration=2h) \
 		&& grep -v client-key-data $(E2E_KUBECONFIG) \

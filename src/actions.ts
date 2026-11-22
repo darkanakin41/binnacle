@@ -19,8 +19,8 @@ export function objectActions(group: string, kind: string, object: KubeObject): 
   return actions;
 }
 
-/** How the app confirms `action`; `replicas` is the count a scale asks for. */
-export function actionCheck(action: ObjectAction, kind: string, replicas: number, environment: Environment, safety?: Safety): Confirmation {
+/** How the app confirms `action`; `replicas` is the count a scale asks for, `managed` whether a controller resets it. */
+export function actionCheck(action: ObjectAction, kind: string, replicas: number, environment: Environment, safety?: Safety, managed = false): Confirmation {
   switch (action) {
     case "restart":
       return confirmation("restart", "object", environment, safety);
@@ -31,6 +31,7 @@ export function actionCheck(action: ObjectAction, kind: string, replicas: number
       return kind === "Namespace" ? confirmation("delete-namespace", "cluster", environment, safety) : confirmation("delete", "object", environment, safety);
     case "scale":
       if (replicas === 0) return confirmation("scale-to-zero", "object", environment, safety);
+      if (managed) return confirmation("apply-managed", "object", environment, safety);
   }
   // Scaling up or uncordoning destroys nothing: a plain confirm, in production too, and still none in read-only mode.
   const plain = confirmation("restart", "object", environment, safety);

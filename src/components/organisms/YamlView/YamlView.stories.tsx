@@ -2,6 +2,8 @@ import { EditorView } from "@codemirror/view";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, spyOn, userEvent, waitFor } from "storybook/test";
 import { denial } from "../../../access";
+import { editGuard } from "../../../provenance";
+import { EditGuard } from "../../molecules/EditGuard/EditGuard";
 import { YamlView } from "./YamlView";
 
 // A large pod: 40 containers with 25 variables each, about 3,000 lines of YAML.
@@ -196,5 +198,33 @@ export const Conflict: Story = {
     await expect(canvas.getByRole("button", { name: "Apply" })).toBeDisabled();
     await userEvent.click(canvas.getByRole("button", { name: "Reload" }));
     await expect(args.edit!.reload).toHaveBeenCalled();
+  },
+};
+
+const GUARD = editGuard(
+  DEPLOYMENT,
+  { managedBy: null, deployedBy: { kind: "Argo CD", name: "web", confidence: "med", source: "annotation argocd.argoproj.io/tracking-id" }, lastWrittenBy: null },
+  { namespace: "argocd", name: "web", automated: true, selfHeal: true },
+)!;
+
+/** The confirm of a managed object, which ResourceView shows, declined: the review stays, with nothing refused. */
+export const EditManaged: Story = {
+  args: {
+    ...editArgs,
+    edit: {
+      ...edit(fn((_object: unknown, dryRun: boolean) => (dryRun ? Promise.resolve() : Promise.reject({ kind: "cancelled", message: "" })))),
+      guard: <EditGuard guard={GUARD} onOpen={fn()} />,
+    },
+  },
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    await expect(canvas.getByRole("note")).toHaveTextContent("This Deployment is deployed by Argo CD app web");
+    change(canvasElement, "replicas: 1", "replicas: 2");
+    await userEvent.click(canvas.getByRole("button", { name: "Review changes" }));
+    await expect(await canvas.findByText("Server dry run passed.")).toBeVisible();
+    await expect(canvas.getByRole("note")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Apply anyway..." }));
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Apply anyway..." })).toBeEnabled());
+    await expect(canvas.queryByRole("alert")).toBeNull();
   },
 };

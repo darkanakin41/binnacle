@@ -26,6 +26,12 @@ test("each action follows the policy of its kind of risk", () => {
   expect(actionCheck("delete", "ConfigMap", 0, "none")).toEqual({ allowed: true });
 });
 
+test("scaling a managed object up is an apply over it", () => {
+  expect(actionCheck("scale", "Deployment", 3, "production", {}, true)).toEqual({ allowed: true, type: "object" });
+  expect(actionCheck("scale", "Deployment", 3, "development", { checks: { "apply-managed": "type" } }, true)).toEqual({ allowed: true, type: "object" });
+  expect(actionCheck("restart", "Deployment", 0, "development", {}, true)).toEqual({ allowed: true });
+});
+
 test("read-only mode refuses every action, the plain ones too", () => {
   for (const action of ["scale", "restart", "cordon", "uncordon", "drain", "delete"] as const)
     expect(actionCheck(action, "Node", 2, "development", { readOnly: true }).allowed).toBe(false);

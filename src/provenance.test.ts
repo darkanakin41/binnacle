@@ -1,0 +1,60 @@
+import { expect, test } from "vitest";
+import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
+import { editGuard, type Confidence, type Owner, type Provenance } from "./provenance";
+
+const secret: KubeObject = {
+  apiVersion: "v1",
+  kind: "Secret",
+  metadata: {
+    name: "db",
+    namespace: "apps",
+    ownerReferences: [{ apiVersion: "external-secrets.io/v1", kind: "ExternalSecret", name: "db", controller: true }],
+    labels: { "helm.toolkit.fluxcd.io/name": "web", "helm.toolkit.fluxcd.io/namespace": "flux-system" },
+  },
+};
+const owner = (kind: string, name: string, confidence: Confidence = "med"): Owner => ({ kind, name, confidence, source: "test" });
+const provenance = (managedBy: Owner | null, deployedBy: Owner | null = null): Provenance => ({ managedBy, deployedBy, lastWrittenBy: null });
+
+test("a controller wins over the deploying layer and links to its object", () => {
+  const guard = editGuard(secret, provenance(owner("ExternalSecret", "db", "high"), owner("Argo CD", "web")), null);
+  expect(guard).toEqual({
+    headline: "This Secret is managed by ExternalSecret db",
+    text: "ExternalSecret db reconciles it and overwrites this change at its next sync. Change the ExternalSecret to keep it.",
+    link: { label: "Edit the ExternalSecret instead", ref: { group: "external-secrets.io", kind: "ExternalSecret", namespace: "apps", name: "db" } },
+  });
+});
+
+test("a controller a label names, without an owner reference, has no link", () => {
+  const guard = editGuard({ ...secret, metadata: { name: "db" } }, provenance(owner("ExternalSecret", "")), null);
+  expect(guard?.headline).toBe("This Secret is managed by ExternalSecret");
+  expect(guard?.link).toBeUndefined();
+});
+
+test("low confidence on both layers warns of nothing", () => {
+  expect(editGuard(secret, provenance(owner("ExternalSecret", "db", "low"), owner("Argo CD", "web", "low")), null)).toBeNull();
+  expect(editGuard(secret, provenance(null), null)).toBeNull();
+});
+
+test("Argo CD says what its sync policy does, or what it may do when the Application is unreadable", () => {
+  const argo = (automated: boolean, selfHeal: boolean) => editGuard(secret, provenance(null, owner("Argo CD", "web")), { namespace: "argocd", name: "web", automated, selfHeal });
+  expect(argo(true, true)?.text).toBe("Self-heal is on, so Argo CD reverts this change at once. Change it in Git to keep it.");
+  expect(argo(true, false)?.text).toMatch(/^Auto-sync is on without self-heal/);
+  expect(argo(false, false)?.text).toMatch(/^Auto-sync is off/);
+  expect(argo(true, true)?.link).toEqual({ label: "Open the Application instead", ref: { group: "argoproj.io", kind: "Application", namespace: "argocd", name: "web" } });
+
+  const unknown = editGuard(secret, provenance(null, owner("Argo CD", "web")), null);
+  expect(unknown?.headline).toBe("This Secret is deployed by Argo CD app web");
+  expect(unknown?.text).toMatch(/^Argo CD may revert/);
+  expect(unknown?.link).toBeUndefined();
+});
+
+test("Flux links to the HelmRelease its labels name; Helm and custom rules have no link", () => {
+  const flux = editGuard(secret, provenance(null, owner("Flux HelmRelease", "web")), null);
+  expect(flux?.link).toEqual({ label: "Edit the HelmRelease instead", ref: { group: "helm.toolkit.fluxcd.io", kind: "HelmRelease", namespace: "flux-system", name: "web" } });
+  expect(editGuard(secret, provenance(null, owner("Helm", "grafana")), null)).toEqual({
+    headline: "This Secret is deployed by Helm release grafana",
+    text: "The next helm upgrade of the release overwrites this change. Change the chart values to keep it.",
+  });
+  expect(editGuard(secret, provenance(null, owner("Helm", "")), null)?.headline).toBe("This Secret is deployed by Helm");
+  expect(editGuard(secret, provenance(null, owner("Pulumi", "stack")), null)?.text).toBe("Pulumi stack may overwrite this change the next time it deploys the Secret.");
+});

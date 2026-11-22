@@ -1,0 +1,19 @@
+.guard {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--pend);
+  border-radius: var(--r2);
+  background: var(--soft-pend);
+  font-size: var(--t12);
+}
+
+.guard p {
+  margin: var(--s1) 0 var(--s2);
+  color: var(--fg2);
+}
+
+.guard p:last-child {
+  margin-bottom: 0;
+}

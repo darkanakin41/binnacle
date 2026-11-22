@@ -56,3 +56,7 @@
   align-items: center;
   gap: var(--s2);
 }
+
+.yaml > .guard {
+  margin: 0 var(--s4) var(--s2);
+}

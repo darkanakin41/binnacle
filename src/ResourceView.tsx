@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ConnectError } from "./App";
 import { displayName, environmentOf, type ClusterSettings, type SavedForward } from "./clusters";
 import type { Resource } from "./Palette";
@@ -10,6 +10,7 @@ import { TAGS } from "./components/atoms/EnvTag/EnvTag";
 import { Input } from "./components/atoms/Input/Input";
 import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
+import { EditGuard } from "./components/molecules/EditGuard/EditGuard";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
 import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { containersOf, selectorOf } from "./logs";
@@ -17,6 +18,8 @@ import { PodLogs, type LogTarget } from "./PodLogs";
 import type { ShellTarget } from "./PodShell";
 import type { Edit } from "./components/organisms/YamlView/YamlView";
 import { secretTimeouts, type SecretAccess } from "./secrets";
+import { editGuard } from "./provenance";
+import { confirmation } from "./safety";
 
 const PREFIX = "resource:";
 
@@ -69,6 +72,8 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
   const [running, setRunning] = useState<{ action: ObjectAction; replicas: number; busy?: boolean; error?: string }>();
   const [done, setDone] = useState<{ action: ObjectAction; replicas: number }>();
   const [reads, setReads] = useState(0);
+  // The apply of a managed object waits on its confirm.
+  const [confirmingApply, setConfirmingApply] = useState<{ resolve: () => void; reject: (refusal: { kind: string; message: string }) => void }>();
 
   useEffect(() => {
     let current = true;
@@ -98,7 +103,12 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
   const denialOf = (action: ObjectAction) =>
     action === "delete" ? deleteDenied : action === "scale" ? scaleDenied : action === "drain" ? either(patchDenied, evictDenied) : patchDenied;
   const reasonId = useId();
-  const check = running && actionCheck(running.action, kind, running.replicas, environment, settings?.safety);
+  const guard = useMemo(() => detail && editGuard(detail.object, detail.provenance, detail.argoApplication), [detail]);
+  const check = running && actionCheck(running.action, kind, running.replicas, environment, settings?.safety, !!guard);
+  const applyCheck = confirmation("apply-managed", "object", environment, settings?.safety);
+  // The parent passes a new onOpen on each render; a new edit would load the schema again.
+  const open = useRef(onOpen);
+  open.current = onOpen;
   const what = kind.toLowerCase();
 
   const readOnly = settings?.safety?.readOnly;
@@ -135,15 +145,19 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
         : {
             secret,
             schema: () => invoke("resource_schema", { context, group, kind }),
-            save: (object, dryRun) =>
+            save: (object, dryRun) => {
               // Read again after an apply, so the health and the related objects follow the change too.
-              invoke<void>("apply_resource", { context, group, kind, namespace, name, object, dryRun }).then(() => {
-                if (!dryRun) setReads((count) => count + 1);
-              }),
+              const apply = () =>
+                invoke<void>("apply_resource", { context, group, kind, namespace, name, object, dryRun }).then(() => {
+                  if (!dryRun) setReads((count) => count + 1);
+                });
+              return dryRun || !guard ? apply() : new Promise<void>((resolve, reject) => setConfirmingApply({ resolve, reject })).then(apply);
+            },
             reload: () => setReads((count) => count + 1),
             denied: editDenied,
+            guard: guard && <EditGuard guard={guard} onOpen={(ref) => open.current({ context, ...ref })} />,
           },
-    [readOnly, editDenied, secret, context, group, kind, namespace, name],
+    [readOnly, editDenied, secret, context, group, kind, namespace, name, guard],
   );
 
   const openForward = () => {
@@ -327,6 +341,12 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
                 />
               </label>
               {running.replicas === 0 && " Scaling to 0 stops every pod."}
+              {guard && (
+                <>
+                  <br />
+                  <strong>{guard.headline}.</strong> {guard.text}
+                </>
+              )}
             </>
           ) : running.action === "delete" ? (
             kind === "Pod" ? (
@@ -337,6 +357,31 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
           ) : (
             EFFECTS[running.action]
           )}
+        </ConfirmDialog>
+      )}
+      {confirmingApply && applyCheck.allowed && guard && (
+        <ConfirmDialog
+          open
+          title={`Apply to a managed ${what}?`}
+          where={
+            <span>
+              {kind} <span className="mono">{name}</span> {namespace && <>in <b>{namespace}</b> </>}on <b>{cluster}</b>
+            </span>
+          }
+          env={TAGS[environment]}
+          prod={environment === "production"}
+          confirmLabel="Apply anyway"
+          typeToConfirm={applyCheck.type && name}
+          onConfirm={() => {
+            confirmingApply.resolve();
+            setConfirmingApply(undefined);
+          }}
+          onCancel={() => {
+            confirmingApply.reject({ kind: "cancelled", message: "" });
+            setConfirmingApply(undefined);
+          }}
+        >
+          <strong>{guard.headline}.</strong> {guard.text}
         </ConfirmDialog>
       )}
     </>
