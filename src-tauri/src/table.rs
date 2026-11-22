@@ -39,15 +39,25 @@ impl TableViews {
             .is_some()
     }
 
-    /// Applies an update of the view's watch, and sends a failure to the webview. Returns false once the view is closed.
+    /// Applies an update of the view's watch, and sends an outage, its end or an error to the webview. Returns false
+    /// once the view is closed.
     fn apply(&self, view: u32, update: Update) -> bool {
         let mut views = self.views.lock().unwrap();
         let Some(view) = views.get_mut(&view) else {
             return false;
         };
+        let notice = match &update {
+            Update::Failed(outage) => Some(serde_json::json!({ "outage": outage })),
+            Update::Live => Some(serde_json::json!({ "live": true })),
+            _ => None,
+        };
         if let Err(error) = view.store.apply_update(update) {
-            let json = serde_json::json!({ "error": error }).to_string();
-            let _ = view.updates.send(json.into());
+            let _ = view
+                .updates
+                .send(serde_json::json!({ "error": error }).to_string().into());
+        }
+        if let Some(notice) = notice {
+            let _ = view.updates.send(notice.to_string().into());
         }
         true
     }

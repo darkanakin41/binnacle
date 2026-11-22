@@ -1,10 +1,14 @@
 //! Integration tests of the watch manager against the k3d cluster; see tests/auth.rs for how `make it` runs them.
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use binnacle_kube::store::{Entry, Sent, TableStore};
-use binnacle_kube::{Kubeconfig, Subscription, Update, WatchManager, WatchSettings, client};
+use binnacle_kube::{
+    Kubeconfig, Outage, Subscription, Update, WatchManager, WatchSettings, client,
+};
+use futures::FutureExt;
 use k8s_openapi::api::core::v1::{ConfigMap, Event, Namespace};
 use kube::api::{Api, DeleteParams, PostParams};
 use kube::core::{ApiResource, WatchEvent};
@@ -180,11 +184,13 @@ async fn watches_start_and_stop_with_subscriptions() {
     delete_namespace(&namespace).await;
 }
 
-/// A TCP proxy to the API server whose open connections the test can cut.
+/// A TCP proxy to the API server whose open connections the test can cut. While `down`, it closes every new connection
+/// at once, like a cluster that is gone.
 struct Proxy {
     port: u16,
     cut: Arc<Notify>,
     connections: Arc<AtomicUsize>,
+    down: Arc<AtomicBool>,
 }
 
 async fn proxy(upstream: String) -> Proxy {
@@ -192,10 +198,14 @@ async fn proxy(upstream: String) -> Proxy {
     let port = listener.local_addr().unwrap().port();
     let cut = Arc::new(Notify::new());
     let connections = Arc::new(AtomicUsize::new(0));
-    let (accept_cut, accepted) = (cut.clone(), connections.clone());
+    let down = Arc::new(AtomicBool::new(false));
+    let (accept_cut, accepted, refused) = (cut.clone(), connections.clone(), down.clone());
     tokio::spawn(async move {
         loop {
             let (mut inbound, _) = listener.accept().await.unwrap();
+            if refused.load(Ordering::SeqCst) {
+                continue;
+            }
             accepted.fetch_add(1, Ordering::SeqCst);
             let mut outbound = TcpStream::connect(&upstream).await.unwrap();
             let cut = accept_cut.clone();
@@ -211,7 +221,19 @@ async fn proxy(upstream: String) -> Proxy {
         port,
         cut,
         connections,
+        down,
     }
+}
+
+/// The k3d kubeconfig and context, through a proxy of their own.
+async fn proxied() -> (Kubeconfig, String, Proxy) {
+    let (mut kubeconfig, context) = k3d();
+    let cluster = kubeconfig.clusters[0].cluster.as_mut().unwrap();
+    let server = cluster.server.take().unwrap();
+    let proxy = proxy(server.trim_start_matches("https://").to_owned()).await;
+    // The API server certificate names 127.0.0.1 whatever the port.
+    cluster.server = Some(format!("https://127.0.0.1:{}", proxy.port));
+    (kubeconfig, context, proxy)
 }
 
 #[tokio::test]
@@ -219,13 +241,7 @@ async fn proxy(upstream: String) -> Proxy {
 async fn reconnect_resumes_the_watch_without_listing_again() {
     let namespace = unique("binnacle-it-reconnect");
     let config_maps = namespace_with_config_maps(&namespace, 1).await;
-    let (mut kubeconfig, context) = k3d();
-    let cluster = kubeconfig.clusters[0].cluster.as_mut().unwrap();
-    let server = cluster.server.take().unwrap();
-    let upstream = server.trim_start_matches("https://").to_owned();
-    let proxy = proxy(upstream.clone()).await;
-    // The API server certificate names 127.0.0.1 whatever the port.
-    cluster.server = Some(format!("https://127.0.0.1:{}", proxy.port));
+    let (kubeconfig, context, proxy) = proxied().await;
     let manager = manager(kubeconfig);
     let kind = config_maps_kind(&manager, &context).await;
 
@@ -334,4 +350,148 @@ async fn event_churn_keeps_the_rows_within_the_cap() {
 
     drop((view, joined));
     delete_namespace(&namespace).await;
+}
+
+fn outage(update: Update) -> Outage {
+    match update {
+        Update::Failed(outage) => outage,
+        other => panic!("expected an outage, got {other:?}"),
+    }
+}
+
+/// The cluster goes away under a view: the rows stay, the view hears when the watch tries again, and the watch
+/// resumes once the cluster is back. The fault is a proxy that closes every connection rather than `k3d cluster stop`:
+/// the tests run in a container without the Docker socket, and stopping the cluster would fail the tests running beside.
+#[tokio::test]
+#[ignore = "needs the k3d cluster; run make it"]
+async fn a_watch_keeps_its_rows_through_an_outage_and_resumes_after_it() {
+    let namespace = unique("binnacle-it-outage");
+    let config_maps = namespace_with_config_maps(&namespace, 1).await;
+    let outcome = AssertUnwindSafe(through_an_outage(&namespace, &config_maps))
+        .catch_unwind()
+        .await;
+    delete_namespace(&namespace).await;
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+async fn through_an_outage(namespace: &str, config_maps: &Api<ConfigMap>) {
+    let (kubeconfig, context, proxy) = proxied().await;
+    let manager = manager(kubeconfig);
+    let kind = config_maps_kind(&manager, &context).await;
+    let mut view = manager
+        .subscribe(&context, &kind, Some(namespace))
+        .await
+        .unwrap();
+    read_list(&mut view, 2).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    proxy.down.store(true, Ordering::SeqCst);
+    proxy.cut.notify_waiters();
+    let first = outage(next(&mut view).await);
+    assert_eq!(first.attempt, 1);
+    assert!(first.retry_at > first.since, "{first:?}");
+
+    // A view that opens during the outage gets the rows as of the cut, then the outage.
+    let mut late = manager
+        .subscribe(&context, &kind, Some(namespace))
+        .await
+        .unwrap();
+    assert_eq!(read_list(&mut late, 2).await, 1);
+    assert_eq!(outage(next(&mut late).await).since, first.since);
+
+    create_config_map(config_maps, "during-outage").await;
+    // The third failure waits 4 s, which a retry cuts short.
+    while outage(next(&mut view).await).attempt < 3 {}
+    proxy.down.store(false, Ordering::SeqCst);
+    let asked = Instant::now();
+    manager.retry(&context);
+    for subscription in [&mut view, &mut late] {
+        loop {
+            match next(subscription).await {
+                Update::Failed(_) => continue,
+                Update::Live => break,
+                other => panic!("expected the watch back, got {other:?}"),
+            }
+        }
+        match next(subscription).await {
+            Update::Event(WatchEvent::Added(table)) => assert_eq!(name_of(&table), "during-outage"),
+            other => panic!("expected the ConfigMap added during the outage, got {other:?}"),
+        }
+    }
+    assert!(
+        asked.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        asked.elapsed()
+    );
+}
+
+/// A cluster that accepts connections and never answers holds up none of the work on another cluster.
+#[tokio::test]
+#[ignore = "needs the k3d cluster; run make it"]
+async fn a_cluster_that_never_answers_does_not_hold_up_another() {
+    let namespace = unique("binnacle-it-hanging");
+    namespace_with_config_maps(&namespace, 0).await;
+    let outcome = AssertUnwindSafe(beside_a_hanging_cluster(&namespace))
+        .catch_unwind()
+        .await;
+    delete_namespace(&namespace).await;
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+async fn beside_a_hanging_cluster(namespace: &str) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let held = tokio::spawn(async move {
+        let mut held = Vec::new();
+        loop {
+            held.push(listener.accept().await.unwrap());
+        }
+    });
+    let (mut kubeconfig, context) = k3d();
+    let mut hanging = kubeconfig.clusters[0].clone();
+    hanging.name = "hanging".into();
+    hanging.cluster.as_mut().unwrap().server = Some(format!("https://127.0.0.1:{port}"));
+    let mut hanging_context = kubeconfig.contexts[0].clone();
+    hanging_context.name = "hanging".into();
+    hanging_context.context.as_mut().unwrap().cluster = "hanging".into();
+    kubeconfig.clusters.push(hanging);
+    kubeconfig.contexts.push(hanging_context);
+    let manager = manager(kubeconfig);
+
+    let discovery = tokio::spawn({
+        let manager = manager.clone();
+        async move { manager.kinds("hanging").await.map(|_| ()) }
+    });
+    let probe = tokio::spawn({
+        let manager = manager.clone();
+        async move {
+            binnacle_kube::snapshot::probe(&manager.client("hanging").await?)
+                .await
+                .map(|_| ())
+        }
+    });
+
+    let start = Instant::now();
+    let kind = config_maps_kind(&manager, &context).await;
+    let mut view = manager
+        .subscribe(&context, &kind, Some(namespace))
+        .await
+        .unwrap();
+    read_list(&mut view, 1).await;
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(
+        !discovery.is_finished() && !probe.is_finished(),
+        "the hanging cluster answered"
+    );
+    discovery.abort();
+    probe.abort();
+    held.abort();
 }

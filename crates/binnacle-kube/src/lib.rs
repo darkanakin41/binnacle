@@ -13,7 +13,7 @@ mod watch;
 
 pub use client::{ConnectError, ConnectionOverride, client};
 pub use kube::config::{Kubeconfig, KubeconfigError};
-pub use watch::{Kind, Subscription, Update, WatchManager, WatchSettings};
+pub use watch::{Kind, Outage, Subscription, Update, WatchManager, WatchSettings};
 
 /// A kubeconfig context, as listed on Home.
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -97,6 +97,53 @@ pub fn cluster_entries(sources: &[Source]) -> Vec<ClusterEntry> {
             }
         })
         .collect()
+}
+
+/// The command that signs the user of `context` in again, for the exec plugins whose login the app knows. For the
+/// others, connecting again runs the plugin again, which is how plugins such as kubelogin open the browser.
+/// shortcut: knows the AWS CLI with SSO and the GKE plugin only; add a plugin when its users ask for it.
+pub fn login_command(kubeconfig: &Kubeconfig, context: &str) -> Option<Vec<String>> {
+    let named = kubeconfig
+        .contexts
+        .iter()
+        .find(|named| named.name == context)?;
+    let user = named.context.as_ref()?.user.as_ref()?;
+    let exec = kubeconfig
+        .auth_infos
+        .iter()
+        .find(|named| &named.name == user)?
+        .auth_info
+        .as_ref()?
+        .exec
+        .as_ref()?;
+    let command = exec.command.as_deref()?;
+    let words = |all: &[&str]| all.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+    match std::path::Path::new(command).file_stem()?.to_str()? {
+        "aws" => {
+            let args = exec.args.as_deref().unwrap_or_default();
+            let profile = args
+                .iter()
+                .position(|arg| arg == "--profile")
+                .and_then(|at| args.get(at + 1))
+                .or_else(|| {
+                    exec.env
+                        .iter()
+                        .flatten()
+                        .find(|var| var.get("name").is_some_and(|name| name == "AWS_PROFILE"))?
+                        .get("value")
+                });
+            let mut login = words(&[command, "sso", "login"]);
+            login.extend(
+                profile
+                    .map(|profile| ["--profile".into(), profile.clone()])
+                    .into_iter()
+                    .flatten(),
+            );
+            Some(login)
+        }
+        "gke-gcloud-auth-plugin" => Some(words(&["gcloud", "auth", "login"])),
+        _ => None,
+    }
 }
 
 fn auth_method(user: &kube::config::AuthInfo) -> Option<String> {
@@ -188,6 +235,45 @@ contexts:
                 },
             ]
         );
+    }
+
+    #[test]
+    fn signs_in_again_with_the_login_command_of_a_known_exec_plugin() {
+        let kubeconfig = Kubeconfig::from_yaml(
+            r#"
+contexts:
+  - { name: eks, context: { cluster: c, user: sso } }
+  - { name: eks-env, context: { cluster: c, user: sso-env } }
+  - { name: gke, context: { cluster: c, user: gke } }
+  - { name: oidc, context: { cluster: c, user: oidc } }
+  - { name: cert, context: { cluster: c, user: cert } }
+users:
+  - name: sso
+    user: { exec: { apiVersion: client.authentication.k8s.io/v1, command: /usr/bin/aws, args: [eks, get-token, --profile, work] } }
+  - name: sso-env
+    user: { exec: { apiVersion: client.authentication.k8s.io/v1, command: aws, env: [{ name: AWS_PROFILE, value: lab }] } }
+  - name: gke
+    user: { exec: { apiVersion: client.authentication.k8s.io/v1, command: gke-gcloud-auth-plugin } }
+  - name: oidc
+    user: { exec: { apiVersion: client.authentication.k8s.io/v1, command: kubectl, args: [oidc-login, get-token] } }
+  - name: cert
+    user: { client-certificate-data: Y2VydA== }
+"#,
+        )
+        .unwrap();
+        let login = |context| login_command(&kubeconfig, context).map(|words| words.join(" "));
+        assert_eq!(
+            login("eks").as_deref(),
+            Some("/usr/bin/aws sso login --profile work")
+        );
+        assert_eq!(
+            login("eks-env").as_deref(),
+            Some("aws sso login --profile lab")
+        );
+        assert_eq!(login("gke").as_deref(), Some("gcloud auth login"));
+        assert_eq!(login("oidc"), None);
+        assert_eq!(login("cert"), None);
+        assert_eq!(login("missing"), None);
     }
 
     #[test]

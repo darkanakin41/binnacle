@@ -127,6 +127,46 @@ async fn probe_cluster(
     Ok(probe)
 }
 
+/// Has the failed watches of a context try again now.
+#[tauri::command]
+fn retry_cluster(watches: State<'_, WatchManager>, context: String) {
+    watches.retry(&context);
+}
+
+/// Signs the user of a context in again with the login command of its exec plugin, when the app knows it, then has
+/// the watches of the context try again, which runs the plugin again.
+#[tauri::command]
+async fn relogin(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+) -> Result<(), ConnectError> {
+    let kubeconfig = kubeconfig(&app).map_err(|message| ConnectError::Failed { message })?;
+    if let Some(login) = binnacle_kube::login_command(&kubeconfig, &context) {
+        let shown = login.join(" ");
+        // The login opens the browser itself and returns once the user signed in, so it may take minutes.
+        let output = tauri::async_runtime::spawn_blocking(move || {
+            std::process::Command::new(&login[0])
+                .args(&login[1..])
+                .stdin(std::process::Stdio::null())
+                .output()
+        })
+        .await??;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            return Err(ConnectError::Login {
+                message: if stderr.is_empty() {
+                    format!("{shown} exited with {}", output.status)
+                } else {
+                    stderr
+                },
+            });
+        }
+    }
+    watches.retry(&context);
+    Ok(())
+}
+
 /// Asks the user for a kubeconfig file and adds it to `kubeconfigs.json`; false when the user cancels. The app keeps
 /// the path only and never writes the file.
 #[tauri::command]
@@ -562,6 +602,8 @@ pub fn run() {
             list_clusters,
             connect_cluster,
             probe_cluster,
+            retry_cluster,
+            relogin,
             add_kubeconfig,
             load_favourites,
             save_favourites,

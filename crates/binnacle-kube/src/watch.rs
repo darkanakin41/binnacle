@@ -3,7 +3,7 @@
 //! Core events come with their whole object, which names the object they are about, and are capped.
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::TryStreamExt;
 use kube::config::{Kubeconfig, KubeconfigError};
@@ -12,7 +12,7 @@ use kube::core::{ApiResource, DynamicObject, Resource, WatchEvent};
 use kube::discovery::{Discovery, Scope};
 use kube::{Client, Error};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use crate::store::event_last_seen;
 use crate::{ConnectError, ConnectionOverride, client};
@@ -63,8 +63,22 @@ pub enum Update {
     Event(WatchEvent<Value>),
     /// The resourceVersion expired and the watch lists again: drop the rows, pages follow.
     Relisted,
-    /// The list or watch request failed; the watch retries with a growing delay.
-    Failed(ConnectError),
+    /// The list or watch request failed; the rows stay, and the watch retries with a growing delay.
+    Failed(Outage),
+    /// The watch reached the cluster again after a failure.
+    Live,
+}
+
+/// Why a watch is down, since when, and when it tries again; times in ms since the Unix epoch.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outage {
+    pub error: ConnectError,
+    /// The failures in a row, this one included.
+    pub attempt: u32,
+    /// When the first of those failures happened: the rows are as of then.
+    pub since: u64,
+    pub retry_at: u64,
 }
 
 /// A view's handle on a shared watch. Dropping it leaves the watch, which stops `linger` after the last view leaves;
@@ -90,6 +104,8 @@ struct Inner {
     clients: Mutex<HashMap<String, Client>>,
     kinds: Mutex<HashMap<String, Discovered>>,
     watches: Mutex<HashMap<Key, Watch>>,
+    /// Wakes the failed watches of a context before their delay is up.
+    retries: Mutex<HashMap<String, Arc<Notify>>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -116,6 +132,8 @@ struct Rows {
     /// Events only: the most rows kept, and the keys by when the row last happened, the oldest first.
     cap: Option<usize>,
     by_time: BTreeSet<(String, String)>,
+    /// Set while the watch is down, for the views that join meanwhile.
+    outage: Option<Outage>,
 }
 
 impl WatchManager {
@@ -132,6 +150,7 @@ impl WatchManager {
                 clients: Default::default(),
                 kinds: Default::default(),
                 watches: Default::default(),
+                retries: Default::default(),
             }),
         }
     }
@@ -226,6 +245,7 @@ impl WatchManager {
             namespace: namespace.map(Into::into),
         };
         let (sender, updates) = mpsc::unbounded_channel();
+        let retry = self.retry_signal(context);
         let mut watches = self.inner.watches.lock().unwrap();
         let watch = watches.entry(key.clone()).or_insert_with(|| {
             let events = resource.group.is_empty() && resource.kind == "Event";
@@ -238,7 +258,7 @@ impl WatchManager {
                 page_size: self.inner.settings.page_size,
                 include: if events { "Object" } else { "Metadata" },
             };
-            let task = tokio::spawn(run(client, path, query, rows.clone()));
+            let task = tokio::spawn(run(client, path, query, rows.clone(), retry));
             Watch {
                 views: 0,
                 leaves: 0,
@@ -258,6 +278,9 @@ impl WatchManager {
             });
             let _ = sender.send(Update::Page(snapshot));
         }
+        if let Some(outage) = &rows.outage {
+            let _ = sender.send(Update::Failed(outage.clone()));
+        }
         rows.subscribers.push(sender);
         drop(rows);
         Ok(Subscription {
@@ -265,6 +288,21 @@ impl WatchManager {
             manager: self.inner.clone(),
             key,
         })
+    }
+
+    /// Has the failed watches of `context` try again now rather than when their delay is up.
+    pub fn retry(&self, context: &str) {
+        self.retry_signal(context).notify_waiters();
+    }
+
+    fn retry_signal(&self, context: &str) -> Arc<Notify> {
+        self.inner
+            .retries
+            .lock()
+            .unwrap()
+            .entry(context.into())
+            .or_default()
+            .clone()
     }
 
     /// The watches open now, including the ones lingering after their last view left.
@@ -322,6 +360,18 @@ impl Rows {
     fn send(&mut self, update: Update) {
         self.subscribers
             .retain(|subscriber| subscriber.send(update.clone()).is_ok());
+    }
+
+    fn fail(&mut self, outage: Outage) {
+        self.outage = Some(outage.clone());
+        self.send(Update::Failed(outage));
+    }
+
+    /// A request reached the cluster, which ends an outage.
+    fn reached(&mut self) {
+        if self.outage.take().is_some() {
+            self.send(Update::Live);
+        }
     }
 
     fn upsert(&mut self, table: &mut Value) {
@@ -406,11 +456,26 @@ struct Query {
     include: &'static str,
 }
 
+fn now_ms() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+
 /// Lists once, then watches from the last resourceVersion until aborted. It lists again only when that version
-/// expired.
-async fn run(client: Client, path: String, query: Query, rows: Arc<Mutex<Rows>>) {
+/// expired. After a failure it waits a growing delay, or until `retry` wakes it.
+async fn run(
+    client: Client,
+    path: String,
+    query: Query,
+    rows: Arc<Mutex<Rows>>,
+    retry: Arc<Notify>,
+) {
     let mut version: Option<String> = None;
     let mut retry_delay = Duration::from_secs(1);
+    let mut failures: Option<(u32, u64)> = None;
     loop {
         let result = match version.as_mut() {
             None => list(&client, &path, query, &rows).await.map(|listed| {
@@ -419,11 +484,25 @@ async fn run(client: Client, path: String, query: Query, rows: Arc<Mutex<Rows>>)
             Some(current) => watch(&client, &path, query.include, current, &rows).await,
         };
         match result {
-            Ok(()) => retry_delay = Duration::from_secs(1),
+            Ok(()) => {
+                retry_delay = Duration::from_secs(1);
+                failures = None;
+            }
             Err(error) if expired(&error) => version = None,
             Err(error) => {
-                rows.lock().unwrap().send(Update::Failed(error.into()));
-                tokio::time::sleep(retry_delay).await;
+                let (attempt, since) = failures.get_or_insert((0, now_ms()));
+                *attempt += 1;
+                let outage = Outage {
+                    error: error.into(),
+                    attempt: *attempt,
+                    since: *since,
+                    retry_at: now_ms() + retry_delay.as_millis() as u64,
+                };
+                rows.lock().unwrap().fail(outage);
+                tokio::select! {
+                    _ = tokio::time::sleep(retry_delay) => {}
+                    _ = retry.notified() => {}
+                }
                 retry_delay = (retry_delay * 2).min(MAX_RETRY_DELAY);
             }
         }
@@ -445,6 +524,7 @@ async fn list(
         let mut page: Value = client.request(table_request(&uri)).await?;
         let mut rows = rows.lock().unwrap();
         if first {
+            rows.reached();
             if rows.columns.is_some() {
                 rows.clear();
                 rows.send(Update::Relisted);
@@ -482,6 +562,7 @@ async fn watch(
         "{path}?watch=true&allowWatchBookmarks=true&includeObject={include}&timeoutSeconds={WATCH_TIMEOUT_SECONDS}&resourceVersion={version}"
     );
     let events = client.request_events::<Value>(table_request(&uri)).await?;
+    rows.lock().unwrap().reached();
     let mut events = std::pin::pin!(events);
     while let Ok(Some(event)) = events.try_next().await {
         // One lock per event, so a view that joins meanwhile sees the rows either before or after it.

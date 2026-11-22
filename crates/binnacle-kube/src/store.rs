@@ -338,7 +338,8 @@ impl TableStore {
                 self.apply_event(serde_json::from_value(serde_json::to_value(event)?)?)
             }
             Update::Relisted => self.clear(),
-            Update::Failed(error) => return Err(error),
+            // The view tells the webview itself; the rows stay as they are.
+            Update::Failed(_) | Update::Live => {}
         }
         Ok(())
     }
@@ -1113,13 +1114,6 @@ mod tests {
 
         store.apply_update(Update::Relisted).unwrap();
         assert_eq!((names(&store).len(), store.columns.len()), (0, 1));
-        let failed = ConnectError::Failed {
-            message: "forbidden".into(),
-        };
-        assert_eq!(
-            store.apply_update(Update::Failed(failed.clone())),
-            Err(failed)
-        );
     }
 
     #[test]
