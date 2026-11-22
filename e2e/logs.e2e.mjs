@@ -69,8 +69,9 @@ test("follows the logs of a deployment's two pods, and searches them", async () 
     10_000,
     "only the lines with needle",
   );
-  const marks = await driver.findElements(By.css(`${LOG} .logv-text mark`));
-  assert.ok(marks.length > 0 && (await marks[0].getText()) === "needle");
+  // Read in one script: new lines re-render the list, so an element reference can go stale.
+  const marks = await driver.executeScript(`return [...document.querySelectorAll('${LOG} .logv-text mark')].map((mark) => mark.textContent)`);
+  assert.ok(marks.length > 0 && marks[0] === "needle", String(marks));
   assert.match(await driver.findElement(By.css(`${LOG} .logv-count`)).getText(), /^\d+ lines?$/);
   await resetLayout();
 });
