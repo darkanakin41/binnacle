@@ -8,6 +8,7 @@ mod eso;
 pub mod forward;
 pub mod health;
 pub mod logs;
+pub mod metrics;
 pub mod provenance;
 mod schedule;
 pub mod search;

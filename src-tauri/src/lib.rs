@@ -290,6 +290,25 @@ async fn resource_detail(
     binnacle_kube::detail::read(&client, &served, &namespace, &name, &rules).await
 }
 
+/// The current CPU and memory use of the node `name`, or of the pod `name` in `namespace` on `node`, for its Metrics
+/// tab, which asks again for each sample.
+#[tauri::command]
+async fn resource_metrics(
+    watches: State<'_, WatchManager>,
+    context: String,
+    kind: String,
+    namespace: String,
+    name: String,
+    node: String,
+) -> Result<binnacle_kube::metrics::Metrics, ConnectError> {
+    let client = watches.client(&context).await?;
+    if kind == "Node" {
+        binnacle_kube::metrics::node(&client, &name).await
+    } else {
+        binnacle_kube::metrics::pod(&client, &namespace, &name, &node).await
+    }
+}
+
 /// The built-in provenance rules, in the order they run after the custom ones, for Settings > Clusters.
 #[tauri::command]
 fn built_in_provenance_rules() -> Vec<Rule> {
@@ -715,6 +734,7 @@ pub fn run() {
             access::can_i,
             search_resources,
             resource_detail,
+            resource_metrics,
             built_in_provenance_rules,
             delete_resource,
             apply_resource,

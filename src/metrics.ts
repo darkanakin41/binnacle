@@ -1,0 +1,102 @@
+// The contract of the live metrics, see crates/binnacle-kube/src/metrics.rs.
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState } from "react";
+import type { ConnectError } from "./App";
+import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
+
+/** Kubernetes quantities, such as `1520318n` and `41236Ki`. */
+export type Usage = { cpu: string; memory: string };
+/** As `resource_metrics` returns it; `usage` is null for a pod, whose use is the sum of its containers'. */
+export type Metrics = { source: "metricsApi" | "kubelet"; usage: Usage | null; containers: (Usage & { name: string })[] };
+/** CPU in cores, memory in bytes. */
+export type Amount = { cpu: number; memory: number };
+
+/** The metrics-server default resolution: asking more often reads the same sample again. */
+export const INTERVAL_SECONDS = 15;
+// shortcut: keeps the last hour of samples while the view stays open; history is the PromQL source's job (#46).
+const KEPT = 240;
+
+const FACTORS: Record<string, number> = {
+  "": 1,
+  n: 1e-9,
+  u: 1e-6,
+  m: 1e-3,
+  k: 1e3,
+  M: 1e6,
+  G: 1e9,
+  T: 1e12,
+  P: 1e15,
+  E: 1e18,
+  Ki: 2 ** 10,
+  Mi: 2 ** 20,
+  Gi: 2 ** 30,
+  Ti: 2 ** 40,
+  Pi: 2 ** 50,
+  Ei: 2 ** 60,
+};
+
+/** The number a Kubernetes quantity stands for, NaN for one it cannot read. */
+export function quantity(value: string): number {
+  const [, number, suffix] = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)([a-zA-Z]*)$/.exec(value) ?? [];
+  return number === undefined || !(suffix in FACTORS) ? NaN : Number(number) * FACTORS[suffix];
+}
+
+export const formatCpu = (cores: number) => (cores < 1 ? `${Math.round(cores * 1000)}m` : `${+cores.toFixed(2)}`);
+
+export function formatMemory(bytes: number) {
+  const [unit, size] = (["Gi", "Mi", "Ki"] as const).map((unit) => [unit, FACTORS[unit]] as const).find(([, size]) => bytes >= size) ?? ["", 1];
+  return `${+(bytes / size).toFixed(1)}${unit}`;
+}
+
+export const amount = (usage: Usage): Amount => ({ cpu: quantity(usage.cpu), memory: quantity(usage.memory) });
+
+/** The use of the node, or the sum of the pod's containers. */
+export function total(metrics: Metrics): Amount {
+  return metrics.usage
+    ? amount(metrics.usage)
+    : metrics.containers.map(amount).reduce((sum, next) => ({ cpu: sum.cpu + next.cpu, memory: sum.memory + next.memory }), { cpu: 0, memory: 0 });
+}
+
+type Resources = { limits?: Partial<Usage> };
+type Spec = { containers?: { resources?: Resources }[] };
+
+/** What the use compares to: a node's allocatable, or a pod's limits when every container sets one. */
+export function bounds(object: KubeObject): Partial<Amount> {
+  if (object.kind === "Node") {
+    const allocatable = (object.status as { allocatable?: Partial<Usage> } | undefined)?.allocatable;
+    const read = (value?: string) => (value ? quantity(value) : undefined);
+    return { cpu: read(allocatable?.cpu), memory: read(allocatable?.memory) };
+  }
+  const containers = (object.spec as Spec | undefined)?.containers ?? [];
+  const limit = (resource: keyof Usage) =>
+    containers.length > 0 && containers.every(({ resources }) => resources?.limits?.[resource])
+      ? containers.reduce((sum, { resources }) => sum + quantity(resources!.limits![resource]!), 0)
+      : undefined;
+  return { cpu: limit("cpu"), memory: limit("memory") };
+}
+
+export type Live = { samples: Amount[]; latest?: Metrics; error?: string };
+
+/** Samples the use of a node or a pod every INTERVAL_SECONDS while mounted; `error` is why the last sample failed. */
+export function useLiveMetrics(context: string, object: KubeObject): Live {
+  const { kind, metadata, spec } = object;
+  const namespace = metadata.namespace ?? "";
+  const node = spec?.nodeName ?? "";
+  const [live, setLive] = useState<Live>({ samples: [] });
+  useEffect(() => {
+    let current = true;
+    setLive({ samples: [] });
+    const read = () =>
+      invoke<Metrics>("resource_metrics", { context, kind, namespace, name: metadata.name, node }).then(
+        (latest) => current && setLive(({ samples }) => ({ samples: [...samples, total(latest)].slice(-KEPT), latest })),
+        (reason: ConnectError) => current && setLive((live) => ({ ...live, error: reason.message })),
+      );
+    read();
+    const timer = setInterval(read, INTERVAL_SECONDS * 1000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [context, kind, namespace, metadata.name, node]);
+  return live;
+}
