@@ -134,6 +134,8 @@ struct Rows {
     by_time: BTreeSet<(String, String)>,
     /// Set while the watch is down, for the views that join meanwhile.
     outage: Option<Outage>,
+    /// cert-manager Certificates, whose rows get their expiry and renewal cells from the object.
+    certificates: bool,
 }
 
 impl WatchManager {
@@ -249,14 +251,20 @@ impl WatchManager {
         let mut watches = self.inner.watches.lock().unwrap();
         let watch = watches.entry(key.clone()).or_insert_with(|| {
             let events = resource.group.is_empty() && resource.kind == "Event";
+            let certificates = crate::certmanager::is_certificate(resource);
             let rows = Arc::new(Mutex::new(Rows {
                 cap: events.then_some(self.inner.settings.max_events),
+                certificates,
                 ..Rows::default()
             }));
             let path = DynamicObject::url_path(resource, namespace);
             let query = Query {
                 page_size: self.inner.settings.page_size,
-                include: if events { "Object" } else { "Metadata" },
+                include: if events || certificates {
+                    "Object"
+                } else {
+                    "Metadata"
+                },
             };
             let task = tokio::spawn(run(client, path, query, rows.clone(), retry));
             Watch {
@@ -375,6 +383,9 @@ impl Rows {
     }
 
     fn upsert(&mut self, table: &mut Value) {
+        if self.certificates {
+            crate::certmanager::add_validity(table);
+        }
         for row in table["rows"].as_array_mut().into_iter().flatten() {
             // managedFields are most of the bytes of a row and no view shows them.
             if let Some(meta) = row["object"]["metadata"].as_object_mut() {
@@ -529,10 +540,13 @@ async fn list(
                 rows.clear();
                 rows.send(Update::Relisted);
             }
+        }
+        // After upsert, which may add columns.
+        rows.upsert(&mut page);
+        if first {
             rows.columns = Some(page["columnDefinitions"].clone());
             first = false;
         }
-        rows.upsert(&mut page);
         next = page["metadata"]["continue"]
             .as_str()
             .unwrap_or_default()

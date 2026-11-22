@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { age, listColumns } from "./columns";
+import { age, listColumns, relative } from "./columns";
 
 test("renders the age in the largest unit, as kubectl does", () => {
   const now = Date.parse("2026-11-21T12:00:00Z");
@@ -28,4 +28,10 @@ test("shows the kubectl columns, the namespace of namespaced kinds and what mana
     "Managed by",
     "Age",
   ]);
+});
+
+test("renders a time as a distance from now, ahead or past", () => {
+  const now = Date.parse("2026-11-21T12:00:00Z");
+  expect(relative("2027-01-27T12:00:00Z", now)).toBe("in 67d");
+  expect(relative("2026-11-19T12:00:00Z", now)).toBe("2d ago");
 });

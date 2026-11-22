@@ -138,7 +138,8 @@ async fn count(client: &Client, path: &str) -> Result<u64, ConnectError> {
 }
 
 /// The badge of a kind from its rows in every namespace, or None when all are healthy, the cluster does not serve the
-/// kind or the user may not list it. The rows come without their object (`includeObject=None`), about 200 B each.
+/// kind or the user may not list it. The rows come without their object (`includeObject=None`), about 200 B each,
+/// but Certificates.
 async fn problems_of(
     client: &Client,
     kind: &str,
@@ -147,13 +148,20 @@ async fn problems_of(
     let (mut unhealthy, mut limits) = (Vec::new(), 0);
     let mut next = String::new();
     loop {
-        let uri = format!("{path}?limit={PAGE_SIZE}&includeObject=None&continue={next}");
-        let page: Table = match client.request(table_request(&uri)).await {
+        // A Certificate's expiry is in its status, which only its object holds.
+        let certificates = kind == "Certificate";
+        let include = if certificates { "Object" } else { "None" };
+        let uri = format!("{path}?limit={PAGE_SIZE}&includeObject={include}&continue={next}");
+        let mut page: Value = match client.request(table_request(&uri)).await {
             Err(kube::Error::Api(status)) if status.is_not_found() || status.is_forbidden() => {
                 return Ok(None);
             }
             page => page?,
         };
+        if certificates {
+            crate::certmanager::add_validity(&mut page);
+        }
+        let page: Table = serde_json::from_value(page)?;
         for health in page.health(kind) {
             if health.problem {
                 unhealthy.push(health.status);

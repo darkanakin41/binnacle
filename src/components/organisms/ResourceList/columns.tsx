@@ -19,6 +19,12 @@ export function age(created: string, now = Date.now()): string {
   return `${Math.floor(seconds / size)}${unit}`;
 }
 
+/** A time as a distance from now, `in 67d` or `2d ago`. */
+export function relative(time: string, now = Date.now()): string {
+  const at = Date.parse(time);
+  return at > now ? `in ${age(new Date(now).toISOString(), at)}` : `${age(time, now)} ago`;
+}
+
 const text = (cell: unknown) => (cell == null ? "" : typeof cell === "object" ? JSON.stringify(cell) : String(cell));
 
 /**
@@ -27,7 +33,7 @@ const text = (cell: unknown) => (cell == null ? "" : typeof cell === "object" ? 
  * server's one goes stale, and so is an event's Last Seen.
  */
 export function listColumns(columns: ServerColumn[], namespaced: boolean): Column<Row>[] {
-  const shown = columns.flatMap(({ name, type, priority }, index): Column<Row>[] => {
+  const shown = columns.flatMap(({ name, type, format, priority }, index): Column<Row>[] => {
     if (priority !== 0) return [];
     if (name === "Name") return [{ key: name, header: name, name: true, sortable: true, render: (row) => row.name }];
     if (name === "Age") return [{ key: name, header: name, width: 64, numeric: true, sortable: true, render: (row) => age(row.created) }];
@@ -55,6 +61,10 @@ export function listColumns(columns: ServerColumn[], namespaced: boolean): Colum
           },
         },
       ];
+    }
+    // Such as the expiry of a Certificate, RFC 3339.
+    if (format === "date-time") {
+      return [{ key: name, header: name, width: 96, numeric: true, sortable: true, render: (row) => (typeof row.cells[index] === "string" ? relative(row.cells[index]) : "") }];
     }
     const numeric = type === "integer" || type === "number";
     return [{ key: name, header: name, numeric, width: numeric ? 80 : undefined, sortable: true, render: (row) => text(row.cells[index]) }];

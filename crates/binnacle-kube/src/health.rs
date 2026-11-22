@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::certmanager::{EXPIRES, RENEWS};
 use crate::store::{Column, duration_secs};
 
 /// How long an object may stay Pending, or not Ready, before it counts as unhealthy.
@@ -38,7 +39,8 @@ pub struct Health {
 }
 
 /// The health of a `kind` object from its row: the Status (or Argo CD Health Status) cell, else a Ready condition cell,
-/// else an HPA at its maximum. The Age cell, rendered when the row was sent, times Pending out.
+/// else an HPA at its maximum. The Age cell, rendered when the row was sent, times Pending out. A Certificate that
+/// expired or is late to renew fails, whatever its Ready cell says.
 pub fn evaluate(kind: &str, columns: &[Column], cells: &[Value]) -> Health {
     let cell = |name: &str| {
         columns
@@ -58,6 +60,11 @@ pub fn evaluate(kind: &str, columns: &[Column], cells: &[Value]) -> Health {
             (max > 0 && replicas >= max).then_some(Status::Limit)
         })
         .unwrap_or_default();
+    let status = if kind == "Certificate" && lapsing(text(EXPIRES), text(RENEWS)) {
+        Status::Failing
+    } else {
+        status
+    };
     let stuck = || {
         text("Age")
             .and_then(duration_secs)
@@ -110,6 +117,16 @@ fn of_status(kind: &str, status: &str) -> Status {
         }
         _ => Status::Ok,
     }
+}
+
+/// A Certificate that expired, or that cert-manager has not renewed past the timeout after its renewal time, so it is
+/// going to expire. A renewal on time is a normal transition. The times are the cells `certmanager::add_validity` adds.
+fn lapsing(expires: Option<&str>, renews: Option<&str>) -> bool {
+    let now = jiff::Timestamp::now();
+    let at = |time: Option<&str>| time.and_then(|time| time.parse::<jiff::Timestamp>().ok());
+    at(expires).is_some_and(|expires| expires <= now)
+        || at(renews)
+            .is_some_and(|renews| now.duration_since(renews).as_secs_f64() > PENDING_TIMEOUT_SECS)
 }
 
 /// A Ready condition column, as cert-manager and many other CRDs print it; a pod's `1/2` is not one.
@@ -413,6 +430,41 @@ mod tests {
                 "{kind} {cells}"
             );
         }
+    }
+
+    #[test]
+    fn fails_a_certificate_that_expired_or_is_late_to_renew() {
+        let columns = columns(&["Name", "Ready", "Secret", "Age", EXPIRES, RENEWS]);
+        let from_now = |hours: i64| {
+            let at = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(hours);
+            json!(at.to_string())
+        };
+        let health = |ready: &str, expires: Value, renews: Value| {
+            let cells = json!(["c", ready, "tls", "60d", expires, renews]);
+            let Health {
+                status, problem, ..
+            } = evaluate("Certificate", &columns, cells.as_array().unwrap());
+            (status, problem)
+        };
+        use Status::*;
+        assert_eq!(
+            health("True", from_now(24 * 60), from_now(24 * 30)),
+            (Ok, false)
+        );
+        // Renewing on time, or within the timeout after the renewal time.
+        assert_eq!(health("True", from_now(24 * 30), from_now(0)), (Ok, false));
+        assert_eq!(
+            health("True", from_now(24 * 29), from_now(-1)),
+            (Failing, true)
+        );
+        assert_eq!(health("True", from_now(-1), from_now(-24)), (Failing, true));
+        assert_eq!(health("False", Value::Null, Value::Null), (Pending, true));
+        // Another kind with the same cells is not read as a Certificate.
+        let cells = json!(["c", "True", "tls", "60d", from_now(-1), from_now(-24)]);
+        assert_eq!(
+            evaluate("Widget", &columns, cells.as_array().unwrap()).status,
+            Ok
+        );
     }
 
     #[test]
