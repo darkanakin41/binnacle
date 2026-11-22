@@ -55,6 +55,7 @@ async fn the_kube_prometheus_pack_answers_on_both_stacks() {
             namespace: "monitoring".into(),
             pod: pod.name_any(),
             node: pod.spec.as_ref().unwrap().node_name.clone().unwrap(),
+            hpa: "prometheus".into(),
             window: "1m".into(),
             step: "5m".into(),
         };
@@ -74,5 +75,33 @@ async fn the_kube_prometheus_pack_answers_on_both_stacks() {
             tokio::time::sleep(Duration::from_secs(3)).await;
         }
         assert!(failed.is_empty(), "{app}: {failed:#?}");
+
+        let memory = PACKS[0]
+            .queries
+            .iter()
+            .find(|query| query.panel == "pod-memory")
+            .unwrap();
+        let end = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        let span = promql::Span {
+            start: end - 300.0,
+            end,
+            step: 15.0,
+        };
+        let history = promql::range(
+            &client,
+            &source,
+            None,
+            &packs::expand(memory.promql, &variables).unwrap(),
+            span,
+        )
+        .await
+        .unwrap();
+        assert!(
+            history.iter().any(|series| series.points.len() > 1),
+            "{app}: {history:?}"
+        );
     }
 }

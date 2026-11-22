@@ -86,3 +86,15 @@ async fn the_kubelet_stats_summary_gives_the_same_without_the_metrics_api() {
             .is_err()
     );
 }
+
+#[tokio::test]
+#[ignore = "needs the k3d cluster; run make it"]
+async fn the_kubelet_config_gives_the_eviction_thresholds() {
+    let client = admin().await;
+    let (_, node) = coredns(&client).await;
+    let thresholds = metrics::eviction(&client, &node).await.unwrap();
+    assert!(
+        thresholds.contains_key("nodefs.available"),
+        "{thresholds:?}"
+    );
+}

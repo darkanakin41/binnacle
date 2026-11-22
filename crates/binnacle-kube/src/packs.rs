@@ -88,6 +88,31 @@ const EXPORTERS: &[Query] = &[
         label: "Node network out",
         promql: r#"sum(rate(node_network_transmit_bytes_total{device!="lo"}[$window]) * on (instance) group_left () node_uname_info{nodename="$node"})"#,
     },
+    Query {
+        panel: "node-disk-available",
+        label: "Node disk free, fullest filesystem",
+        promql: r#"min(node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|squashfs"} * on (instance) group_left () node_uname_info{nodename="$node"})"#,
+    },
+    Query {
+        panel: "node-pods-memory",
+        label: "Memory of the pods on the node",
+        promql: r#"sum by (namespace, pod) (container_memory_working_set_bytes{node="$node", container!=""})"#,
+    },
+    Query {
+        panel: "node-pods-cpu",
+        label: "CPU of the pods on the node",
+        promql: r#"sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{node="$node", container!=""}[$window]))"#,
+    },
+    Query {
+        panel: "hpa-replicas",
+        label: "HPA replicas",
+        promql: r#"sum(kube_horizontalpodautoscaler_status_current_replicas{namespace="$namespace", horizontalpodautoscaler="$hpa"})"#,
+    },
+    Query {
+        panel: "hpa-utilization",
+        label: "HPA utilization",
+        promql: r#"sum by (metric_name) (kube_horizontalpodautoscaler_status_target_metric{namespace="$namespace", horizontalpodautoscaler="$hpa", metric_target_type="utilization"})"#,
+    },
 ];
 
 /// The GKE system metrics, which Google Cloud Managed Service for Prometheus serves under `kubernetes_io:` names.
@@ -161,6 +186,8 @@ pub struct Variables {
     pub namespace: String,
     pub pod: String,
     pub node: String,
+    /// The name of a HorizontalPodAutoscaler.
+    pub hpa: String,
     /// The range of `rate`, such as `5m`.
     pub window: String,
     /// The time between two points of a chart, such as `1m`.
@@ -188,11 +215,12 @@ pub fn expand(template: &str, variables: &Variables) -> Result<String, ConnectEr
             "namespace" => &variables.namespace,
             "pod" => &variables.pod,
             "node" => &variables.node,
+            "hpa" => &variables.hpa,
             "window" => &variables.window,
             "step" => &variables.step,
             _ => {
                 return Err(failed(format!(
-                    "${name} is not a variable: use $namespace, $pod, $node, $window or $step."
+                    "${name} is not a variable: use $namespace, $pod, $node, $hpa, $window or $step."
                 )));
             }
         };
@@ -321,6 +349,7 @@ mod tests {
             namespace: "apps".into(),
             pod: "web-0".into(),
             node: "k3s-w-1".into(),
+            hpa: "web".into(),
             window: "5m".into(),
             step: "1m".into(),
         }

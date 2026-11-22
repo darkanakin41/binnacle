@@ -227,6 +227,57 @@ pub(crate) async fn instant(
     secret: Option<String>,
     promql: &str,
 ) -> Result<Value, ConnectError> {
+    let encoded = form_urlencoded::Serializer::new(String::new())
+        .append_pair("query", promql)
+        .finish();
+    ask(cluster, source, secret, &format!("query?{encoded}")).await
+}
+
+/// The time span of a range query, in Unix seconds.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+pub struct Span {
+    pub start: f64,
+    pub end: f64,
+    pub step: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Series {
+    pub labels: BTreeMap<String, String>,
+    /// `[time, value]` pairs, time in Unix seconds; a value the API wrote as NaN or Inf is left out.
+    pub points: Vec<(f64, f64)>,
+}
+
+/// Runs the range query `promql` against `source` over `span`.
+pub async fn range(
+    cluster: &Client,
+    source: &Source,
+    secret: Option<String>,
+    promql: &str,
+    span: Span,
+) -> Result<Vec<Series>, ConnectError> {
+    let encoded = form_urlencoded::Serializer::new(String::new())
+        .append_pair("query", promql)
+        .append_pair("start", &span.start.to_string())
+        .append_pair("end", &span.end.to_string())
+        .append_pair("step", &span.step.to_string())
+        .finish();
+    let result = ask(cluster, source, secret, &format!("query_range?{encoded}")).await?;
+    Ok(result
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(series)
+        .collect())
+}
+
+/// The `result` of the API call `call`, such as `query?query=up`.
+async fn ask(
+    cluster: &Client,
+    source: &Source,
+    secret: Option<String>,
+    call: &str,
+) -> Result<Value, ConnectError> {
     let client = match source {
         Source::Service { .. } => cluster.clone(),
         Source::Url {
@@ -235,11 +286,23 @@ pub(crate) async fn instant(
             username,
         } => direct(url, *auth, username.clone(), secret)?,
     };
-    let encoded = form_urlencoded::Serializer::new(String::new())
-        .append_pair("query", promql)
-        .finish();
-    let answer = data(get(&client, &format!("{}/api/v1/query?{encoded}", base(source))).await?)?;
+    let answer = data(get(&client, &format!("{}/api/v1/{call}", base(source))).await?)?;
     Ok(answer["result"].clone())
+}
+
+fn series(series: &Value) -> Series {
+    Series {
+        labels: row(series).labels,
+        points: series["values"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|sample| {
+                let value: f64 = sample_value(sample).parse().ok()?;
+                value.is_finite().then_some((sample[0].as_f64()?, value))
+            })
+            .collect(),
+    }
 }
 
 fn row(series: &Value) -> Row {
@@ -368,6 +431,19 @@ mod tests {
             }
         );
         assert_eq!(row(&matrix).value, "3");
+    }
+
+    #[test]
+    fn a_range_series_keeps_its_finite_points() {
+        let matrix =
+            json!({ "metric": { "pod": "web" }, "values": [[1, "1"], [2.5, "NaN"], [4, "2e3"]] });
+        assert_eq!(
+            series(&matrix),
+            Series {
+                labels: [("pod".into(), "web".into())].into(),
+                points: vec![(1.0, 1.0), (4.0, 2000.0)]
+            }
+        );
     }
 
     #[test]

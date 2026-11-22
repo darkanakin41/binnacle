@@ -310,6 +310,17 @@ async fn resource_metrics(
     }
 }
 
+/// The hard eviction thresholds of the kubelet of `node`, for the reference lines of its Metrics tab.
+#[tauri::command]
+async fn kubelet_eviction(
+    watches: State<'_, WatchManager>,
+    context: String,
+    node: String,
+) -> Result<std::collections::BTreeMap<String, String>, ConnectError> {
+    let client = watches.client(&context).await?;
+    binnacle_kube::metrics::eviction(&client, &node).await
+}
+
 /// The built-in provenance rules, in the order they run after the custom ones, for Settings > Clusters.
 #[tauri::command]
 fn built_in_provenance_rules() -> Vec<Rule> {
@@ -697,6 +708,7 @@ pub fn run() {
         .manage(access::Reviews::default())
         .manage(shell::ShellViews::default())
         .manage(forward::Forwards::default())
+        .manage(promql::RangeQueries::default())
         .setup(|app| {
             table::flush_every_batch(app.handle().clone());
             logs::flush_every_batch(app.handle().clone());
@@ -736,9 +748,12 @@ pub fn run() {
             search_resources,
             resource_detail,
             resource_metrics,
+            kubelet_eviction,
             promql::detect_metrics,
             promql::test_metrics_query,
             promql::probe_metrics_packs,
+            promql::metrics_range,
+            promql::cancel_metrics_range,
             promql::save_metrics_secret,
             built_in_provenance_rules,
             delete_resource,

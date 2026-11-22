@@ -123,6 +123,21 @@ async fn fallback<F: Future<Output = Result<Metrics, ConnectError>>>(
     }
 }
 
+/// The hard eviction thresholds of the kubelet of `node`, such as `memory.available` to `100Mi`, from its configz
+/// through `nodes/proxy`. Only the signals the kubelet config sets are there.
+pub async fn eviction(
+    client: &Client,
+    node: &str,
+) -> Result<std::collections::BTreeMap<String, String>, ConnectError> {
+    let config = get(client, &format!("/api/v1/nodes/{node}/proxy/configz")).await?;
+    Ok(config["kubeletconfig"]["evictionHard"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(signal, threshold)| Some((signal.clone(), threshold.as_str()?.to_owned())))
+        .collect())
+}
+
 pub(crate) fn error_message(error: &ConnectError) -> &str {
     match error {
         ConnectError::Login { message }
