@@ -1,10 +1,11 @@
+import { Fragment } from "react";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { age } from "../ResourceList/columns";
 import type { Child, Detail } from "./ResourceDetail";
 import { SecretData } from "./SecretData";
 import { Section } from "./Section";
 import type { SecretAccess } from "../../../secrets";
-import { apiGroup, type KubeObject, type Ref } from "./summary";
+import { apiGroup, type Condition, type KubeObject, type Ref } from "./summary";
 
 type Props = { detail: Detail; onOpen: (ref: Ref) => void; secret?: SecretAccess };
 
@@ -23,6 +24,13 @@ type Job = {
   status?: { active?: number; succeeded?: number; failed?: number; startTime?: string; completionTime?: string };
 };
 type Secret = { type?: string; data?: Record<string, string> };
+type ExternalSecret = {
+  metadata: { name: string; namespace?: string };
+  spec: { refreshInterval?: string; refreshPolicy?: string; secretStoreRef?: { kind?: string; name: string }; target?: { name?: string } };
+  status?: { refreshTime?: string | null; conditions?: Condition[] };
+};
+/** A SecretStore or ClusterSecretStore: `provider` holds one key, the provider's name, such as `vault`. */
+type Store = { kind: string; metadata: { name: string }; spec: { provider?: Record<string, { server?: string; region?: string }> }; status?: { conditions?: Condition[] } };
 type CronJob = {
   spec: { schedule: string; timeZone?: string; suspend?: boolean; concurrencyPolicy?: string };
   status?: { lastScheduleTime?: string; lastSuccessfulTime?: string };
@@ -31,7 +39,10 @@ type CronJob = {
 // The object is JSON as the API server sends it; each kind reads only the fields it shows.
 const as = <T,>(object: KubeObject) => object as unknown as T;
 
-/** The sections the Overview of an HPA, a Node, a Job, a CronJob or a Secret shows before the generic ones; none for other kinds. */
+/**
+ * The sections the Overview of an HPA, a Node, a Job, a CronJob, a Secret or an External Secrets Operator kind shows
+ * before the generic ones; none for other kinds.
+ */
 export function KindSections({ detail, onOpen, secret }: Props) {
   const { object } = detail;
   switch (`${apiGroup(object.apiVersion)}/${object.kind}`) {
@@ -43,8 +54,20 @@ export function KindSections({ detail, onOpen, secret }: Props) {
       return <Completions job={as<Job>(object)} />;
     case "batch/CronJob":
       return <CronJobSections cronJob={as<CronJob>(object)} detail={detail} onOpen={onOpen} />;
-    case "/Secret":
-      return <SecretData {...as<Secret>(object)} access={secret} />;
+    case "/Secret": {
+      const [source, store] = detail.upstream;
+      return (
+        <>
+          {source?.kind === "ExternalSecret" && <ExternalSecretSections externalSecret={as<ExternalSecret>(source)} store={store && as<Store>(store)} onOpen={onOpen} />}
+          <SecretData {...as<Secret>(object)} access={secret} />
+        </>
+      );
+    }
+    case "external-secrets.io/ExternalSecret":
+      return <ExternalSecretSections externalSecret={as<ExternalSecret>(object)} store={detail.upstream[0] && as<Store>(detail.upstream[0])} onOpen={onOpen} />;
+    case "external-secrets.io/SecretStore":
+    case "external-secrets.io/ClusterSecretStore":
+      return <StoreSections store={as<Store>(object)} readers={detail.children} onOpen={onOpen} />;
     default:
       return null;
   }
@@ -200,6 +223,89 @@ function CronJobSections({ cronJob: { spec, status }, detail, onOpen }: { cronJo
   );
 }
 
+const ESO = "external-secrets.io";
+const ready = (conditions?: Condition[]) => conditions?.find(({ type }) => type === "Ready");
+const described = ({ status, reason, message }: Condition) => `${[status, reason].filter(Boolean).join(" ")}${message ? `: ${message}` : ""}`;
+
+/** The provider of a store by its key in `spec.provider`, with the server or region it names, if any. */
+function provider(store: Store) {
+  const [name, config] = Object.entries(store.spec.provider ?? {})[0] ?? [];
+  return name && [name, config?.server ?? config?.region].filter(Boolean).join(" ");
+}
+
+/**
+ * Where a Secret of External Secrets Operator comes from, each link opening its detail, and how its sync goes. ESO
+ * keeps the provider's own error out of the API, as it may hold secret values, so the last error is the one of its
+ * Ready condition; a store that fails its validation says why on its own.
+ */
+function ExternalSecretSections({ externalSecret: { metadata, spec, status }, store, onOpen }: { externalSecret: ExternalSecret; store?: Store; onOpen: (ref: Ref) => void }) {
+  const namespace = metadata.namespace ?? "";
+  const storeKind = spec.secretStoreRef?.kind ?? "SecretStore";
+  const storeName = spec.secretStoreRef?.name;
+  const links: { ref?: Ref; kind: string; name: string }[] = [
+    { ref: { group: "", kind: "Secret", namespace, name: spec.target?.name ?? metadata.name }, kind: "Secret", name: spec.target?.name ?? metadata.name },
+    { ref: { group: ESO, kind: "ExternalSecret", namespace, name: metadata.name }, kind: "ExternalSecret", name: metadata.name },
+    ...(storeName ? [{ ref: { group: ESO, kind: storeKind, namespace, name: storeName }, kind: storeKind, name: storeName }] : []),
+    ...(store && provider(store) ? [{ kind: "Provider", name: provider(store)! }] : []),
+  ];
+  const condition = ready(status?.conditions);
+  const storeReady = ready(store?.status?.conditions);
+  return (
+    <>
+      <Section title="Where it comes from">
+        <div className="chain">
+          {links.map(({ ref, kind, name }, i) => (
+            <Fragment key={kind}>
+              {i > 0 && (
+                <>
+                  <span className="faint" aria-hidden="true">
+                    &larr;
+                  </span>
+                  <span className="sr">from</span>
+                </>
+              )}
+              {ref ? (
+                <button type="button" className="link" onClick={() => onOpen(ref)}>
+                  <span className="k">{kind}</span> {name}
+                </button>
+              ) : (
+                <span>
+                  <span className="k">{kind}</span> {name}
+                </span>
+              )}
+            </Fragment>
+          ))}
+        </div>
+      </Section>
+      <Section title="Sync">
+        <Rows
+          rows={[
+            ["Ready", condition ? `${condition.status}${condition.reason ? `, ${condition.reason}` : ""}` : "Unknown"],
+            ["Last error", condition?.status === "False" ? condition.message : undefined],
+            ["Store", storeReady && storeReady.status !== "True" ? described(storeReady) : undefined],
+            ["Last sync", ago(status?.refreshTime ?? undefined) ?? "Never"],
+            // ESO's default interval; a refresh policy other than Periodic ignores it.
+            ["Refresh every", spec.refreshPolicy && spec.refreshPolicy !== "Periodic" ? `Never, ${spec.refreshPolicy}` : (spec.refreshInterval ?? "1h")],
+          ]}
+        />
+      </Section>
+    </>
+  );
+}
+
+function StoreSections({ store, readers, onOpen }: { store: Store; readers: Child[] | null; onOpen: (ref: Ref) => void }) {
+  return (
+    <>
+      <Section title="Provider">
+        <Rows rows={[["Provider", provider(store) || undefined]]} />
+      </Section>
+      <Section title="Read by">
+        <Children kind="ExternalSecret" group={ESO} items={readers} onOpen={onOpen} />
+      </Section>
+    </>
+  );
+}
+
 /** The pods on a node or the jobs of a CronJob, each opening its own detail. */
 export function Children({ kind, group, items, onOpen }: { kind: string; group: string; items: Child[] | null; onOpen: (ref: Ref) => void }) {
   if (items === null) return <p className="faint">You cannot list them.</p>;
@@ -213,7 +319,7 @@ export function Children({ kind, group, items, onOpen }: { kind: string; group: 
             <span className="k">{kind}</span> {name}
           </button>
           <span>{status}</span>
-          <span className="faint">{kind === "Pod" ? `${namespace}, ${age(created)}` : age(created)}</span>
+          <span className="faint">{kind === "Job" ? age(created) : `${namespace}, ${age(created)}`}</span>
         </li>
       ))}
     </ul>

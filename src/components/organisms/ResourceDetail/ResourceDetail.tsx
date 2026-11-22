@@ -17,12 +17,13 @@ import "./ResourceDetail.css";
 const YamlView = lazy(() => import("../YamlView/YamlView").then(({ YamlView }) => ({ default: YamlView })));
 
 export type ObjectEvent = { type: string; reason: string; message: string; count: number; last: string };
-/** A pod on a node, or a job of a CronJob; `status` is its Status cell. */
+/** A pod on a node, a job of a CronJob or an ExternalSecret of a store; `status` is its Status cell. */
 export type Child = { namespace: string; name: string; created: string; status: string; health: Health };
 /**
  * As `resource_detail` returns it; `events` and `children` are null when the user may not list them. `children` holds
- * the pods of a Node or the jobs of a CronJob, `nextRun` when a CronJob runs next (RFC 3339). `argoApplication` is null
- * unless Argo CD deployed the object and the user can read its Application.
+ * the pods of a Node, the jobs of a CronJob or the ExternalSecrets of a store, `nextRun` when a CronJob runs next
+ * (RFC 3339), `upstream` the ExternalSecret of a Secret and then its store, or the store of an ExternalSecret.
+ * `argoApplication` is null unless Argo CD deployed the object and the user can read its Application.
  */
 export type Detail = {
   object: KubeObject;
@@ -32,6 +33,7 @@ export type Detail = {
   children: Child[] | null;
   nextRun: string | null;
   argoApplication: ArgoApplication | null;
+  upstream: KubeObject[];
 };
 
 type Props = {

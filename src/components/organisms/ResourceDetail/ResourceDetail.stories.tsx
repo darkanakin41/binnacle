@@ -8,7 +8,7 @@ import { ResourceDetail, type Detail } from "./ResourceDetail";
 // error states, and no hover of its own.
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const OK = { status: "ok", problem: false } as const;
-const EXTRA = { health: OK, children: [], nextRun: null, argoApplication: null, provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
+const EXTRA = { health: OK, children: [], nextRun: null, argoApplication: null, upstream: [], provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
 
 const POD: Detail = {
   object: {
@@ -387,5 +387,86 @@ export const SecretDenied: Story = {
     await expect(canvas.getByRole("button", { name: "Reveal AUTHENTIK_POSTGRESQL__USER" })).toBeDisabled();
     await expect(canvas.getByRole("button", { name: "Copy AUTHENTIK_POSTGRESQL__USER" })).toBeDisabled();
     await expect(canvas.getByText("Your user on homelab may not get secrets/authentik-db in apps.")).toBeVisible();
+  },
+};
+
+const STORE = {
+  apiVersion: "external-secrets.io/v1",
+  kind: "ClusterSecretStore",
+  metadata: { name: "vault-backend", uid: "cs" },
+  spec: { provider: { vault: { server: "https://vault.home.arpa", path: "secret" } } },
+  status: { conditions: [{ type: "Ready", status: "True", reason: "Valid", message: "store validated" }] },
+} as Detail["object"];
+
+const EXTERNAL_SECRET: Detail = {
+  object: {
+    apiVersion: "external-secrets.io/v1",
+    kind: "ExternalSecret",
+    metadata: { name: "nextcloud-db", namespace: "apps", uid: "es" },
+    spec: { refreshInterval: "1m", secretStoreRef: { kind: "ClusterSecretStore", name: "vault-backend" }, target: { name: "nextcloud-db" } },
+    status: {
+      refreshTime: ago(3 * 1440),
+      conditions: [{ type: "Ready", status: "False", reason: "SecretSyncedError", message: "could not get secret data from provider" }],
+    },
+  } as Detail["object"],
+  ...EXTRA,
+  health: { status: "fail", problem: true },
+  upstream: [STORE],
+  events: [],
+};
+
+/** A failing ExternalSecret: the chain to its Secret and its store, and the error of its last sync. */
+export const ExternalSecret: Story = {
+  args: { kind: "ExternalSecret", name: "nextcloud-db", detail: EXTERNAL_SECRET },
+  play: async ({ canvas, args }) => {
+    const chain = canvas.getByRole("region", { name: "Where it comes from" });
+    await expect(chain).toHaveTextContent("Secret nextcloud-db");
+    await expect(chain).toHaveTextContent("Provider vault https://vault.home.arpa");
+    const sync = canvas.getByRole("region", { name: "Sync" });
+    await expect(sync).toHaveTextContent("ReadyFalse, SecretSyncedError");
+    await expect(sync).toHaveTextContent("Last errorcould not get secret data from provider");
+    await expect(sync).toHaveTextContent("Last sync3d ago");
+    await expect(sync).toHaveTextContent("Refresh every1m");
+    await userEvent.click(canvas.getByRole("button", { name: "ClusterSecretStore vault-backend" }));
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "external-secrets.io", kind: "ClusterSecretStore", namespace: "apps", name: "vault-backend" });
+  },
+};
+
+/** A Secret that an ExternalSecret writes explains where it comes from, and the store's own error. */
+export const SecretFromExternalSecret: Story = {
+  args: {
+    kind: "Secret",
+    name: "nextcloud-db",
+    detail: {
+      ...SECRET,
+      upstream: [
+        EXTERNAL_SECRET.object,
+        { ...STORE, status: { conditions: [{ type: "Ready", status: "False", reason: "InvalidProviderConfig", message: "unable to validate store" }] } },
+      ],
+    },
+  },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.getByRole("region", { name: "Sync" })).toHaveTextContent("StoreFalse InvalidProviderConfig: unable to validate store");
+    await userEvent.click(canvas.getByRole("button", { name: "ExternalSecret nextcloud-db" }));
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "external-secrets.io", kind: "ExternalSecret", namespace: "apps", name: "nextcloud-db" });
+  },
+};
+
+/** A store: its provider, and the ExternalSecrets that read from it, each opening its detail. */
+export const SecretStore: Story = {
+  args: {
+    kind: "ClusterSecretStore",
+    name: "vault-backend",
+    detail: {
+      object: STORE,
+      ...EXTRA,
+      children: [{ namespace: "apps", name: "nextcloud-db", created: ago(88 * 1440), status: "SecretSyncedError", health: { status: "fail", problem: true } }],
+      events: [],
+    },
+  },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.getByRole("region", { name: "Provider" })).toHaveTextContent("Providervault https://vault.home.arpa");
+    await userEvent.click(canvas.getByRole("button", { name: "ExternalSecret nextcloud-db" }));
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "external-secrets.io", kind: "ExternalSecret", namespace: "apps", name: "nextcloud-db" });
   },
 };

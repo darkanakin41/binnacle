@@ -92,6 +92,18 @@ fn of_status(kind: &str, status: &str) -> Status {
         _ if status.strip_prefix("Init:").is_some_and(progress) => Status::Pending,
         "Failed" | "Error" | "CrashLoopBackOff" | "Degraded" | "Missing" | "NotReady" | "Lost"
         | "Evicted" | "FailureTarget" => Status::Failing,
+        // The Ready reasons External Secrets Operator prints when an ExternalSecret or a store fails
+        // (apis/externalsecrets/v1 externalsecret_types.go and secretstore_types.go).
+        "SecretSyncedError"
+        | "ResourceSyncedError"
+        | "SecretMissing"
+        | "ResourceMissing"
+        | "SecretImmutable"
+        | "SecretOwnedByOther"
+        | "InvalidStoreConfiguration"
+        | "InvalidProviderConfig"
+        | "ProviderNotFound"
+        | "ValidationFailed" => Status::Failing,
         // Any other pod status is why a container waits or stopped, such as ImagePullBackOff or OOMKilled.
         _ if kind == "Pod" && !matches!(status, "Running" | "Completed" | "Succeeded") => {
             Status::Failing
@@ -155,7 +167,20 @@ mod tests {
             "Age",
         ];
         let deployment = ["Name", "Ready", "Up-to-date", "Available", "Age"];
+        let external_secret = ["Name", "Store", "Refresh Interval", "Status", "Ready"];
         let cases = [
+            (
+                "ExternalSecret",
+                &external_secret[..],
+                json!(["db", "vault", "1h", "SecretSynced", "True"]),
+                (Ok, false),
+            ),
+            (
+                "ExternalSecret",
+                &external_secret[..],
+                json!(["db", "vault", "1h", "SecretSyncedError", "False"]),
+                (Failing, true),
+            ),
             (
                 "Pod",
                 &pod[..],

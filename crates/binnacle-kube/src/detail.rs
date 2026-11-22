@@ -10,7 +10,7 @@ use crate::provenance::{self, Confidence, Metadata, Provenance, Rule};
 use crate::secrets::{is_secret, masked};
 use crate::store::Column;
 use crate::watch::table_request;
-use crate::{ConnectError, Kind, schedule};
+use crate::{ConnectError, Kind, eso, schedule};
 
 #[derive(Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,9 +23,12 @@ pub struct Detail {
     pub provenance: Provenance,
     /// Newest first; None when RBAC denies the user a list of the events.
     pub events: Option<Vec<ObjectEvent>>,
-    /// The pods on a Node, or the Jobs of a CronJob, newest first; None when RBAC denies their list. Empty for the
-    /// other kinds.
+    /// The pods on a Node, the Jobs of a CronJob, or the ExternalSecrets that read from a (Cluster)SecretStore, newest
+    /// first; None when RBAC denies their list. Empty for the other kinds.
     pub children: Option<Vec<Child>>,
+    /// Where a Secret of External Secrets Operator comes from: its ExternalSecret, then the store that one reads from.
+    /// The store alone for an ExternalSecret; empty for other objects.
+    pub upstream: Vec<Value>,
     /// When a CronJob runs next, RFC 3339; None for the other kinds, a suspended CronJob or a schedule it cannot read.
     pub next_run: Option<String>,
     /// The Argo CD Application that deployed the object, with medium or high confidence; None when the user cannot
@@ -45,7 +48,7 @@ pub struct ArgoApplication {
     pub self_heal: bool,
 }
 
-/// A pod on a Node, or a Job of a CronJob, as its list row shows it.
+/// A pod on a Node, a Job of a CronJob or an ExternalSecret of a store, as its list row shows it.
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub struct Child {
     pub namespace: String,
@@ -134,7 +137,7 @@ pub async fn read(
         ("", "Node") => {
             let pods =
                 format!("/api/v1/pods?fieldSelector=spec.nodeName%3D{name}&includeObject=Metadata");
-            (rows(client, &pods, "Pod", None).await?, None)
+            (rows(client, &pods, "Pod", |_| true).await?, None)
         }
         ("batch", "CronJob") => {
             let jobs = format!("/apis/batch/v1/namespaces/{namespace}/jobs?includeObject=Metadata");
@@ -146,10 +149,31 @@ pub async fn read(
                 })
                 .flatten()
                 .map(|at| at.to_string());
-            (rows(client, &jobs, "Job", Some(&uid)).await?, next_run)
+            let owned = |object: &Value| {
+                object["metadata"]["ownerReferences"]
+                    .as_array()
+                    .is_some_and(|owners| owners.iter().any(|owner| owner["uid"] == uid))
+            };
+            (rows(client, &jobs, "Job", owned).await?, next_run)
+        }
+        ("external-secrets.io", store @ ("SecretStore" | "ClusterSecretStore")) => {
+            let version = &kind.resource.api_version;
+            let external_secrets = if kind.namespaced {
+                format!(
+                    "/apis/{version}/namespaces/{namespace}/externalsecrets?includeObject=Object"
+                )
+            } else {
+                format!("/apis/{version}/externalsecrets?includeObject=Object")
+            };
+            let reads = |object: &Value| eso::reads_from(object, store, name);
+            (
+                rows(client, &external_secrets, "ExternalSecret", reads).await?,
+                None,
+            )
         }
         _ => (Some(Vec::new()), None),
     };
+    let upstream = eso::upstream(client, &object).await;
     Ok(Detail {
         object,
         health,
@@ -158,6 +182,7 @@ pub async fn read(
         children,
         next_run,
         argo_application,
+        upstream,
     })
 }
 
@@ -214,20 +239,20 @@ fn object_and_health(kind: &str, mut read: Value) -> (Value, Health) {
     (row["object"].take(), health)
 }
 
-/// The rows of the `kind` list at `uri`, owned by `owner` when given; None when RBAC denies the list.
+/// The rows of the `kind` list at `uri` whose object `keep` accepts; None when RBAC denies the list.
 async fn rows(
     client: &Client,
     uri: &str,
     kind: &str,
-    owner: Option<&str>,
+    keep: impl Fn(&Value) -> bool,
 ) -> Result<Option<Vec<Child>>, ConnectError> {
     match client.request::<Value>(table_request(uri)).await {
         Err(kube::Error::Api(status)) if status.code == 403 => Ok(None),
-        table => Ok(Some(children(kind, &table?, owner))),
+        table => Ok(Some(children(kind, &table?, keep))),
     }
 }
 
-fn children(kind: &str, table: &Value, owner: Option<&str>) -> Vec<Child> {
+fn children(kind: &str, table: &Value, keep: impl Fn(&Value) -> bool) -> Vec<Child> {
     let columns: Vec<Column> =
         serde_json::from_value(table["columnDefinitions"].clone()).unwrap_or_default();
     let status = columns
@@ -239,13 +264,7 @@ fn children(kind: &str, table: &Value, owner: Option<&str>) -> Vec<Child> {
         .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
-        .filter(|row| {
-            owner.is_none_or(|owner| {
-                row["object"]["metadata"]["ownerReferences"]
-                    .as_array()
-                    .is_some_and(|owners| owners.iter().any(|reference| reference["uid"] == owner))
-            })
-        })
+        .filter(|row| keep(&row["object"]))
         .map(|row| {
             let cells = row["cells"]
                 .as_array()
@@ -414,7 +433,8 @@ mod tests {
                 row("other", "Complete", "2026-11-21T11:00:00Z", "someone-else"),
             ],
         });
-        let jobs = children("Job", &table, Some("cron"));
+        let owned = |object: &Value| object["metadata"]["ownerReferences"][0]["uid"] == "cron";
+        let jobs = children("Job", &table, owned);
         let shown: Vec<_> = jobs
             .iter()
             .map(|job| (job.name.as_str(), job.status.as_str(), job.health.problem))
@@ -426,6 +446,6 @@ mod tests {
                 ("reindex-1", "Complete", false)
             ]
         );
-        assert_eq!(children("Job", &table, None).len(), 3);
+        assert_eq!(children("Job", &table, |_| true).len(), 3);
     }
 }
