@@ -1,5 +1,6 @@
 pub mod access;
 pub mod actions;
+pub mod argo;
 pub mod certmanager;
 mod client;
 pub mod detail;

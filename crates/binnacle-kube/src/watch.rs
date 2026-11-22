@@ -134,8 +134,8 @@ struct Rows {
     by_time: BTreeSet<(String, String)>,
     /// Set while the watch is down, for the views that join meanwhile.
     outage: Option<Outage>,
-    /// cert-manager Certificates, whose rows get their expiry and renewal cells from the object.
-    certificates: bool,
+    /// Sets the cells the rows of a kind get from their object, such as a Certificate's expiry.
+    cells: Option<fn(&mut Value)>,
 }
 
 impl WatchManager {
@@ -251,16 +251,22 @@ impl WatchManager {
         let mut watches = self.inner.watches.lock().unwrap();
         let watch = watches.entry(key.clone()).or_insert_with(|| {
             let events = resource.group.is_empty() && resource.kind == "Event";
-            let certificates = crate::certmanager::is_certificate(resource);
+            let cells: Option<fn(&mut Value)> = if crate::certmanager::is_certificate(resource) {
+                Some(crate::certmanager::add_validity)
+            } else if crate::argo::is_application(resource) {
+                Some(crate::argo::set_columns)
+            } else {
+                None
+            };
             let rows = Arc::new(Mutex::new(Rows {
                 cap: events.then_some(self.inner.settings.max_events),
-                certificates,
+                cells,
                 ..Rows::default()
             }));
             let path = DynamicObject::url_path(resource, namespace);
             let query = Query {
                 page_size: self.inner.settings.page_size,
-                include: if events || certificates {
+                include: if events || cells.is_some() {
                     "Object"
                 } else {
                     "Metadata"
@@ -383,8 +389,8 @@ impl Rows {
     }
 
     fn upsert(&mut self, table: &mut Value) {
-        if self.certificates {
-            crate::certmanager::add_validity(table);
+        if let Some(cells) = self.cells {
+            cells(table);
         }
         for row in table["rows"].as_array_mut().into_iter().flatten() {
             // managedFields are most of the bytes of a row and no view shows them.
@@ -541,7 +547,7 @@ async fn list(
                 rows.send(Update::Relisted);
             }
         }
-        // After upsert, which may add columns.
+        // After upsert, which may set the columns.
         rows.upsert(&mut page);
         if first {
             rows.columns = Some(page["columnDefinitions"].clone());

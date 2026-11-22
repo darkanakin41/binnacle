@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::argo::SYNC;
 use crate::certmanager::{EXPIRES, RENEWS};
 use crate::store::{Column, duration_secs};
 
@@ -36,6 +37,9 @@ pub struct Health {
     /// A pod that ran to completion, or a Helm release Secret, which a list may hide.
     #[serde(skip)]
     pub completed: bool,
+    /// An Argo CD Application out of sync with Git: not unhealthy, but listed right after the problems.
+    #[serde(skip)]
+    pub out_of_sync: bool,
 }
 
 /// The health of a `kind` object from its row: the Status (or Argo CD Health Status) cell, else a Ready condition cell,
@@ -79,6 +83,7 @@ pub fn evaluate(kind: &str, columns: &[Column], cells: &[Value]) -> Health {
         },
         completed: (kind == "Pod" && matches!(status_cell, Some("Completed" | "Succeeded")))
             || (kind == "Secret" && text("Type") == Some("helm.sh/release.v1")),
+        out_of_sync: kind == "Application" && text(SYNC) == Some("OutOfSync"),
     }
 }
 
@@ -514,6 +519,7 @@ mod tests {
             status: Status::Failing,
             problem: true,
             completed: false,
+            out_of_sync: false,
         };
         assert_eq!(
             serde_json::to_value(health).unwrap(),

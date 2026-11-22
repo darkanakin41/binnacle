@@ -735,9 +735,17 @@ fn sort_key<'a>(row: &'a Row, column: &Column, index: usize) -> Option<SortKey<'
     if column.name == "Last Seen" && !row.last_seen.is_empty() {
         return Some(SortKey::Text(&row.last_seen));
     }
-    // Problems first: ascending puts every unhealthy row before the others, by namespace and name.
+    // Problems first: ascending puts every unhealthy row, then every Application out of sync, before the others, by
+    // namespace and name.
     if column.name == "Status" {
-        return Some(SortKey::Number(!row.health.problem as u8 as f64));
+        let rank = if row.health.problem {
+            0.0
+        } else if row.health.out_of_sync {
+            1.0
+        } else {
+            2.0
+        };
+        return Some(SortKey::Number(rank));
     }
     match row.cells.get(index)? {
         Value::Number(number) => number.as_f64().map(SortKey::Number),
@@ -1164,6 +1172,33 @@ mod tests {
         assert_eq!(names(&store), ["b/api", "c/img"]);
         let window = store.window(0, 1, &mut Sent::default());
         assert!(row(&window.rows.unwrap()[0]).health.problem);
+    }
+
+    #[test]
+    fn sorts_applications_unhealthy_then_out_of_sync_first() {
+        let mut store = TableStore::new("Application", Vec::new());
+        let app = |name: &str, health: &str, sync: &str| json!({ "cells": [name, health, sync], "object": { "metadata": { "name": name, "namespace": "argocd" } } });
+        store.apply_page(table(json!({
+            "columnDefinitions": [
+                { "name": "Name", "type": "string" },
+                { "name": "Status", "type": "string" },
+                { "name": crate::argo::SYNC, "type": "string" },
+            ],
+            "rows": [
+                app("a", "Healthy", "Synced"),
+                app("b", "Healthy", "OutOfSync"),
+                app("c", "Progressing", "Synced"),
+                app("d", "Degraded", "Synced"),
+                app("e", "Missing", "OutOfSync"),
+            ],
+        })));
+        store
+            .set_query(sorted("Status", false), Filter::default())
+            .unwrap();
+        assert_eq!(
+            names(&store),
+            ["argocd/d", "argocd/e", "argocd/b", "argocd/a", "argocd/c"]
+        );
     }
 
     #[test]

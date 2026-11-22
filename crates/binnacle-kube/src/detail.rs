@@ -10,7 +10,7 @@ use crate::provenance::{self, Confidence, Metadata, Provenance, Rule};
 use crate::secrets::{is_secret, masked};
 use crate::store::Column;
 use crate::watch::table_request;
-use crate::{ConnectError, Kind, certmanager, eso, schedule};
+use crate::{ConnectError, Kind, argo, certmanager, eso, schedule};
 
 #[derive(Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -241,13 +241,7 @@ pub async fn read(
 
 /// The Argo CD Application `app`, as the tracking id names it; None when the user cannot read it or it does not exist.
 pub async fn argo_application(client: &Client, app: &str) -> Option<ArgoApplication> {
-    let resource = ApiResource {
-        group: "argoproj.io".into(),
-        version: "v1alpha1".into(),
-        api_version: "argoproj.io/v1alpha1".into(),
-        kind: "Application".into(),
-        plural: "applications".into(),
-    };
+    let resource = argo::application();
     // The tracking id names an Application outside the Argo CD namespace `<namespace>_<name>`, and a name holds no `_`.
     let (api, name) = match app.split_once('_') {
         Some((namespace, name)) => (
@@ -264,14 +258,12 @@ pub async fn argo_application(client: &Client, app: &str) -> Option<ArgoApplicat
         .await
         .ok()?;
     let found = list.items.into_iter().next()?;
-    let automated = &found.data["spec"]["syncPolicy"]["automated"];
-    // Argo CD 3 can keep the automated block and turn it off with `enabled: false`.
-    let automated = automated.is_object() && automated["enabled"] != false;
+    let (automated, self_heal) = argo::sync_policy(&found.data);
     Some(ArgoApplication {
         namespace: found.metadata.namespace.unwrap_or_default(),
         name: name.into(),
         automated,
-        self_heal: automated && found.data["spec"]["syncPolicy"]["automated"]["selfHeal"] == true,
+        self_heal,
     })
 }
 

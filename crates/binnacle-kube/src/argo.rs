@@ -1,0 +1,205 @@
+//! Argo CD Applications, read through the Kubernetes API: their list columns and sync policy.
+use kube::core::ApiResource;
+use serde_json::{Value, json};
+
+pub const GROUP: &str = "argoproj.io";
+/// The list column of an Application's sync status, Synced or OutOfSync.
+pub const SYNC: &str = "Sync";
+
+pub fn application() -> ApiResource {
+    ApiResource {
+        group: GROUP.into(),
+        version: "v1alpha1".into(),
+        api_version: format!("{GROUP}/v1alpha1"),
+        kind: "Application".into(),
+        plural: "applications".into(),
+    }
+}
+
+pub fn is_application(resource: &ApiResource) -> bool {
+    resource.group == GROUP && resource.kind == "Application"
+}
+
+/// Whether Argo CD syncs the Application when Git changes, and whether it also reverts a change made on the cluster.
+pub fn sync_policy(application: &Value) -> (bool, bool) {
+    let automated = &application["spec"]["syncPolicy"]["automated"];
+    // Argo CD 3 can keep the automated block and turn it off with `enabled: false`.
+    let on = automated.is_object() && automated["enabled"] != false;
+    (on, on && automated["selfHeal"] == true)
+}
+
+/// Replaces the columns of a Table of Applications read with their object (`includeObject=Object`): the CRD prints
+/// neither the destination, the last sync nor the sync policy, and hides the project and revision. The health goes
+/// in a Status column, which `health::evaluate` reads and the lists sort problems first by. Each row keeps only the
+/// object's metadata, as its status lists every resource the Application manages.
+pub(crate) fn set_columns(table: &mut Value) {
+    if table["columnDefinitions"]
+        .as_array()
+        .is_some_and(|columns| !columns.is_empty())
+    {
+        let column = |name: &str, format: &str| json!({ "name": name, "type": "string", "format": format, "priority": 0 });
+        table["columnDefinitions"] = json!([
+            column("Name", "name"),
+            column("Status", ""),
+            column(SYNC, ""),
+            column("Project", ""),
+            column("Destination", ""),
+            column("Revision", ""),
+            column("Last sync", "date-time"),
+            column("Sync policy", ""),
+            { "name": "Age", "type": "date", "format": "", "priority": 0 },
+        ]);
+    }
+    for row in table["rows"].as_array_mut().into_iter().flatten() {
+        let object = row["object"].take();
+        row["cells"] = cells(&object);
+        row["object"] = json!({ "metadata": object["metadata"] });
+    }
+}
+
+fn cells(application: &Value) -> Value {
+    let (spec, status) = (&application["spec"], &application["status"]);
+    // A multi-source Application lists its sources and their revisions.
+    let first = |single: &Value, many: &Value| {
+        if single.is_null() {
+            many[0].clone()
+        } else {
+            single.clone()
+        }
+    };
+    let source = first(&spec["source"], &spec["sources"]);
+    let revision = first(&status["sync"]["revision"], &status["sync"]["revisions"]);
+    let revision = revision.as_str().unwrap_or_default();
+    // A Git commit shows short, as Argo CD does; a chart version shows whole.
+    let short = if revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()) {
+        &revision[..7]
+    } else {
+        revision
+    };
+    let revision = [short, source["targetRevision"].as_str().unwrap_or_default()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let destination = &spec["destination"];
+    let cluster = destination["name"]
+        .as_str()
+        .or(destination["server"].as_str())
+        .unwrap_or_default();
+    let destination = match destination["namespace"].as_str() {
+        Some(namespace) if !namespace.is_empty() => format!("{cluster} / {namespace}"),
+        _ => cluster.to_owned(),
+    };
+    let policy = match sync_policy(application) {
+        (true, true) => "Auto, self-heal",
+        (true, false) => "Auto",
+        _ => "Manual",
+    };
+    json!([
+        application["metadata"]["name"],
+        status["health"]["status"],
+        status["sync"]["status"],
+        spec["project"],
+        destination,
+        revision,
+        status["operationState"]["finishedAt"],
+        policy,
+        application["metadata"]["creationTimestamp"],
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_an_application_by_its_health_sync_destination_revision_and_policy() {
+        let mut table = json!({
+            "columnDefinitions": [{ "name": "Name" }, { "name": "Sync Status" }, { "name": "Health Status" }],
+            "rows": [{
+                "cells": ["web", "OutOfSync", "Degraded"],
+                "object": {
+                    "metadata": { "name": "web", "namespace": "argocd" },
+                    "spec": {
+                        "project": "apps",
+                        "source": { "targetRevision": "main" },
+                        "destination": { "name": "in-cluster", "namespace": "apps" },
+                        "syncPolicy": { "automated": { "selfHeal": true } },
+                    },
+                    "status": {
+                        "health": { "status": "Degraded" },
+                        "sync": { "status": "OutOfSync", "revision": "9c41b2e0d3f81a92b9e40cf15c7d30e6a2b891c4" },
+                        "operationState": { "finishedAt": "2026-11-19T12:00:00Z" },
+                        "resources": [{ "kind": "Deployment", "name": "web" }],
+                    },
+                },
+            }],
+        });
+        set_columns(&mut table);
+        let names: Vec<_> = table["columnDefinitions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|column| column["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Name",
+                "Status",
+                SYNC,
+                "Project",
+                "Destination",
+                "Revision",
+                "Last sync",
+                "Sync policy",
+                "Age"
+            ]
+        );
+        let row = &table["rows"][0];
+        assert_eq!(
+            row["cells"],
+            json!([
+                "web",
+                "Degraded",
+                "OutOfSync",
+                "apps",
+                "in-cluster / apps",
+                "9c41b2e main",
+                "2026-11-19T12:00:00Z",
+                "Auto, self-heal",
+                null
+            ])
+        );
+        assert_eq!(
+            row["object"],
+            json!({ "metadata": { "name": "web", "namespace": "argocd" } })
+        );
+
+        // A watch event's Table has no column definitions; a never synced multi-source app has no status.
+        let mut event = json!({
+            "columnDefinitions": [],
+            "rows": [{ "object": { "metadata": { "name": "chart" }, "spec": {
+                "sources": [{ "targetRevision": "1.2.3" }],
+                "destination": { "server": "https://kubernetes.default.svc" },
+                "syncPolicy": { "automated": { "enabled": false } },
+            } } }],
+        });
+        set_columns(&mut event);
+        assert_eq!(event["columnDefinitions"], json!([]));
+        assert_eq!(
+            event["rows"][0]["cells"],
+            json!([
+                "chart",
+                null,
+                null,
+                null,
+                "https://kubernetes.default.svc",
+                "1.2.3",
+                null,
+                "Manual",
+                null
+            ])
+        );
+    }
+}
