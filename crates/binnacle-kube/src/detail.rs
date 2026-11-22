@@ -10,7 +10,7 @@ use crate::provenance::{self, Confidence, Metadata, Provenance, Rule};
 use crate::secrets::{is_secret, masked};
 use crate::store::Column;
 use crate::watch::table_request;
-use crate::{ConnectError, Kind, eso, schedule};
+use crate::{ConnectError, Kind, certmanager, eso, schedule};
 
 #[derive(Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,8 +23,9 @@ pub struct Detail {
     pub provenance: Provenance,
     /// Newest first; None when RBAC denies the user a list of the events.
     pub events: Option<Vec<ObjectEvent>>,
-    /// The pods on a Node, the Jobs of a CronJob, or the ExternalSecrets that read from a (Cluster)SecretStore, newest
-    /// first; None when RBAC denies their list. Empty for the other kinds.
+    /// The pods on a Node, the Jobs of a CronJob, the ExternalSecrets that read from a (Cluster)SecretStore, the
+    /// CertificateRequests of a Certificate or the Certificates of an Issuer or ClusterIssuer, newest first; None when
+    /// RBAC denies their list. Empty for the other kinds.
     pub children: Option<Vec<Child>>,
     /// Where a Secret of External Secrets Operator comes from: its ExternalSecret, then the store that one reads from.
     /// The store alone for an ExternalSecret; empty for other objects.
@@ -34,6 +35,9 @@ pub struct Detail {
     /// The Argo CD Application that deployed the object, with medium or high confidence; None when the user cannot
     /// read it, or Argo CD did not deploy the object.
     pub argo_application: Option<ArgoApplication>,
+    /// The cert-manager Certificate that issues a Secret, as its annotation names it; None for other objects, or when
+    /// it is gone or RBAC denies reading it.
+    pub certificate: Option<Value>,
 }
 
 /// An Argo CD Application and its sync policy, which says whether Argo CD reverts a change made on the cluster.
@@ -89,7 +93,10 @@ pub async fn read(
     } else {
         format!("{path}/{name}?includeObject=Object")
     };
-    let read: Value = client.request(table_request(&uri)).await?;
+    let mut read: Value = client.request(table_request(&uri)).await?;
+    if certmanager::is_certificate(&kind.resource) {
+        certmanager::add_validity(&mut read);
+    }
     let (object, health) = object_and_health(&kind.resource.kind, read);
     if object.is_null() {
         return Err(ConnectError::Failed {
@@ -171,9 +178,54 @@ pub async fn read(
                 None,
             )
         }
+        (certmanager::GROUP, "Certificate") => {
+            let path = DynamicObject::url_path(
+                &certmanager::resource("CertificateRequest", "certificaterequests"),
+                Some(namespace),
+            );
+            let requests = format!("{path}?includeObject=Metadata");
+            let owned = |object: &Value| {
+                object["metadata"]["ownerReferences"]
+                    .as_array()
+                    .is_some_and(|owners| owners.iter().any(|owner| owner["uid"] == uid))
+            };
+            let requests = rows(client, &requests, "CertificateRequest", owned).await?;
+            (requests, None)
+        }
+        (certmanager::GROUP, issuer @ ("Issuer" | "ClusterIssuer")) => {
+            let resource = certmanager::resource("Certificate", "certificates");
+            let path =
+                DynamicObject::url_path(&resource, (issuer == "Issuer").then_some(namespace));
+            // The issuerRef is in the spec, which only the object holds.
+            let certificates = format!("{path}?includeObject=Object");
+            let issues = |object: &Value| {
+                let issuer_ref = &object["spec"]["issuerRef"];
+                issuer_ref["name"] == name
+                    && issuer_ref["kind"].as_str().unwrap_or("Issuer") == issuer
+                    && issuer_ref["group"].as_str().unwrap_or(certmanager::GROUP)
+                        == certmanager::GROUP
+            };
+            (
+                rows(client, &certificates, "Certificate", issues).await?,
+                None,
+            )
+        }
         _ => (Some(Vec::new()), None),
     };
     let upstream = eso::upstream(client, &object).await;
+    let certificate = match object["metadata"]["annotations"][certmanager::CERTIFICATE_NAME]
+        .as_str()
+    {
+        Some(certificate) if is_secret(kind) => {
+            let resource = certmanager::resource("Certificate", "certificates");
+            let api = Api::<DynamicObject>::namespaced_with(client.clone(), namespace, &resource);
+            match api.get(certificate).await {
+                Err(kube::Error::Api(status)) if matches!(status.code, 403 | 404) => None,
+                read => Some(shown(serde_json::to_value(read?)?)),
+            }
+        }
+        _ => None,
+    };
     Ok(Detail {
         object,
         health,
@@ -183,6 +235,7 @@ pub async fn read(
         next_run,
         argo_application,
         upstream,
+        certificate,
     })
 }
 
@@ -248,7 +301,13 @@ async fn rows(
 ) -> Result<Option<Vec<Child>>, ConnectError> {
     match client.request::<Value>(table_request(uri)).await {
         Err(kube::Error::Api(status)) if status.code == 403 => Ok(None),
-        table => Ok(Some(children(kind, &table?, keep))),
+        table => {
+            let mut table = table?;
+            if kind == "Certificate" {
+                certmanager::add_validity(&mut table);
+            }
+            Ok(Some(children(kind, &table, keep)))
+        }
     }
 }
 

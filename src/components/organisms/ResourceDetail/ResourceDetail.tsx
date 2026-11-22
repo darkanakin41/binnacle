@@ -17,13 +17,14 @@ import "./ResourceDetail.css";
 const YamlView = lazy(() => import("../YamlView/YamlView").then(({ YamlView }) => ({ default: YamlView })));
 
 export type ObjectEvent = { type: string; reason: string; message: string; count: number; last: string };
-/** A pod on a node, a job of a CronJob or an ExternalSecret of a store; `status` is its Status cell. */
+/** A pod on a node, a job of a CronJob, an ExternalSecret of a store, a CertificateRequest or a Certificate; `status` is its Status cell. */
 export type Child = { namespace: string; name: string; created: string; status: string; health: Health };
 /**
  * As `resource_detail` returns it; `events` and `children` are null when the user may not list them. `children` holds
- * the pods of a Node, the jobs of a CronJob or the ExternalSecrets of a store, `nextRun` when a CronJob runs next
- * (RFC 3339), `upstream` the ExternalSecret of a Secret and then its store, or the store of an ExternalSecret.
- * `argoApplication` is null unless Argo CD deployed the object and the user can read its Application.
+ * the pods of a Node, the jobs of a CronJob, the ExternalSecrets of a store, the requests of a Certificate or the
+ * Certificates of an Issuer, `nextRun` when a CronJob runs next (RFC 3339), `upstream` the ExternalSecret of a Secret
+ * and then its store, or the store of an ExternalSecret, and `certificate` the cert-manager Certificate that issues a
+ * Secret. `argoApplication` is null unless Argo CD deployed the object and the user can read its Application.
  */
 export type Detail = {
   object: KubeObject;
@@ -34,6 +35,7 @@ export type Detail = {
   nextRun: string | null;
   argoApplication: ArgoApplication | null;
   upstream: KubeObject[];
+  certificate: KubeObject | null;
 };
 
 type Props = {
@@ -58,9 +60,11 @@ type Props = {
 export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs, edit, secret }: Props) {
   const [view, setView] = useState("overview");
   const object = detail?.object;
-  // The list's health shows when the object reports no status of its own, such as an HPA at its maximum.
+  // The list's health shows when the object reports no status of its own, such as an HPA at its maximum, or when it
+  // finds a problem the status misses, such as a Ready Certificate that is late to renew.
   const health = detail?.health.status;
-  const summary = object && (summaryStatus(object) ?? (health && health !== "ok" ? { status: health, reason: undefined } : undefined));
+  const own = object && summaryStatus(object);
+  const summary = object && (own && !(detail.health.problem && own.status === "ok") ? own : health && health !== "ok" ? { status: health, reason: undefined } : undefined);
   const refs = object ? related(object) : [];
   const created = object?.metadata.creationTimestamp;
   const meta = [object?.metadata.namespace, object?.spec?.nodeName, object?.status?.podIP, created && `created ${age(created)} ago`];

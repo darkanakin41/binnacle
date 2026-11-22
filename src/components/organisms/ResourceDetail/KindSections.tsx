@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
-import { age } from "../ResourceList/columns";
+import { age, relative } from "../ResourceList/columns";
 import type { Child, Detail } from "./ResourceDetail";
 import { SecretData } from "./SecretData";
 import { Section } from "./Section";
@@ -36,12 +36,18 @@ type CronJob = {
   status?: { lastScheduleTime?: string; lastSuccessfulTime?: string };
 };
 
+type Certificate = {
+  metadata: { name: string; namespace?: string };
+  spec: { secretName: string; issuerRef: { name: string; kind?: string; group?: string }; dnsNames?: string[]; commonName?: string };
+  status?: { notAfter?: string; renewalTime?: string; revision?: number };
+};
+
 // The object is JSON as the API server sends it; each kind reads only the fields it shows.
 const as = <T,>(object: KubeObject) => object as unknown as T;
 
 /**
- * The sections the Overview of an HPA, a Node, a Job, a CronJob, a Secret or an External Secrets Operator kind shows
- * before the generic ones; none for other kinds.
+ * The sections the Overview of an HPA, a Node, a Job, a CronJob, a Secret, an External Secrets Operator kind or a
+ * cert-manager Certificate or issuer shows before the generic ones; none for other kinds.
  */
 export function KindSections({ detail, onOpen, secret }: Props) {
   const { object } = detail;
@@ -59,6 +65,7 @@ export function KindSections({ detail, onOpen, secret }: Props) {
       return (
         <>
           {source?.kind === "ExternalSecret" && <ExternalSecretSections externalSecret={as<ExternalSecret>(source)} store={store && as<Store>(store)} onOpen={onOpen} />}
+          {detail.certificate && <Issuance certificate={as<Certificate>(detail.certificate)} from="Secret" onOpen={onOpen} />}
           <SecretData {...as<Secret>(object)} access={secret} />
         </>
       );
@@ -68,6 +75,22 @@ export function KindSections({ detail, onOpen, secret }: Props) {
     case "external-secrets.io/SecretStore":
     case "external-secrets.io/ClusterSecretStore":
       return <StoreSections store={as<Store>(object)} readers={detail.children} onOpen={onOpen} />;
+    case "cert-manager.io/Certificate":
+      return (
+        <>
+          <Issuance certificate={as<Certificate>(object)} from="Certificate" onOpen={onOpen} />
+          <Section title="Requests">
+            <Children kind="CertificateRequest" group="cert-manager.io" items={detail.children} onOpen={onOpen} />
+          </Section>
+        </>
+      );
+    case "cert-manager.io/Issuer":
+    case "cert-manager.io/ClusterIssuer":
+      return (
+        <Section title="Certificates">
+          <Children kind="Certificate" group="cert-manager.io" items={detail.children} onOpen={onOpen} />
+        </Section>
+      );
     default:
       return null;
   }
@@ -306,7 +329,59 @@ function StoreSections({ store, readers, onOpen }: { store: Store; readers: Chil
   );
 }
 
-/** The pods on a node or the jobs of a CronJob, each opening its own detail. */
+const when = (time?: string) => time && `${relative(time)}, ${new Date(time).toLocaleString()}`;
+
+/**
+ * Where a TLS Secret comes from, Secret <- Certificate <- issuer, each a link but the object shown, and when the
+ * certificate expires and renews, from the Certificate status: the Secret's data stays unread.
+ */
+function Issuance({ certificate: { metadata, spec, status }, from, onOpen }: { certificate: Certificate; from: "Secret" | "Certificate"; onOpen: (ref: Ref) => void }) {
+  const namespace = metadata.namespace ?? "";
+  const issuer = spec.issuerRef;
+  const issuerKind = issuer.kind ?? "Issuer";
+  const chain: [Ref, boolean][] = [
+    [{ group: "", kind: "Secret", namespace, name: spec.secretName }, from === "Secret"],
+    [{ group: "cert-manager.io", kind: "Certificate", namespace, name: metadata.name }, from === "Certificate"],
+    [{ group: issuer.group ?? "cert-manager.io", kind: issuerKind, namespace: issuerKind === "ClusterIssuer" ? "" : namespace, name: issuer.name }, false],
+  ];
+  return (
+    <>
+      <Section title="Where it comes from">
+        <div className="chain">
+          {chain.map(([ref, here], i) => (
+            <span key={ref.kind} className="chain">
+              {i > 0 && <span aria-hidden="true">&larr;</span>}
+              {here ? (
+                <span>
+                  <span className="k">{ref.kind}</span> {ref.name}
+                </span>
+              ) : (
+                <button type="button" className="link" onClick={() => onOpen(ref)}>
+                  <span className="k">{ref.kind}</span> {ref.name}
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      </Section>
+      <Section title="Validity">
+        <Rows
+          rows={[
+            ["Expires", when(status?.notAfter) ?? "Not issued yet"],
+            ["Renews", when(status?.renewalTime)],
+            ["Revision", status?.revision],
+            ["Names", [spec.commonName, ...(spec.dnsNames ?? [])].filter(Boolean).join(", ") || undefined],
+          ]}
+        />
+      </Section>
+    </>
+  );
+}
+
+/**
+ * The pods on a node, the jobs of a CronJob, the ExternalSecrets of a store, the requests of a Certificate or the
+ * Certificates of an issuer, each opening its own detail.
+ */
 export function Children({ kind, group, items, onOpen }: { kind: string; group: string; items: Child[] | null; onOpen: (ref: Ref) => void }) {
   if (items === null) return <p className="faint">You cannot list them.</p>;
   if (items.length === 0) return <p className="faint">None.</p>;

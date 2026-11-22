@@ -8,7 +8,7 @@ import { ResourceDetail, type Detail } from "./ResourceDetail";
 // error states, and no hover of its own.
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const OK = { status: "ok", problem: false } as const;
-const EXTRA = { health: OK, children: [], nextRun: null, argoApplication: null, upstream: [], provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
+const EXTRA = { health: OK, children: [], nextRun: null, argoApplication: null, upstream: [], certificate: null, provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
 
 const POD: Detail = {
   object: {
@@ -468,5 +468,83 @@ export const SecretStore: Story = {
     await expect(canvas.getByRole("region", { name: "Provider" })).toHaveTextContent("Providervault https://vault.home.arpa");
     await userEvent.click(canvas.getByRole("button", { name: "ExternalSecret nextcloud-db" }));
     await expect(args.onOpen).toHaveBeenCalledWith({ group: "external-secrets.io", kind: "ExternalSecret", namespace: "apps", name: "nextcloud-db" });
+  },
+};
+
+const days = (count: number) => new Date(Date.now() + count * 86_400_000).toISOString();
+
+const CERTIFICATE: Detail["object"] = {
+  apiVersion: "cert-manager.io/v1",
+  kind: "Certificate",
+  metadata: { name: "open-webui-tls", namespace: "apps", uid: "c9", creationTimestamp: ago(23 * 1440) },
+  spec: { secretName: "open-webui-tls", dnsNames: ["chat.home.arpa"], issuerRef: { name: "letsencrypt-prod", kind: "ClusterIssuer" } },
+  status: {
+    conditions: [{ type: "Ready", status: "True", reason: "Ready", message: "Certificate is up to date and has not expired" }],
+    notAfter: days(67),
+    renewalTime: days(37),
+    revision: 4,
+  },
+} as Detail["object"];
+
+/** A Certificate: where its Secret comes from, when it expires and renews, and its requests. */
+export const Certificate: Story = {
+  args: {
+    kind: "Certificate",
+    name: "open-webui-tls",
+    detail: {
+      object: CERTIFICATE,
+      ...EXTRA,
+      children: [{ namespace: "apps", name: "open-webui-tls-4", created: ago(23 * 1440), status: "", health: OK }],
+      events: [],
+    },
+  },
+  play: async ({ canvas, args }) => {
+    const validity = canvas.getByRole("region", { name: "Validity" });
+    await expect(validity).toHaveTextContent(/Expiresin 6[67]d/);
+    await expect(validity).toHaveTextContent(/Renewsin 3[67]d/);
+    await expect(validity).toHaveTextContent("Revision4");
+    await userEvent.click(canvas.getByRole("button", { name: "ClusterIssuer letsencrypt-prod" }));
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "cert-manager.io", kind: "ClusterIssuer", namespace: "", name: "letsencrypt-prod" });
+    await userEvent.click(canvas.getByRole("button", { name: "Secret open-webui-tls" }));
+    await expect(args.onOpen).toHaveBeenLastCalledWith({ group: "", kind: "Secret", namespace: "apps", name: "open-webui-tls" });
+    await expect(canvas.getByRole("button", { name: "CertificateRequest open-webui-tls-4" })).toBeVisible();
+  },
+};
+
+/** A Ready Certificate late to renew: the header shows the list's failure, not the Ready condition. */
+export const CertificateLate: Story = {
+  args: {
+    kind: "Certificate",
+    name: "open-webui-tls",
+    detail: { object: CERTIFICATE, ...EXTRA, health: { status: "fail", problem: true }, events: [] },
+  },
+  play: async ({ canvasElement }) => {
+    await expect(canvasElement.querySelector(".dhead .pill.fail")).not.toBeNull();
+  },
+};
+
+/** A TLS Secret that a Certificate issues: the chain links back, and the expiry comes from the Certificate. */
+export const TlsSecret: Story = {
+  args: {
+    kind: "Secret",
+    name: "open-webui-tls",
+    detail: {
+      object: {
+        apiVersion: "v1",
+        kind: "Secret",
+        metadata: { name: "open-webui-tls", namespace: "apps", uid: "s9", annotations: { "cert-manager.io/certificate-name": "open-webui-tls" } },
+        ...{ type: "kubernetes.io/tls", data: { "tls.crt": MASK, "tls.key": MASK } },
+      },
+      ...EXTRA,
+      certificate: CERTIFICATE,
+      events: [],
+    },
+    secret: { reveal: fn(), copy: fn(), denied: null },
+  },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.getByRole("region", { name: "Validity" })).toHaveTextContent(/Expiresin 6[67]d/);
+    await userEvent.click(canvas.getByRole("button", { name: "Certificate open-webui-tls" }));
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "cert-manager.io", kind: "Certificate", namespace: "apps", name: "open-webui-tls" });
+    await expect(args.secret!.reveal).not.toHaveBeenCalled();
   },
 };
