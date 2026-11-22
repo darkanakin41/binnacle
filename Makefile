@@ -155,16 +155,15 @@ cert-manager: cluster
 		sleep 2; \
 	done; echo 'the cert-manager webhook did not answer within 120 s' >&2; exit 1
 
-# Only the CRDs of Argo CD, from its official manifests at a release tag, which the node's kubectl fetches: the app reads
+# Only the CRDs of Argo CD, from its stored official manifests at a release tag: the app reads
 # Applications through the Kubernetes API, and the tests write their status, which a running controller would overwrite.
 # Server-side, as the CRDs are too large for the last-applied annotation. Skipped once the CRDs carry this version.
 ARGO_CD_VERSION := v3.6.2
-ARGO_CD_CRDS := https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGO_CD_VERSION)/manifests/crds
 argo-cd: cluster
 	docker exec k3d-$(CLUSTER)-server-0 kubectl get crd applications.argoproj.io -o jsonpath='{.metadata.annotations.binnacle\.dev/argo-cd}' 2>/dev/null \
 		| grep -qx '$(ARGO_CD_VERSION)' \
-	|| { docker exec k3d-$(CLUSTER)-server-0 kubectl apply --server-side --force-conflicts -f $(ARGO_CD_CRDS)/application-crd.yaml \
-		-f $(ARGO_CD_CRDS)/applicationset-crd.yaml -f $(ARGO_CD_CRDS)/appproject-crd.yaml >/dev/null \
+	|| { docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply --server-side --force-conflicts -f - \
+		< $(VENDOR)/argo-cd-crds-$(ARGO_CD_VERSION).yaml >/dev/null \
 	&& docker exec k3d-$(CLUSTER)-server-0 kubectl annotate --overwrite crd applications.argoproj.io binnacle.dev/argo-cd=$(ARGO_CD_VERSION); }
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established \
 		crd/applications.argoproj.io crd/applicationsets.argoproj.io crd/appprojects.argoproj.io
@@ -174,12 +173,14 @@ VENDOR := e2e/vendor
 # scripts/bench/run.sh reads it to find the stored kwok manifests.
 export KWOK_VERSION := v0.8.0
 vendor-update: ## Download the test manifests of the versions set in the Makefile into e2e/vendor
-	rm -f $(VENDOR)/kwok-*.yaml $(VENDOR)/external-secrets-*.yaml $(VENDOR)/cert-manager-*.yaml
-	set -e; vendor() { { echo "# Source: $$1"; curl -fsSL "$$1"; } > $(VENDOR)/$$2; }; \
-	vendor https://github.com/kubernetes-sigs/kwok/releases/download/$(KWOK_VERSION)/kwok.yaml kwok-$(KWOK_VERSION).yaml; \
-	vendor https://github.com/kubernetes-sigs/kwok/releases/download/$(KWOK_VERSION)/stage-fast.yaml kwok-stage-fast-$(KWOK_VERSION).yaml; \
-	vendor https://github.com/external-secrets/external-secrets/releases/download/$(ESO_VERSION)/external-secrets.yaml external-secrets-$(ESO_VERSION).yaml; \
-	vendor https://github.com/cert-manager/cert-manager/releases/download/$(CERT_MANAGER_VERSION)/cert-manager.yaml cert-manager-$(CERT_MANAGER_VERSION).yaml
+	rm -f $(VENDOR)/kwok-*.yaml $(VENDOR)/external-secrets-*.yaml $(VENDOR)/cert-manager-*.yaml $(VENDOR)/argo-cd-*.yaml
+	set -e; vendor() { out=$$1; shift; for url; do [ "$$url" = "$$1" ] || echo ---; echo "# Source: $$url"; curl -fsSL "$$url"; done > $(VENDOR)/$$out; }; \
+	vendor kwok-$(KWOK_VERSION).yaml https://github.com/kubernetes-sigs/kwok/releases/download/$(KWOK_VERSION)/kwok.yaml; \
+	vendor kwok-stage-fast-$(KWOK_VERSION).yaml https://github.com/kubernetes-sigs/kwok/releases/download/$(KWOK_VERSION)/stage-fast.yaml; \
+	vendor external-secrets-$(ESO_VERSION).yaml https://github.com/external-secrets/external-secrets/releases/download/$(ESO_VERSION)/external-secrets.yaml; \
+	vendor cert-manager-$(CERT_MANAGER_VERSION).yaml https://github.com/cert-manager/cert-manager/releases/download/$(CERT_MANAGER_VERSION)/cert-manager.yaml; \
+	crds=https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGO_CD_VERSION)/manifests/crds; \
+	vendor argo-cd-crds-$(ARGO_CD_VERSION).yaml $$crds/application-crd.yaml $$crds/applicationset-crd.yaml $$crds/appproject-crd.yaml
 
 cluster-delete: ## Delete the local k3d cluster
 	k3d cluster delete $(CLUSTER)
