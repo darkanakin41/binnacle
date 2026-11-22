@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev storybook test it e2e lint fmt fmt-check licences ci dev-image cluster cluster-delete bench bench-check release-linux release-windows
+.PHONY: help dev storybook test it e2e eso lint fmt fmt-check licences ci dev-image cluster cluster-delete bench bench-check release-linux release-windows
 
 ifneq ($(OS),Windows_NT)
 export UID := $(shell id -u)
@@ -43,7 +43,7 @@ test: dev-image ## Run the Rust and frontend tests, and the Storybook interactio
 # The tests get a kubeconfig with only the k3d cluster, at 127.0.0.1: the API port k3d publishes on the Docker host,
 # local or docker-in-docker, where k3d may name another host. Add more with `#[ignore]` tests in crates/binnacle-kube/tests.
 # The kwok controller runs the fake pods of the log stream cap test, on a node the test adds.
-it: dev-image cluster ## Run the Rust integration tests against the k3d cluster
+it: dev-image cluster eso ## Run the Rust integration tests against the k3d cluster
 	@mkdir -p $(dir $(IT_KUBECONFIG))
 	CLUSTER=$(CLUSTER) scripts/bench/run.sh kwok_controller
 	(umask 077 && k3d kubeconfig get $(CLUSTER) | sed 's#server: https://[^:]*:#server: https://127.0.0.1:#' > $(IT_KUBECONFIG))
@@ -54,11 +54,12 @@ it: dev-image cluster ## Run the Rust integration tests against the k3d cluster
 # through the Docker host gateway, a name the server certificate lacks, so TLS checks the name localhost instead.
 # The kubectl inside the k3d node installs the test CRD, the unhealthy pod, the pod to delete, the objects of the kind
 # details, the logging pods, the deployment to edit, the pod to open shells in, the service to forward, an object as
-# Helm labels it, the Secret to reveal and a Secret an ExternalSecret owns, with the cluster's own admin credentials.
+# Helm labels it, the Secret to reveal, the ESO chains and a Secret an ExternalSecret owns, with the cluster's own admin
+# credentials.
 # The Job is created from the CronJob, so the CronJob owns it. The read-only user gets a kubeconfig of its own: the
 # e2e one with its token in place of the admin certificate, and its names suffixed with -readonly.
 # Plain cargo builds the app: tauri-cli starts an inotify watcher, which fails on runners whose inotify instances run out.
-e2e: dev-image cluster ## Run the end-to-end tests on the built app against the k3d cluster
+e2e: dev-image cluster eso ## Run the end-to-end tests on the built app against the k3d cluster
 	@mkdir -p node_modules $(dir $(E2E_KUBECONFIG))
 	(umask 077 && k3d kubeconfig get $(CLUSTER) \
 		| sed -e 's#server: https://[^:]*:#server: https://host.docker.internal:#' -e '/server: /a\    tls-server-name: localhost' > $(E2E_KUBECONFIG))
@@ -81,8 +82,7 @@ e2e: dev-image cluster ## Run the end-to-end tests on the built app against the 
 	docker exec k3d-$(CLUSTER)-server-0 kubectl rollout status deploy/e2e-forward --timeout=180s
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/provenance.yaml
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/secret.yaml
-	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/external-secret-crd.yaml
-	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established crd/externalsecrets.external-secrets.io
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/external-secrets.yaml
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/managed-secret.yaml
 	uid=$$(docker exec k3d-$(CLUSTER)-server-0 kubectl get externalsecret e2e-eso-db -o jsonpath='{.metadata.uid}') \
 		&& docker exec k3d-$(CLUSTER)-server-0 kubectl patch secret e2e-eso-db --type merge -p \
@@ -94,6 +94,22 @@ e2e: dev-image cluster ## Run the end-to-end tests on the built app against the 
 	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig \
 		-v $(CURDIR)/$(E2E_READONLY_KUBECONFIG):/kubeconfig-readonly:ro -e E2E_READONLY_KUBECONFIG=/kubeconfig-readonly -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle e2e \
 		sh -c '$(INSTALL) && $(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol && xvfb-run -a node --test --test-concurrency=1 --test-force-exit "e2e/*.e2e.mjs"'
+
+# External Secrets Operator from its release manifest, which installs into `default`: moved to a namespace of its own,
+# so its pods and Secrets stay out of the e2e objects there. Skipped once the cluster runs this version. The webhook
+# must serve before the e2e fixtures create stores.
+ESO_VERSION := v2.14.0
+eso: cluster
+	docker exec k3d-$(CLUSTER)-server-0 kubectl -n external-secrets get deploy external-secrets \
+		-o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | grep -q ':$(ESO_VERSION)$$' \
+	|| { docker exec k3d-$(CLUSTER)-server-0 kubectl create namespace external-secrets --dry-run=client -o yaml \
+		| docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - \
+	&& curl -fsSL https://github.com/external-secrets/external-secrets/releases/download/$(ESO_VERSION)/external-secrets.yaml \
+		| sed -e 's/namespace: default$$/namespace: external-secrets/' -e 's/-namespace=default$$/-namespace=external-secrets/' \
+			-e 's/webhook\.default\.svc/webhook.external-secrets.svc/' \
+		| docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply --server-side --force-conflicts -f - >/dev/null; }
+	docker exec k3d-$(CLUSTER)-server-0 kubectl -n external-secrets rollout status deploy/external-secrets-webhook --timeout=180s
+	docker exec k3d-$(CLUSTER)-server-0 kubectl -n external-secrets rollout status deploy/external-secrets --timeout=180s
 
 lint: dev-image ## Run clippy with warnings as errors and the TypeScript check
 	@mkdir -p node_modules
