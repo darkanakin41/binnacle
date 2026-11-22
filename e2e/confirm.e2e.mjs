@@ -81,7 +81,7 @@ test("read-only mode hides Delete, and the app refuses a delete anyway", async (
 test("on a production cluster, deleting a pod needs its name typed; Cancel keeps the pod", async () => {
   await safety({ environment: "Production", readOnly: false });
   const detail = await openPod();
-  await (await detail.findElement(By.xpath('.//button[.="Delete"]'))).click();
+  await (await driver.wait(async () => (await detail.findElements(By.xpath('.//button[.="Delete"]')))[0], 10_000, "Delete shown")).click();
 
   const dialog = await driver.wait(until.elementLocated(By.css("dialog[open]")), 10_000);
   assert.match(await dialog.getText(), new RegExp(`Pod in default on ${context}`));
@@ -99,7 +99,8 @@ test("on a production cluster, deleting a pod needs its name typed; Cancel keeps
 test("on a production cluster, typing the pod name and confirming deletes the pod", async () => {
   await safety({ environment: "Production", readOnly: false });
   const detail = await openPod();
-  await (await detail.findElement(By.xpath('.//button[.="Delete"]'))).click();
+  // Delete shows once the access review of the delete answered.
+  await (await driver.wait(async () => (await detail.findElements(By.xpath('.//button[.="Delete"]')))[0], 10_000, "Delete shown")).click();
   const dialog = await driver.wait(until.elementLocated(By.css("dialog[open]")), 10_000);
   await dialog.findElement(By.xpath(`.//label[normalize-space()="Type ${POD} to confirm"]/following::input[1]`)).sendKeys(POD);
   const confirm = await dialog.findElement(By.xpath('.//button[.="Delete pod"]'));
