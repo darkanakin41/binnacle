@@ -31,13 +31,15 @@ export function KindList({ context, cluster, kind: id, label, onOpen, onOutage }
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
   const pods = group === "" && kind === "Pod";
+  // Helm keeps one Secret per release revision, which crowds the list.
+  const secrets = group === "" && kind === "Secret";
   const [shown, setShown] = useState<Shown>({ total: 0, offset: 0, count: 0, hidden: 0, columns: [], rows: [], managers: [] });
   const [error, setError] = useState<string>();
   const [labelError, setLabelError] = useState<string>();
   const [range, setRange] = useState({ offset: 0, limit: 0 });
   const events = id === "/Event";
   const [sort, setSort] = useState<Sort>({ column: events ? "Last Seen" : "Status" });
-  const [filter, setFilter] = useState<Filter>(pods ? { hideCompleted: true } : {});
+  const [filter, setFilter] = useState<Filter>(pods || secrets ? { hideCompleted: true } : {});
   const [grouping, setGrouping] = useState<Grouping>();
   const [selected, setSelected] = useState<string>();
   // undefined until the access review answers, null when the user may list the kind.
@@ -147,6 +149,7 @@ export function KindList({ context, cluster, kind: id, label, onOpen, onOutage }
       onFilter={setFilter}
       warningFilter={events}
       labelError={labelError}
+      hideToggle={pods ? "Hide completed" : secrets ? "Hide Helm releases" : undefined}
       grouped={pods ? grouping !== undefined : undefined}
       onGrouped={pods ? (grouped) => setGrouping(grouped ? { expanded: [] } : undefined) : undefined}
       selectedKey={selected}

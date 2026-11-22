@@ -43,7 +43,8 @@ export type Entry = Row | { group: Group };
 
 export const entryKey = (entry: Entry) => ("group" in entry ? entry.group.key : entry.key);
 
-// `total` counts the entries, `count` the rows that pass the filter, `hidden` the completed pods it hides.
+// `total` counts the entries, `count` the rows that pass the filter, `hidden` the rows it hides by default: completed pods,
+// Helm release Secrets.
 // `managers` are the Managed by kinds of all the rows, "" for none. Updates leave out `columns`, `rows` and `managers`
 // when they did not change.
 export type Window = { total: number; offset: number; count: number; hidden: number; columns?: Column[]; rows?: Entry[]; managers?: string[] };

@@ -131,7 +131,7 @@ const GROUPED: Entry[] = [
 
 /** Pods by owner, with the completed ones hidden: a group row expands or collapses on click or Enter. */
 export const Grouped: Story = {
-  args: { rows: GROUPED, total: GROUPED.length, count: 692, hidden: 312, grouped: true, onGrouped: fn(), filter: { hideCompleted: true } },
+  args: { rows: GROUPED, total: GROUPED.length, count: 692, hidden: 312, hideToggle: "Hide completed", grouped: true, onGrouped: fn(), filter: { hideCompleted: true } },
   play: async ({ canvas, args }) => {
     const web = canvas.getByRole("row", { name: /ReplicaSet open-webui/ });
     await expect(web).toHaveAttribute("aria-expanded", "true");
@@ -159,7 +159,7 @@ export const Grouped: Story = {
 
 /** The same pods flat: the pod list offers grouping and hiding without using them. */
 export const PodsFlat: Story = {
-  args: { grouped: false, onGrouped: fn(), filter: { hideCompleted: true }, hidden: 3 },
+  args: { grouped: false, onGrouped: fn(), hideToggle: "Hide completed", filter: { hideCompleted: true }, hidden: 3 },
   play: async ({ canvas, args }) => {
     await expect(canvas.getByRole("radio", { name: "Flat" })).toBeChecked();
     await expect(canvas.queryAllByRole("row", { expanded: true })).toHaveLength(0);

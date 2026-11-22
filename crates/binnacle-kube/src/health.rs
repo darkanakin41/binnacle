@@ -32,7 +32,7 @@ pub struct Health {
     pub status: Status,
     /// Counted as unhealthy: Failing, Unknown, or Pending past the timeout.
     pub problem: bool,
-    /// A pod that ran to completion, which a list may hide.
+    /// A pod that ran to completion, or a Helm release Secret, which a list may hide.
     #[serde(skip)]
     pub completed: bool,
 }
@@ -70,7 +70,8 @@ pub fn evaluate(kind: &str, columns: &[Column], cells: &[Value]) -> Health {
             Status::Pending => stuck(),
             Status::Ok | Status::Limit | Status::Terminating => false,
         },
-        completed: kind == "Pod" && matches!(status_cell, Some("Completed" | "Succeeded")),
+        completed: (kind == "Pod" && matches!(status_cell, Some("Completed" | "Succeeded")))
+            || (kind == "Secret" && text("Type") == Some("helm.sh/release.v1")),
     }
 }
 
@@ -412,6 +413,22 @@ mod tests {
         assert!(!completed("Pod", "Error"));
         assert!(!completed("Pod", "Running"));
         assert!(!completed("Job", "Completed"));
+    }
+
+    #[test]
+    fn marks_helm_release_secrets_as_completed_so_lists_hide_them() {
+        let secret = columns(&["Name", "Type", "Data", "Age"]);
+        let completed = |kind: &str, kind_type: &str| {
+            evaluate(
+                kind,
+                &secret,
+                json!(["a", kind_type, 1, "1d"]).as_array().unwrap(),
+            )
+            .completed
+        };
+        assert!(completed("Secret", "helm.sh/release.v1"));
+        assert!(!completed("Secret", "Opaque"));
+        assert!(!completed("ConfigMap", "helm.sh/release.v1"));
     }
 
     #[test]

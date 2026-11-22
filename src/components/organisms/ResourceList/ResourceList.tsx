@@ -18,8 +18,10 @@ type Props = {
   total: number;
   /** The rows that pass the filter. */
   count: number;
-  /** The completed pods the filter hides. */
+  /** The rows `hideToggle` hides. */
   hidden?: number;
+  /** The label of the toggle that hides some rows, such as the completed pods or the Helm release Secrets. */
+  hideToggle?: string;
   loading?: boolean;
   error?: string;
   /** Shown above the rows, such as why the cluster is unreachable. */
@@ -32,7 +34,7 @@ type Props = {
   warningFilter?: boolean;
   /** Why the label selector is not valid. */
   labelError?: string;
-  /** Pods only: lists them by owner, and offers to hide the completed ones. */
+  /** Pods only: lists them by owner. */
   grouped?: boolean;
   onGrouped?: (grouped: boolean) => void;
   selectedKey?: string;
@@ -50,7 +52,7 @@ const STEP = 10;
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
   const { label, columns, rows, offset, total, count, hidden = 0, loading, error, notice, sort, onSort, filter, onFilter, warningFilter, labelError } = props;
-  const { grouped, onGrouped, selectedKey, onSelect, managers = [] } = props;
+  const { grouped, onGrouped, hideToggle, selectedKey, onSelect, managers = [] } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const onRange = useRef(props.onRange);
   onRange.current = props.onRange;
@@ -130,15 +132,6 @@ export function ResourceList(props: Props) {
               value={grouped ? "owner" : "flat"}
               onChange={(value) => onGrouped(value === "owner")}
             />
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-pressed={!!filter.hideCompleted}
-              onClick={() => onFilter({ ...filter, hideCompleted: !filter.hideCompleted })}
-            >
-              Hide completed
-              {filter.hideCompleted && <span className="rlist-hidden">{hidden} hidden</span>}
-            </Button>
           </>
         )}
         {(managers.length > 0 || filter.managedBy !== undefined) && (
@@ -156,6 +149,12 @@ export function ResourceList(props: Props) {
               </option>
             ))}
           </select>
+        )}
+        {hideToggle && (
+          <Button size="sm" variant="ghost" aria-pressed={!!filter.hideCompleted} onClick={() => onFilter({ ...filter, hideCompleted: !filter.hideCompleted })}>
+            {hideToggle}
+            {filter.hideCompleted && <span className="rlist-hidden">{hidden} hidden</span>}
+          </Button>
         )}
         {/* The headers sort with the mouse; this sorts with the keyboard and keeps the rows first in the list region. */}
         {sortable.length > 0 && (
