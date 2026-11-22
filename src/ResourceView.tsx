@@ -3,10 +3,11 @@ import { useEffect, useId, useMemo, useState } from "react";
 import type { ConnectError } from "./App";
 import { displayName, environmentOf, type ClusterSettings } from "./clusters";
 import type { Resource } from "./Palette";
-import { useDenial } from "./access";
-import { confirmation } from "./safety";
+import { useDenial, type Denial } from "./access";
+import { actionCheck, objectActions, type ObjectAction } from "./actions";
 import { Button } from "./components/atoms/Button/Button";
 import { TAGS } from "./components/atoms/EnvTag/EnvTag";
+import { Input } from "./components/atoms/Input/Input";
 import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
@@ -37,13 +38,32 @@ type Props = {
   onShell: (target: ShellTarget) => void;
 };
 
-/** The detail of one object, read when it opens; a pod's has its logs, a workload's opens the logs of its pods. */
+const LABELS: Record<ObjectAction, { verb: string; done: string }> = {
+  scale: { verb: "Scale", done: "Scaled" },
+  restart: { verb: "Restart", done: "Restarted" },
+  cordon: { verb: "Cordon", done: "Cordoned" },
+  uncordon: { verb: "Uncordon", done: "Uncordoned" },
+  drain: { verb: "Drain", done: "Drained" },
+  delete: { verb: "Delete", done: "Deleted" },
+};
+
+const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
+  restart: "Its rollout replaces the pods, one by one for a rolling update.",
+  cordon: "Marks the node unschedulable. Its pods keep running.",
+  uncordon: "Marks the node schedulable again.",
+  drain: "Marks the node unschedulable and evicts its pods but DaemonSet pods. PodDisruptionBudgets are respected.",
+};
+
+/** Both denials of an action that needs two rights: pending while either is, else the first denial. */
+const either = (a: Denial | null | undefined, b: Denial | null | undefined) => (a === undefined || b === undefined ? undefined : (a ?? b));
+
+/** The detail of one object, read when it opens, and the actions on it; a pod's has its logs, a workload's opens the logs of its pods. */
 export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Props) {
   const { context, group, kind, namespace, name } = resource;
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState<string>();
-  const [deleting, setDeleting] = useState<{ busy?: boolean; error?: string }>();
-  const [deleted, setDeleted] = useState(false);
+  const [running, setRunning] = useState<{ action: ObjectAction; replicas: number; busy?: boolean; error?: string }>();
+  const [done, setDone] = useState<{ action: ObjectAction; replicas: number }>();
   const [reads, setReads] = useState(0);
 
   useEffect(() => {
@@ -59,16 +79,23 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Pr
 
   const cluster = displayName(context, settings);
   const environment = environmentOf(context, settings);
-  // shortcut: delete is the only action and pods the only kind; #34 adds the others on the same policy.
-  const remove = kind === "Pod" && group === "" ? confirmation("delete", "object", environment, settings?.safety) : undefined;
   const object = detail?.object;
   const selector = object && selectorOf(object);
   const label = `${kind.toLowerCase()}/${name}`;
   const logs = object && selector && { context, namespace, label, selector, containers: containersOf(object) };
   // The safety policy hides what it refuses; RBAC disables it, with why.
-  const deleteDenied = useDenial(remove?.allowed ? "delete" : undefined, resource);
-  const canDelete = remove?.allowed && detail && deleteDenied !== undefined;
+  const actions = object && done?.action !== "delete" ? objectActions(group, kind, object).filter((action) => actionCheck(action, kind, 1, environment, settings?.safety).allowed) : [];
+  const offers = (...some: ObjectAction[]) => some.some((action) => actions.includes(action));
+  const deleteDenied = useDenial(offers("delete") ? "delete" : undefined, resource);
+  const patchDenied = useDenial(offers("restart", "cordon", "uncordon", "drain") ? "patch" : undefined, resource);
+  const scaleDenied = useDenial(offers("scale") ? "patch" : undefined, resource, "scale");
+  // Drain evicts pods in any namespace through the eviction API.
+  const evictDenied = useDenial(offers("drain") ? "create" : undefined, { context, group: "", kind: "Pod", namespace: "", name: "" }, "eviction");
+  const denialOf = (action: ObjectAction) =>
+    action === "delete" ? deleteDenied : action === "scale" ? scaleDenied : action === "drain" ? either(patchDenied, evictDenied) : patchDenied;
   const reasonId = useId();
+  const check = running && actionCheck(running.action, kind, running.replicas, environment, settings?.safety);
+  const what = kind.toLowerCase();
 
   const readOnly = settings?.safety?.readOnly;
   const editDenied = useDenial(readOnly ? undefined : "update", resource);
@@ -95,14 +122,29 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Pr
     [readOnly, editDenied, context, group, kind, namespace, name],
   );
 
-  const confirmDelete = () => {
-    setDeleting({ busy: true });
-    invoke<void>("delete_resource", { context, group, kind, namespace, name }).then(
+  const confirm = () => {
+    if (!running) return;
+    const { action, replicas } = running;
+    if (!Number.isInteger(replicas) || replicas < 0) return setRunning({ ...running, error: "Enter a count of 0 or more." });
+    setRunning({ ...running, busy: true });
+    const target = { context, group, kind, namespace, name };
+    const call =
+      action === "scale"
+        ? invoke<void>("scale_resource", { ...target, replicas })
+        : action === "restart"
+          ? invoke<void>("restart_resource", target)
+          : action === "delete"
+            ? invoke<void>("delete_resource", target)
+            : action === "drain"
+              ? invoke<void>("drain_node", { context, name })
+              : invoke<void>("cordon_node", { context, name, unschedulable: action === "cordon" });
+    call.then(
       () => {
-        setDeleting(undefined);
-        setDeleted(true);
+        setRunning(undefined);
+        setDone({ action, replicas });
+        if (action !== "delete") setReads((count) => count + 1);
       },
-      (reason: ConnectError) => setDeleting({ error: reason.message }),
+      (reason: ConnectError) => setRunning({ ...running, error: reason.message }),
     );
   };
 
@@ -121,52 +163,90 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell }: Pr
         }
         edit={edit}
         actions={
-          deleted ? (
-            <span role="status">Deleted</span>
-          ) : (
-            (logs || shell || canDelete) && (
-              <>
-                {logs && (
-                  <Button size="sm" onClick={() => onLogs(logs)}>
-                    Logs
-                  </Button>
-                )}
-                {shell && (
-                  <Button size="sm" onClick={() => onShell(shell)} disabled={!!shellDenied} aria-describedby={shellDenied ? shellReasonId : undefined}>
-                    Shell
-                  </Button>
-                )}
-                {shell && shellDenied && <AccessDenied denial={shellDenied} reasonId={shellReasonId} />}
-                {canDelete && (
-                  <Button size="sm" variant="danger" onClick={() => setDeleting({})} disabled={!!deleteDenied} aria-describedby={deleteDenied ? reasonId : undefined}>
-                    Delete
-                  </Button>
-                )}
-                {canDelete && deleteDenied && <AccessDenied denial={deleteDenied} reasonId={reasonId} />}
-              </>
-            )
+          (done || logs || shell || actions.length > 0) && (
+            <>
+              {done && (
+                <span role="status">
+                  {LABELS[done.action].done}
+                  {done.action === "scale" && ` to ${done.replicas}`}
+                </span>
+              )}
+              {logs && done?.action !== "delete" && (
+                <Button size="sm" onClick={() => onLogs(logs)}>
+                  Logs
+                </Button>
+              )}
+              {shell && done?.action !== "delete" && (
+                <Button size="sm" onClick={() => onShell(shell)} disabled={!!shellDenied} aria-describedby={shellDenied ? shellReasonId : undefined}>
+                  Shell
+                </Button>
+              )}
+              {shell && done?.action !== "delete" && shellDenied && <AccessDenied denial={shellDenied} reasonId={shellReasonId} />}
+              {actions.map((action) => {
+                const denied = denialOf(action);
+                return (
+                  denied !== undefined && (
+                    <Button
+                      key={action}
+                      size="sm"
+                      variant={action === "delete" || action === "drain" ? "danger" : undefined}
+                      onClick={() => setRunning({ action, replicas: object?.spec?.replicas ?? 1 })}
+                      disabled={!!denied}
+                      aria-describedby={denied ? `${reasonId}-${action}` : undefined}
+                    >
+                      {LABELS[action].verb}
+                    </Button>
+                  )
+                );
+              })}
+              {actions.map((action) => {
+                const denied = denialOf(action);
+                return denied && <AccessDenied key={action} denial={denied} reasonId={`${reasonId}-${action}`} />;
+              })}
+            </>
           )
         }
       />
-      {remove?.allowed && (
+      {running && check?.allowed && (
         <ConfirmDialog
-          open={deleting !== undefined}
-          title={`Delete ${kind.toLowerCase()} ${name}?`}
+          open
+          title={`${LABELS[running.action].verb} ${what} ${name}?`}
           where={
             <span>
-              {kind} in <b>{namespace}</b> on <b>{cluster}</b>
+              {kind} {namespace && <>in <b>{namespace}</b> </>}on <b>{cluster}</b>
             </span>
           }
           env={TAGS[environment]}
           prod={environment === "production"}
-          confirmLabel={`Delete ${kind.toLowerCase()}`}
-          typeToConfirm={remove.type === "cluster" ? cluster : remove.type && name}
-          busy={deleting?.busy}
-          error={deleting?.error}
-          onConfirm={confirmDelete}
-          onCancel={() => setDeleting(undefined)}
+          confirmLabel={`${LABELS[running.action].verb} ${what}`}
+          typeToConfirm={check.type === "cluster" ? cluster : check.type && name}
+          busy={running.busy}
+          error={running.error}
+          onConfirm={confirm}
+          onCancel={() => setRunning(undefined)}
         >
-          Its controller, if any, creates a replacement. Its logs are lost.
+          {running.action === "scale" ? (
+            <>
+              <label>
+                Replicas{" "}
+                <Input
+                  type="number"
+                  min={0}
+                  value={Number.isNaN(running.replicas) ? "" : running.replicas}
+                  onChange={(e) => setRunning({ ...running, replicas: e.target.valueAsNumber, error: undefined })}
+                />
+              </label>
+              {running.replicas === 0 && " Scaling to 0 stops every pod."}
+            </>
+          ) : running.action === "delete" ? (
+            kind === "Pod" ? (
+              "Its controller, if any, creates a replacement. Its logs are lost."
+            ) : (
+              "The objects it owns go with it."
+            )
+          ) : (
+            EFFECTS[running.action]
+          )}
         </ConfirmDialog>
       )}
     </>

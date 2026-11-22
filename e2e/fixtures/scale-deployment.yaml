@@ -1,0 +1,22 @@
+# The deployment the actions e2e test scales; `make e2e` applies it and scales it back to 1 replica before each run.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-scale-me
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: e2e-scale-me
+  template:
+    metadata:
+      labels:
+        app: e2e-scale-me
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: main
+          # A healthy pod, so the scale changes neither the unhealthy counts nor the warning events other e2e files check.
+          image: busybox:1.37
+          command: [sleep, "86400"]

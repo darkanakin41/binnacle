@@ -297,6 +297,69 @@ async fn resource_schema(
     binnacle_kube::detail::schema(&client, &served).await
 }
 
+/// Sets the replicas of a workload, after the webview confirmed it. Refused in read-only mode.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn scale_resource(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    group: String,
+    kind: String,
+    namespace: String,
+    name: String,
+    replicas: u32,
+) -> Result<(), ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    let served = served(&watches, &context, &group, &kind).await?;
+    binnacle_kube::actions::scale(&client, &served, &namespace, &name, replicas).await
+}
+
+/// Restarts the rollout of a workload, after the webview confirmed it. Refused in read-only mode.
+#[tauri::command]
+async fn restart_resource(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    group: String,
+    kind: String,
+    namespace: String,
+    name: String,
+) -> Result<(), ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    let served = served(&watches, &context, &group, &kind).await?;
+    binnacle_kube::actions::restart(&client, &served, &namespace, &name).await
+}
+
+/// Cordons or uncordons a node, after the webview confirmed it. Refused in read-only mode.
+#[tauri::command]
+async fn cordon_node(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    name: String,
+    unschedulable: bool,
+) -> Result<(), ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    binnacle_kube::actions::cordon(&client, &name, unschedulable).await
+}
+
+/// Cordons a node and evicts its pods, after the webview confirmed it. Refused in read-only mode.
+#[tauri::command]
+async fn drain_node(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    name: String,
+) -> Result<(), ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    binnacle_kube::actions::drain(&client, &name, std::time::Duration::from_secs(60)).await
+}
+
 pub(crate) fn refuse_read_only(app: &tauri::AppHandle, context: &str) -> Result<(), ConnectError> {
     let settings =
         load_config(app, CLUSTERS_FILE).map_err(|message| ConnectError::Failed { message })?;
@@ -509,6 +572,10 @@ pub fn run() {
             delete_resource,
             apply_resource,
             resource_schema,
+            scale_resource,
+            restart_resource,
+            cordon_node,
+            drain_node,
             save_theme,
             load_layouts,
             save_layouts,

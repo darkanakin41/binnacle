@@ -19,7 +19,7 @@ export type KubeObject = {
     annotations?: Record<string, string>;
     ownerReferences?: OwnerReference[];
   };
-  spec?: { nodeName?: string };
+  spec?: { nodeName?: string; replicas?: number; unschedulable?: boolean };
   status?: { phase?: string; podIP?: string; conditions?: Condition[]; containerStatuses?: ContainerStatus[] };
 };
 

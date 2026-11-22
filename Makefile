@@ -74,6 +74,8 @@ e2e: dev-image cluster ## Run the end-to-end tests on the built app against the 
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/edit-deployment.yaml
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/shell-pod.yaml
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for=condition=Ready pod/e2e-shell --timeout=180s
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/scale-deployment.yaml
+	docker exec k3d-$(CLUSTER)-server-0 kubectl scale deploy/e2e-scale-me --replicas=1
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/readonly-user.yaml
 	(umask 077 && token=$$(docker exec k3d-$(CLUSTER)-server-0 kubectl create token binnacle-e2e-readonly --duration=2h) \
 		&& grep -v client-key-data $(E2E_KUBECONFIG) \
