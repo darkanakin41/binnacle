@@ -50,7 +50,8 @@ status:
 EOF
 }
 
-# deployment <namespace> <replicas>: fake pods that kwok marks Running on the fake node.
+# deployment <namespace> <replicas>: fake pods that kwok marks Running on the fake node, with limits as the CPU and Memory
+# columns compare their use to.
 deployment() {
   kubectl create namespace "$1" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   kubectl apply -f - <<EOF
@@ -65,7 +66,7 @@ spec:
     spec:
       nodeSelector: { type: kwok }
       tolerations: [{ key: kwok.x-k8s.io/node, operator: Exists, effect: NoSchedule }]
-      containers: [{ name: fake, image: fake }]
+      containers: [{ name: fake, image: fake, resources: { limits: { cpu: 100m, memory: 64Mi } } }]
 EOF
   kubectl -n "$1" rollout status deploy/fake --timeout=600s
 }

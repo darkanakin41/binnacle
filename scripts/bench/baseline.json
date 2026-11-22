@@ -8,5 +8,7 @@
   "core.pods-grouped.first_rows_ms": { "value": 250, "max_ratio": 2 },
   "core.rollout.cpu_us_per_event": { "value": 145, "max_ratio": 2 },
   "core.rollout.alloc_bytes_per_event": { "value": 26100, "max_ratio": 1.2 },
+  "core.rollout.metrics_cpu_us_per_pod": { "value": 145, "max_ratio": 2 },
+  "core.rollout.metrics_alloc_bytes_per_pod": { "value": 26100, "max_ratio": 1.2 },
   "watches.left_open": { "value": 0, "max_ratio": 1 }
 }

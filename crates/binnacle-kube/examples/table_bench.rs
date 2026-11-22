@@ -1,14 +1,17 @@
 //! Benchmark, not product code:
 //! KUBECONFIG=<file> cargo run --release --example table_bench -- <collection-path> [--watch-until-idle <seconds> | --grouped]
-//! Lists the collection as Table pages (includeObject=Metadata), then optionally watches it, and prints one JSON object
-//! with the time to the first rows and to all rows, and the CPU time and allocations per watch event.
+//! Lists the collection as Table pages (includeObject=Metadata, or Object for pods, as the app reads their limits), then
+//! optionally watches it, and prints one JSON object with the time to the first rows and to all rows, and the CPU time
+//! and allocations per watch event. A watched pod list then also takes metrics refreshes, as its CPU and Memory columns
+//! do, and reports their CPU time and allocations per pod.
 //! Rows go through the app's store, and each page and each batch of watch events ends with the update the webview
 //! would get. `--grouped` lists pods as the pod list does by owner, with the completed ones hidden.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-use binnacle_kube::store::{Filter, Grouping, Sent, Sort, Table, TableStore};
+use binnacle_kube::list_metrics;
+use binnacle_kube::store::{Entry, Filter, Grouping, Sent, Sort, Table, TableStore};
 use futures::TryStreamExt;
 use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::core::WatchEvent;
@@ -21,6 +24,7 @@ const PAGE_SIZE: usize = 500;
 const BATCH: Duration = Duration::from_millis(100);
 // The visible rows plus overscan of a list view.
 const WINDOW: usize = 100;
+const METRICS_REFRESHES: u64 = 20;
 
 struct CountingAlloc;
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
@@ -57,6 +61,49 @@ fn table_request(uri: &str) -> anyhow::Result<http::Request<Vec<u8>>> {
         .body(Vec::new())?)
 }
 
+/// Gives every pod a new use METRICS_REFRESHES times, from a PodMetricsList as metrics-server sends it, then the update
+/// the webview would get. The kwok cluster has no metrics-server, so the lists are made here, before the clock starts.
+fn metrics_refreshes(
+    store: &mut TableStore,
+    sent: &mut Sent,
+    report: &mut serde_json::Value,
+) -> anyhow::Result<()> {
+    let all = store.window(0, usize::MAX, &mut Sent::default());
+    let pods: Vec<_> = all
+        .rows
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| match entry {
+            Entry::Row(row) => Some(json!({ "namespace": row.namespace, "name": row.name })),
+            Entry::Group { .. } => None,
+        })
+        .collect();
+    let lists: Vec<String> = (1..=METRICS_REFRESHES)
+        .map(|refresh| {
+            let items: Vec<_> = pods
+                .iter()
+                .map(|metadata| {
+                    json!({ "metadata": metadata, "containers": [{ "name": "fake", "usage": { "cpu": format!("{refresh}000000n"), "memory": format!("{refresh}Mi") } }] })
+                })
+                .collect();
+            json!({ "kind": "PodMetricsList", "items": items }).to_string()
+        })
+        .collect();
+    store.window(0, WINDOW, sent);
+    let (cpu, allocated) = (usage().0, ALLOCATED_BYTES.load(Relaxed));
+    for list in &lists {
+        store.set_usage(list_metrics::read(list)?);
+        if let Some(update) = store.update(sent) {
+            std::hint::black_box(serde_json::to_string(&update)?);
+        }
+    }
+    let per_pod = |total: u64| total / (METRICS_REFRESHES * pods.len().max(1) as u64);
+    report["metrics_cpu_us_per_pod"] = json!(per_pod((usage().0 - cpu).as_micros() as u64));
+    report["metrics_alloc_bytes_per_pod"] =
+        json!(per_pod(ALLOCATED_BYTES.load(Relaxed) - allocated));
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -73,6 +120,8 @@ async fn main() -> anyhow::Result<()> {
     client.apiserver_version().await?;
 
     let grouped = args.get(1).map(String::as_str) == Some("--grouped");
+    let pods = path.ends_with("/pods");
+    let include = if pods { "Object" } else { "Metadata" };
     let mut store = TableStore::default();
     if grouped {
         store = TableStore::new("Pod", Vec::new());
@@ -98,7 +147,7 @@ async fn main() -> anyhow::Result<()> {
     let mut first_rows = None;
     let mut next = String::new();
     let resource_version = loop {
-        let uri = format!("{path}?limit={PAGE_SIZE}&includeObject=Metadata&continue={next}");
+        let uri = format!("{path}?limit={PAGE_SIZE}&includeObject={include}&continue={next}");
         let mut page: Table = client.request(table_request(&uri)?).await?;
         next = std::mem::take(&mut page.metadata.next);
         let resource_version = std::mem::take(&mut page.metadata.resource_version);
@@ -122,7 +171,7 @@ async fn main() -> anyhow::Result<()> {
 
     if let Some(idle) = watch_idle {
         let uri = format!(
-            "{path}?watch=true&allowWatchBookmarks=true&includeObject=Metadata&resourceVersion={resource_version}"
+            "{path}?watch=true&allowWatchBookmarks=true&includeObject={include}&resourceVersion={resource_version}"
         );
         let mut events = Box::pin(client.request_events::<Table>(table_request(&uri)?).await?);
         eprintln!("watching");
@@ -164,6 +213,9 @@ async fn main() -> anyhow::Result<()> {
         report["cpu_us_per_event"] = json!(per_event((after.0 - before.0).as_micros() as u64));
         report["allocs_per_event"] = json!(per_event(after.1 - before.1));
         report["alloc_bytes_per_event"] = json!(per_event(after.2 - before.2));
+        if pods {
+            metrics_refreshes(&mut store, &mut sent, &mut report)?;
+        }
     }
 
     report["peak_rss_mb"] = json!(usage().1 / 1_000_000);
