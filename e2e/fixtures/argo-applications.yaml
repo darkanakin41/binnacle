@@ -46,3 +46,22 @@ spec:
 status:
   health: { status: Healthy }
   sync: { status: Synced, revision: b72e5d00d3f81a92b9e40cf15c7d30e6a2b891c4 }
+---
+# The Application the Sync e2e test syncs: out of sync, with a Deployment that exists and a ConfigMap out of sync. Each
+# `make e2e` applies its status again, and the null removes an operation a failed run left.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: e2e-sync-docs
+  namespace: default
+spec:
+  project: default
+  source: { repoURL: https://git.binnacle.dev/apps.git, path: docs, targetRevision: main }
+  destination: { name: in-cluster, namespace: default }
+operation: null
+status:
+  health: { status: Healthy }
+  sync: { status: OutOfSync, revision: 1d0e7aa0d3f81a92b9e40cf15c7d30e6a2b891c4 }
+  resources:
+    - { group: apps, version: v1, kind: Deployment, namespace: default, name: e2e-web, status: Synced, health: { status: Healthy } }
+    - { version: v1, kind: ConfigMap, namespace: default, name: e2e-sync-docs-env, status: OutOfSync }
