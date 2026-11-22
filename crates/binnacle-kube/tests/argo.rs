@@ -368,7 +368,10 @@ async fn refresh_and_sync(client: Client) {
         "status": {
             "health": { "status": "Healthy" },
             "sync": { "status": "OutOfSync" },
-            "operationState": { "operation": { "sync": {} }, "phase": "Succeeded", "finishedAt": "2026-11-19T12:00:05Z" },
+            "operationState": {
+                "operation": { "sync": {} }, "phase": "Succeeded",
+                "startedAt": "2026-11-19T12:00:00Z", "finishedAt": "2026-11-19T12:00:05Z",
+            },
         },
     }))
     .unwrap();
