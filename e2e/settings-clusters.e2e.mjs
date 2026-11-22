@@ -51,3 +51,24 @@ test("shows a renamed cluster on Home, after a restart too", async () => {
   await driver.findElement(By.css(".settings-toggle")).click();
   await assertHome(context, "e2e-lab");
 });
+
+test("keeps the scrolled settings below the cluster tabs", async () => {
+  // A connected cluster shows the tabs.
+  await (await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 10_000)).click();
+  await driver.wait(until.elementLocated(By.css(".ctabs")), 30_000);
+  await openClusterSettings(context);
+  try {
+    // The last control of the page, so WebDriver scrolls the page down to click it.
+    await driver.findElement(By.xpath('//summary[.="Advanced"]')).click();
+    const layout = await driver.executeScript(`
+      const page = document.scrollingElement;
+      return {
+        pageScrolls: page.scrollHeight > page.clientHeight,
+        tabsTop: document.querySelector(".ctabs").getBoundingClientRect().top,
+        open: document.querySelector("details.csec").open,
+      };`);
+    assert.deepEqual(layout, { pageScrolls: false, tabsTop: 0, open: true });
+  } finally {
+    await driver.findElement(By.css(".settings-toggle")).click();
+  }
+});

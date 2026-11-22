@@ -20,6 +20,8 @@ body {
 main {
   flex: 1;
   min-width: 0;
+  /* Contains absolute descendants such as .sr, which would otherwise make the whole page scroll under the cluster tabs. */
+  position: relative;
   overflow: auto;
   padding: 16px;
   display: flex;

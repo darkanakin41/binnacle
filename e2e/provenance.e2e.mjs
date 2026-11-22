@@ -63,7 +63,8 @@ test("a custom rule from Settings reaches the detection, which the test against 
     assert.match(await block.getAttribute("textContent"), /Deployed byE2E chart/);
   } finally {
     // Leaves the saved settings as the other e2e files expect them.
-    // WebDriver scrolls the button to the top of the page, under the cluster tabs, which then take the click.
+    // The Test click leaves the button half hidden at the top of the page. WebKitWebDriver does not scroll a partly
+    // visible element, and its centre is then under the cluster tabs, which take the click.
     const remove = await driver.findElement(By.css('button[aria-label="Remove rule label app.kubernetes.io/managed-by=Helm"]'));
     await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", remove);
     await remove.click();
