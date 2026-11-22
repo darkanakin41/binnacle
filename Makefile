@@ -105,8 +105,11 @@ dev-image:
 	$(COMPOSE) build dev
 
 # The cluster runs on the host Docker. Not switching the current context keeps kubectl off it unless asked: `--context k3d-binnacle`.
+# The kubelet's default eviction thresholds are percentages, so a large, nearly full Docker disk taints the node with disk
+# pressure and no pod schedules. Absolute floors keep a test cluster usable while a few GiB stay free.
+K3D_EVICTION := --k3s-arg '--kubelet-arg=eviction-hard=imagefs.available<2Gi,nodefs.available<2Gi@server:*'
 cluster: ## Create the local k3d cluster if it does not exist
-	k3d cluster list $(CLUSTER) >/dev/null 2>&1 || k3d cluster create $(CLUSTER) --kubeconfig-update-default=false --kubeconfig-switch-context=false
+	k3d cluster list $(CLUSTER) >/dev/null 2>&1 || k3d cluster create $(CLUSTER) --kubeconfig-update-default=false --kubeconfig-switch-context=false $(K3D_EVICTION)
 
 cluster-delete: ## Delete the local k3d cluster
 	k3d cluster delete $(CLUSTER)

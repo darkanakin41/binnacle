@@ -22,7 +22,8 @@ cluster() {
     --k3s-arg '--kube-controller-manager-arg=kube-api-qps=1000@server:0' \
     --k3s-arg '--kube-controller-manager-arg=kube-api-burst=2000@server:0' \
     --k3s-arg '--kube-scheduler-arg=kube-api-qps=1000@server:0' \
-    --k3s-arg '--kube-scheduler-arg=kube-api-burst=2000@server:0'
+    --k3s-arg '--kube-scheduler-arg=kube-api-burst=2000@server:0' \
+    --k3s-arg '--kubelet-arg=eviction-hard=imagefs.available<2Gi,nodefs.available<2Gi@server:*'
 }
 
 # The kwok controller alone, for tests that add fake nodes of their own (`make it`).
