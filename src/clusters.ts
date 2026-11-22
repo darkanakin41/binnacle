@@ -31,8 +31,9 @@ export type ClusterSettings = {
   forwards?: SavedForward[];
   /** Rust reads these custom rules, which run before the built-in ones. */
   provenance?: { rules?: Rule[] };
-  /** Absent `history` means no PromQL source, so live values only. */
-  metrics?: { history?: HistorySource };
+  /** Absent `history` means no PromQL source, so live values only. Absent `pack` means the one whose metric names the
+   * source has; `queries` holds the user's PromQL per panel, in place of the pack's. */
+  metrics?: { history?: HistorySource; pack?: string; queries?: Record<string, string> };
 };
 
 /** A port-forward to restore on launch: `port` of the pod or the Service, on 127.0.0.1:`localPort`. */

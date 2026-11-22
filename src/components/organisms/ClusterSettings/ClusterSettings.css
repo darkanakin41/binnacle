@@ -224,3 +224,16 @@ details.csec summary h3 {
   gap: var(--s2);
   margin-top: var(--s3);
 }
+
+.query-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+
+.query-editor textarea.input {
+  height: auto;
+  padding: var(--s2);
+  resize: vertical;
+}

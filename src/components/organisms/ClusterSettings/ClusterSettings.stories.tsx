@@ -40,7 +40,20 @@ const meta = {
         },
       ],
     })),
-    onTestMetrics: fn(async () => ({ series: 3 })),
+    onTestMetrics: fn(async () => ({ series: 3, rows: [{ labels: { container: "app" }, value: "0.25" }] })),
+    onProbeMetrics: fn(async () => [
+      {
+        id: "kube-prometheus",
+        name: "kube-prometheus-stack, VictoriaMetrics k8s-stack",
+        found: 2,
+        total: 3,
+        queries: [
+          { panel: "pod-cpu", label: "Pod CPU", promql: 'rate(container_cpu_usage_seconds_total{pod="$pod"}[$window])', missing: [] },
+          { panel: "node-disk-io", label: "Node disk I/O", promql: "rate(node_disk_io_time_seconds_total[$window])", missing: ["node_disk_io_time_seconds_total"] },
+        ],
+      },
+      { id: "gke", name: "Google Cloud Managed Service for Prometheus", found: 0, total: 9, queries: [] },
+    ]),
     onSaveMetricsSecret: fn(async () => {}),
   },
   render: function Render(args) {
@@ -230,5 +243,33 @@ export const Metrics: Story = {
 
     await userEvent.click(within(canvas.getByRole("radiogroup", { name: "History source" })).getByRole("radio", { name: "None" }));
     await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ metrics: undefined }));
+  },
+};
+
+/** With a source, the pack whose metric names the source has lists its queries; the user overrides one, tests and resets it. */
+export const QueryPack: Story = {
+  args: { settings: { metrics: { history: { via: "service", namespace: "monitoring", name: "prometheus", port: 9090, path: "" } } } },
+  play: async ({ canvas, args }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Check metric names" }));
+    const queries = within(await canvas.findByRole("table", { name: "Queries" }));
+    await expect(canvas.getByRole("combobox", { name: "Query pack" })).toHaveDisplayValue("Auto: kube-prometheus-stack, VictoriaMetrics k8s-stack");
+    await expect(queries.getByText("Not found: node_disk_io_time_seconds_total")).toBeVisible();
+
+    await userEvent.click(queries.getByRole("button", { name: "Edit Pod CPU" }));
+    const editor = within(canvas.getByRole("form", { name: "Edit Pod CPU" }));
+    await userEvent.type(editor.getByRole("textbox", { name: "Pod CPU, from the pack" }), " * 2");
+    const promql = 'rate(container_cpu_usage_seconds_total{pod="$pod"}[$window]) * 2';
+    await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ metrics: expect.objectContaining({ queries: { "pod-cpu": promql } }) }));
+    await expect(queries.getByText("Overridden")).toBeVisible();
+
+    await userEvent.type(editor.getByRole("textbox", { name: "$pod" }), "web-0");
+    await userEvent.click(editor.getByRole("button", { name: "Test" }));
+    await expect(args.onProbeMetrics).toHaveBeenCalledWith(args.settings.metrics?.history);
+    await expect(args.onTestMetrics).toHaveBeenLastCalledWith(args.settings.metrics?.history, promql, { pod: "web-0", window: "5m", step: "1m" });
+    await expect(await editor.findByRole("status")).toHaveTextContent("3 series");
+    await expect(within(editor.getByRole("table", { name: "Preview" })).getByText('{container="app"}')).toBeVisible();
+
+    await userEvent.click(editor.getByRole("button", { name: "Reset to pack" }));
+    await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ metrics: { history: args.settings.metrics?.history } }));
   },
 };

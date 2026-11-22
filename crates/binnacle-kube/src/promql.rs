@@ -1,5 +1,6 @@
 //! The PromQL source of a cluster, for the history of its metrics: found among the cluster's Services, and reached
 //! through the API server service proxy or at a URL the user gives.
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use k8s_openapi::api::core::v1::Service;
@@ -69,6 +70,15 @@ pub struct Candidate {
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
     pub series: usize,
+    /// One per series, or one without labels for a scalar.
+    pub rows: Vec<Row>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Row {
+    pub labels: BTreeMap<String, String>,
+    /// The sample as the API wrote it; the last one of a range.
+    pub value: String,
 }
 
 /// Parts of the Service names of known backends, first match wins, with the product and the path of its Prometheus API.
@@ -197,6 +207,26 @@ pub async fn query(
     secret: Option<String>,
     promql: &str,
 ) -> Result<Answer, ConnectError> {
+    let rows = match instant(cluster, source, secret, promql).await? {
+        Value::Array(series) => series.iter().map(row).collect(),
+        sample => vec![Row {
+            labels: BTreeMap::new(),
+            value: sample_value(&sample),
+        }],
+    };
+    Ok(Answer {
+        series: rows.len(),
+        rows,
+    })
+}
+
+/// The `result` of the instant query `promql`.
+pub(crate) async fn instant(
+    cluster: &Client,
+    source: &Source,
+    secret: Option<String>,
+    promql: &str,
+) -> Result<Value, ConnectError> {
     let client = match source {
         Source::Service { .. } => cluster.clone(),
         Source::Url {
@@ -209,12 +239,29 @@ pub async fn query(
         .append_pair("query", promql)
         .finish();
     let answer = data(get(&client, &format!("{}/api/v1/query?{encoded}", base(source))).await?)?;
-    Ok(Answer {
-        series: match &answer["result"] {
-            Value::Array(series) => series.len(),
-            _ => 1,
-        },
-    })
+    Ok(answer["result"].clone())
+}
+
+fn row(series: &Value) -> Row {
+    let labels = series["metric"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, value)| (name.clone(), value.as_str().unwrap_or_default().to_owned()))
+        .collect();
+    let sample = match series["values"].as_array() {
+        Some(values) => values.last().cloned().unwrap_or_default(),
+        None => series["value"].clone(),
+    };
+    Row {
+        labels,
+        value: sample_value(&sample),
+    }
+}
+
+/// The value of a `[time, "value"]` sample.
+fn sample_value(sample: &Value) -> String {
+    sample[1].as_str().unwrap_or_default().to_owned()
 }
 
 /// The path of the Prometheus API of `source`, relative to the client that reaches it.
@@ -307,6 +354,20 @@ mod tests {
                 username: Some("me".into())
             }
         );
+    }
+
+    #[test]
+    fn a_series_reads_as_its_labels_and_last_sample() {
+        let vector = json!({ "metric": { "container": "app" }, "value": [1, "0.5"] });
+        let matrix = json!({ "metric": {}, "values": [[1, "1"], [2, "3"]] });
+        assert_eq!(
+            row(&vector),
+            Row {
+                labels: [("container".into(), "app".into())].into(),
+                value: "0.5".into()
+            }
+        );
+        assert_eq!(row(&matrix).value, "3");
     }
 
     #[test]

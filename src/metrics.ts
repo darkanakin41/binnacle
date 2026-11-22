@@ -105,6 +105,18 @@ export function useLiveMetrics(context: string, object: KubeObject): Live {
 export type HistorySource =
   | { via: "service"; namespace: string; name: string; port: number; path: string }
   | { via: "url"; url: string; auth: "none" | "bearer" | "basic"; username?: string };
+/** As `test_metrics_query` returns it: a row per series, or one without labels for a scalar. */
+export type Answer = { series: number; rows: { labels: Record<string, string>; value: string }[] };
+/** What a query runs for; a variable the query uses must be set. */
+export type Variables = { namespace?: string; pod?: string; node?: string; window?: string; step?: string };
+/** As `probe_metrics_packs` returns it, the pack whose metric names the source has first; see crates/binnacle-kube/src/packs.rs. */
+export type Probe = {
+  id: string;
+  name: string;
+  found: number;
+  total: number;
+  queries: { panel: string; label: string; promql: string; missing: string[] }[];
+};
 /** As `detect_metrics` returns it; a candidate whose buildinfo answered has a version, else an error. */
 export type Detection = {
   metricsApi: { service: string | null; available: boolean } | null;

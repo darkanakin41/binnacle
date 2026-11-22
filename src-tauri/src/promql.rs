@@ -1,5 +1,6 @@
 //! The PromQL source of each cluster, which Settings > Clusters saves in `clusters.json`; the token or password of a
 //! URL source stays in the OS keychain.
+use binnacle_kube::packs::{self, Probe, Variables};
 use binnacle_kube::promql::{Answer, Auth, Detection, Source};
 use binnacle_kube::{ConnectError, WatchManager};
 use tauri::State;
@@ -20,24 +21,44 @@ pub async fn detect_metrics(
     binnacle_kube::promql::detect(&client).await
 }
 
-/// Runs `query` against `source`, with the secret of the context from the keychain for a URL source that needs one.
+/// The token or password of the URL source of `context`, for a source that needs one.
+fn secret(context: &str, source: &Source) -> Result<Option<String>, ConnectError> {
+    Ok(match source {
+        Source::Url { auth, .. } if *auth != Auth::None => {
+            match keychain(context)?.get_password() {
+                Err(keyring::Error::NoEntry) => None,
+                read => Some(read?),
+            }
+        }
+        _ => None,
+    })
+}
+
+/// Runs `query` against `source`, its variables replaced, with the secret of the context from the keychain.
 #[tauri::command]
 pub async fn test_metrics_query(
     watches: State<'_, WatchManager>,
     context: String,
     source: Source,
     query: String,
+    variables: Variables,
 ) -> Result<Answer, ConnectError> {
-    let secret = match &source {
-        Source::Url { auth, .. } if *auth != Auth::None => match keychain(&context)?.get_password()
-        {
-            Err(keyring::Error::NoEntry) => None,
-            read => Some(read?),
-        },
-        _ => None,
-    };
+    let query = packs::expand(&query, &variables)?;
+    let secret = secret(&context, &source)?;
     let client = watches.client(&context).await?;
     binnacle_kube::promql::query(&client, &source, secret, &query).await
+}
+
+/// The query packs, the one whose metric names `source` has first.
+#[tauri::command]
+pub async fn probe_metrics_packs(
+    watches: State<'_, WatchManager>,
+    context: String,
+    source: Source,
+) -> Result<Vec<Probe>, ConnectError> {
+    let secret = secret(&context, &source)?;
+    let client = watches.client(&context).await?;
+    packs::probe(&client, &source, secret).await
 }
 
 /// Keeps the token or password of the URL source of `context` in the OS keychain; an empty one removes it.

@@ -1,9 +1,170 @@
-# The PromQL backends that metrics source detection finds; `make it` and `make e2e` apply it. Prometheus scrapes itself
-# with the image's default configuration; VictoriaMetrics single runs empty.
+# The PromQL backends that metrics source detection finds and the query packs run against; `make it` and `make e2e`
+# apply it, then kube-state-metrics. Prometheus scrapes as kube-prometheus-stack 93.9.0 does, VictoriaMetrics single as
+# the VictoriaMetrics k8s-stack 0.98.1 does: the kubelet's cAdvisor, kube-state-metrics and node-exporter, with the
+# labels and metric relabelings of those charts. Both have a CPU limit, so cAdvisor reports their throttling.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: monitoring
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: scraper
+  namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: binnacle-e2e-scraper
+rules:
+  - apiGroups: [""]
+    resources: [nodes, nodes/metrics, pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: binnacle-e2e-scraper
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: binnacle-e2e-scraper
+subjects:
+  - kind: ServiceAccount
+    name: scraper
+    namespace: monitoring
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+  namespace: monitoring
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 5s
+    scrape_configs:
+      - job_name: kubelet
+        scheme: https
+        metrics_path: /metrics/cadvisor
+        honor_labels: true
+        tls_config:
+          insecure_skip_verify: true
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: node
+          - source_labels: [__metrics_path__]
+            target_label: metrics_path
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            action: drop
+            regex: container_cpu_(cfs_throttled_seconds_total|load_average_10s|system_seconds_total|user_seconds_total)
+          - source_labels: [__name__]
+            action: drop
+            regex: container_fs_(io_current|io_time_seconds_total|io_time_weighted_seconds_total|reads_merged_total|sector_reads_total|sector_writes_total|writes_merged_total)
+          - source_labels: [__name__]
+            action: drop
+            regex: container_memory_mapped_file
+          - source_labels: [__name__]
+            action: drop
+            regex: container_(file_descriptors|tasks_state|threads_max)
+          - source_labels: [__name__, scope]
+            action: drop
+            regex: container_memory_failures_total;hierarchy
+          - source_labels: [__name__, interface]
+            action: drop
+            regex: container_network_.*;(cali|cilium|cni|lxc|nodelocaldns|tunl).*
+          - source_labels: [__name__]
+            action: drop
+            regex: container_spec.*
+          - source_labels: [id, pod]
+            action: drop
+            regex: .+;
+      - job_name: kube-state-metrics
+        honor_labels: true
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [monitoring]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+            action: keep
+            regex: kube-state-metrics;http-metrics
+      - job_name: node-exporter
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [monitoring]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name]
+            action: keep
+            regex: node-exporter;metrics
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: victoria-metrics
+  namespace: monitoring
+data:
+  scrape.yaml: |
+    global:
+      scrape_interval: 5s
+    scrape_configs:
+      - job_name: kubelet
+        scheme: https
+        metrics_path: /metrics/cadvisor
+        honor_labels: true
+        honor_timestamps: false
+        tls_config:
+          insecure_skip_verify: true
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: node
+          - action: labelmap
+            regex: __meta_kubernetes_node_label_(.+)
+          - source_labels: [__metrics_path__]
+            target_label: metrics_path
+          - target_label: job
+            replacement: kubelet
+        metric_relabel_configs:
+          - action: labeldrop
+            regex: (uid)
+          - action: labeldrop
+            regex: (id|name)
+      - job_name: kube-state-metrics
+        honor_labels: true
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [monitoring]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+            action: keep
+            regex: kube-state-metrics;http-metrics
+        metric_relabel_configs:
+          - action: labeldrop
+            regex: (uid|container_id|image_id)
+      - job_name: node-exporter
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [monitoring]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name]
+            action: keep
+            regex: node-exporter;metrics
+        metric_relabel_configs:
+          - action: drop
+            source_labels: [mountpoint]
+            regex: /var/lib/kubelet/pods.+
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -20,9 +181,19 @@ spec:
       labels:
         app: prometheus
     spec:
+      serviceAccountName: scraper
       containers:
         - name: prometheus
           image: prom/prometheus:v3.5.0
+          args: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus]
+          resources:
+            requests:
+              cpu: 10m
+            limits:
+              cpu: "1"
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
           ports:
             - name: web
               containerPort: 9090
@@ -31,6 +202,10 @@ spec:
               path: /-/ready
               port: web
             periodSeconds: 2
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus
 ---
 apiVersion: v1
 kind: Service
@@ -60,9 +235,19 @@ spec:
       labels:
         app: victoria-metrics
     spec:
+      serviceAccountName: scraper
       containers:
         - name: victoria-metrics
           image: victoriametrics/victoria-metrics:v1.122.0
+          args: [-promscrape.config=/etc/victoria-metrics/scrape.yaml]
+          resources:
+            requests:
+              cpu: 10m
+            limits:
+              cpu: "1"
+          volumeMounts:
+            - name: config
+              mountPath: /etc/victoria-metrics
           ports:
             - name: http
               containerPort: 8428
@@ -71,6 +256,10 @@ spec:
               path: /health
               port: http
             periodSeconds: 2
+      volumes:
+        - name: config
+          configMap:
+            name: victoria-metrics
 ---
 apiVersion: v1
 kind: Service
@@ -84,3 +273,48 @@ spec:
     - name: http
       port: 8428
       targetPort: http
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-exporter
+  namespace: monitoring
+spec:
+  selector:
+    matchLabels:
+      app: node-exporter
+  template:
+    metadata:
+      labels:
+        app: node-exporter
+    spec:
+      hostNetwork: true
+      hostPID: true
+      containers:
+        - name: node-exporter
+          image: prom/node-exporter:v1.12.1
+          args: [--path.procfs=/host/proc, --path.sysfs=/host/sys, --path.rootfs=/host/root]
+          ports:
+            - name: metrics
+              containerPort: 9100
+          volumeMounts:
+            - name: proc
+              mountPath: /host/proc
+              readOnly: true
+            - name: sys
+              mountPath: /host/sys
+              readOnly: true
+            - name: root
+              mountPath: /host/root
+              mountPropagation: HostToContainer
+              readOnly: true
+      volumes:
+        - name: proc
+          hostPath:
+            path: /proc
+        - name: sys
+          hostPath:
+            path: /sys
+        - name: root
+          hostPath:
+            path: /

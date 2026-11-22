@@ -168,11 +168,16 @@ argo-cd: cluster
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established \
 		crd/applications.argoproj.io crd/applicationsets.argoproj.io crd/appprojects.argoproj.io
 
-# A Prometheus and a VictoriaMetrics single for the tests of the PromQL source detection and queries.
+# A Prometheus and a VictoriaMetrics single for the tests of the PromQL source detection, queries and query packs,
+# with the exporters they scrape. kube-state-metrics comes from its stored example manifest, moved to `monitoring`.
+KUBE_STATE_METRICS_VERSION := v2.20.0
 promql: cluster
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/promql.yaml
-	docker exec k3d-$(CLUSTER)-server-0 kubectl -n monitoring rollout status deploy/prometheus --timeout=180s
-	docker exec k3d-$(CLUSTER)-server-0 kubectl -n monitoring rollout status deploy/victoria-metrics --timeout=180s
+	sed 's/namespace: kube-system$$/namespace: monitoring/' $(VENDOR)/kube-state-metrics-$(KUBE_STATE_METRICS_VERSION).yaml \
+		| docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f -
+	for workload in deploy/prometheus deploy/victoria-metrics deploy/kube-state-metrics daemonset/node-exporter; do \
+		docker exec k3d-$(CLUSTER)-server-0 kubectl -n monitoring rollout status $$workload --timeout=180s || exit 1; \
+	done
 
 # The test manifests are stored in the repository, so a new test cluster needs no github.com. Each file names its
 # version and starts with its source URL; this target replaces them with the versions set above.
@@ -180,14 +185,18 @@ VENDOR := e2e/vendor
 # scripts/bench/run.sh reads it to find the stored kwok manifests.
 export KWOK_VERSION := v0.8.0
 vendor-update: ## Download the test manifests of the versions set in the Makefile into e2e/vendor
-	rm -f $(VENDOR)/kwok-*.yaml $(VENDOR)/external-secrets-*.yaml $(VENDOR)/cert-manager-*.yaml $(VENDOR)/argo-cd-*.yaml
+	rm -f $(VENDOR)/kwok-*.yaml $(VENDOR)/external-secrets-*.yaml $(VENDOR)/cert-manager-*.yaml $(VENDOR)/argo-cd-*.yaml \
+		$(VENDOR)/kube-state-metrics-*.yaml
 	set -e; vendor() { out=$$1; shift; for url; do [ "$$url" = "$$1" ] || echo ---; echo "# Source: $$url"; curl -fsSL "$$url"; done > $(VENDOR)/$$out; }; \
 	vendor kwok-$(KWOK_VERSION).yaml https://github.com/kubernetes-sigs/kwok/releases/download/$(KWOK_VERSION)/kwok.yaml; \
 	vendor kwok-stage-fast-$(KWOK_VERSION).yaml https://github.com/kubernetes-sigs/kwok/releases/download/$(KWOK_VERSION)/stage-fast.yaml; \
 	vendor external-secrets-$(ESO_VERSION).yaml https://github.com/external-secrets/external-secrets/releases/download/$(ESO_VERSION)/external-secrets.yaml; \
 	vendor cert-manager-$(CERT_MANAGER_VERSION).yaml https://github.com/cert-manager/cert-manager/releases/download/$(CERT_MANAGER_VERSION)/cert-manager.yaml; \
 	crds=https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGO_CD_VERSION)/manifests/crds; \
-	vendor argo-cd-crds-$(ARGO_CD_VERSION).yaml $$crds/application-crd.yaml $$crds/applicationset-crd.yaml $$crds/appproject-crd.yaml
+	vendor argo-cd-crds-$(ARGO_CD_VERSION).yaml $$crds/application-crd.yaml $$crds/applicationset-crd.yaml $$crds/appproject-crd.yaml; \
+	ksm=https://raw.githubusercontent.com/kubernetes/kube-state-metrics/$(KUBE_STATE_METRICS_VERSION)/examples/standard; \
+	vendor kube-state-metrics-$(KUBE_STATE_METRICS_VERSION).yaml $$ksm/service-account.yaml $$ksm/cluster-role.yaml \
+		$$ksm/cluster-role-binding.yaml $$ksm/deployment.yaml $$ksm/service.yaml
 
 cluster-delete: ## Delete the local k3d cluster
 	k3d cluster delete $(CLUSTER)

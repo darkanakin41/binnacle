@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
-import type { Detection, HistorySource } from "../../../metrics";
+import type { Answer, Detection, HistorySource } from "../../../metrics";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
 import { Segmented } from "../../molecules/Segmented/Segmented";
@@ -10,7 +10,7 @@ type Props = {
   source?: HistorySource;
   onChange: (source?: HistorySource) => void;
   onDetect: () => Promise<Detection>;
-  onTest: (source: HistorySource, query: string) => Promise<{ series: number }>;
+  onTest: (source: HistorySource, query: string) => Promise<Answer>;
   /** Keeps the token or password of a URL source in the OS keychain; an empty one removes it. */
   onSaveSecret: (secret: string) => Promise<void>;
 };
@@ -35,8 +35,8 @@ const NEW = {
 const describe = (source: HistorySource) =>
   source.via === "service" ? `${source.namespace}/${source.name}:${source.port}${source.path}` : source.url;
 
-type Outcome = { busy?: boolean; text?: string; error?: string };
-const failed = (reason: { message?: string }) => ({ error: reason.message ?? String(reason) });
+export type Outcome = { busy?: boolean; text?: string; error?: string };
+export const failed = (reason: { message?: string }) => ({ error: reason.message ?? String(reason) });
 
 /** Settings > Clusters > Metrics: detects the PromQL sources of the cluster, which the user confirms or sets by hand. */
 export function MetricsSource({ source, onChange, onDetect, onTest, onSaveSecret }: Props) {

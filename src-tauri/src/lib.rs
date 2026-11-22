@@ -738,6 +738,7 @@ pub fn run() {
             resource_metrics,
             promql::detect_metrics,
             promql::test_metrics_query,
+            promql::probe_metrics_packs,
             promql::save_metrics_secret,
             built_in_provenance_rules,
             delete_resource,

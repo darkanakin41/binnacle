@@ -19,8 +19,9 @@ import { GROUPS } from "../Sidebar/kinds";
 import type { Provenance, Rule } from "../../../provenance";
 import { ProvenanceRules, type TestTarget } from "./ProvenanceRules";
 import { MetricsSource } from "./MetricsSource";
+import { QueryPacks } from "./QueryPacks";
 import { Row } from "./Row";
-import type { Detection, HistorySource } from "../../../metrics";
+import type { Answer, Detection, HistorySource, Probe, Variables } from "../../../metrics";
 import "./ClusterSettings.css";
 
 const COLOURS: [string, string][] = [
@@ -85,15 +86,21 @@ type Props = {
   /** Evaluates the saved provenance rules against one object of the cluster. */
   onTestProvenance: (target: TestTarget) => Promise<Provenance>;
   onDetectMetrics: () => Promise<Detection>;
-  onTestMetrics: (source: HistorySource, query: string) => Promise<{ series: number }>;
+  onTestMetrics: (source: HistorySource, query: string, variables?: Variables) => Promise<Answer>;
+  onProbeMetrics: (source: HistorySource) => Promise<Probe[]>;
   onSaveMetricsSecret: (secret: string) => Promise<void>;
 };
 
 /** Settings > Clusters for one context. Every change is reported at once; the app saves as the user goes. */
 export function ClusterSettings(props: Props) {
-  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, onTestProvenance, onDetectMetrics, onTestMetrics, onSaveMetricsSecret } = props;
+  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, onTestProvenance, onDetectMetrics, onTestMetrics, onProbeMetrics, onSaveMetricsSecret } = props;
   const id = useId();
   const set = (change: Partial<Settings>) => onChange({ ...settings, ...change });
+  const setMetrics = (change: Partial<NonNullable<Settings["metrics"]>>) => {
+    const metrics = { ...settings.metrics, ...change };
+    set({ metrics: Object.values(metrics).some((value) => value !== undefined) ? metrics : undefined });
+  };
+  const history = settings.metrics?.history;
   const setOverride = (change: Partial<ConnectionOverride>) => onOverridesChange({ ...overrides, ...change });
   const logs = settings.logs ?? {};
   const advanced = settings.advanced ?? {};
@@ -329,12 +336,22 @@ export function ClusterSettings(props: Props) {
       </section>
 
       <MetricsSource
-        source={settings.metrics?.history}
-        onChange={(history) => set({ metrics: history ? { ...settings.metrics, history } : undefined })}
+        source={history}
+        onChange={(history) => setMetrics({ history })}
         onDetect={onDetectMetrics}
         onTest={onTestMetrics}
         onSaveSecret={onSaveMetricsSecret}
       />
+
+      {history && (
+        <QueryPacks
+          pack={settings.metrics?.pack}
+          overrides={settings.metrics?.queries ?? {}}
+          onChange={(pack, queries) => setMetrics({ pack, queries: Object.keys(queries).length > 0 ? queries : undefined })}
+          onProbe={() => onProbeMetrics(history)}
+          onTest={(query, variables) => onTestMetrics(history, query, variables)}
+        />
+      )}
 
       <ProvenanceRules
         rules={settings.provenance?.rules ?? []}
