@@ -23,8 +23,8 @@ const text = (cell: unknown) => (cell == null ? "" : typeof cell === "object" ? 
 
 /**
  * The columns `kubectl get` shows, from the server's column definitions, with a Namespace column after the name for
- * namespaced kinds. The Age cell is rendered from the creation time, as the server's one goes stale, and so is an
- * event's Last Seen.
+ * namespaced kinds and a Managed by column before the age. The Age cell is rendered from the creation time, as the
+ * server's one goes stale, and so is an event's Last Seen.
  */
 export function listColumns(columns: ServerColumn[], namespaced: boolean): Column<Row>[] {
   const shown = columns.flatMap(({ name, type, priority }, index): Column<Row>[] => {
@@ -59,6 +59,10 @@ export function listColumns(columns: ServerColumn[], namespaced: boolean): Colum
     const numeric = type === "integer" || type === "number";
     return [{ key: name, header: name, numeric, width: numeric ? 80 : undefined, sortable: true, render: (row) => text(row.cells[index]) }];
   });
+  if (shown.length === 0) return shown;
+  const ageAt = shown.findIndex((column) => column.key === "Age");
+  // Not sortable: it is not a server column.
+  shown.splice(ageAt < 0 ? shown.length : ageAt, 0, { key: "Managed by", header: "Managed by", width: 136, render: (row) => row.managedBy });
   if (!namespaced) return shown;
   const at = shown.findIndex((column) => column.key === "Name") + 1;
   // Not sortable: the store sorts by the server's columns, and breaks ties by namespace already.

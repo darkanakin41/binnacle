@@ -96,3 +96,7 @@
 .conf.low::before {
   border-style: dashed;
 }
+
+.link.plain:hover {
+  border-color: var(--line);
+}

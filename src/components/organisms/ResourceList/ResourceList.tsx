@@ -37,6 +37,8 @@ type Props = {
   onGrouped?: (grouped: boolean) => void;
   selectedKey?: string;
   onSelect: (key: string) => void;
+  /** The Managed by kinds of all the rows, "" for none, which the Managed by filter offers. */
+  managers?: string[];
   /** The rows the list shows next: the visible ones plus overscan. */
   onRange: (offset: number, limit: number) => void;
 };
@@ -48,7 +50,7 @@ const STEP = 10;
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
   const { label, columns, rows, offset, total, count, hidden = 0, loading, error, notice, sort, onSort, filter, onFilter, warningFilter, labelError } = props;
-  const { grouped, onGrouped, selectedKey, onSelect } = props;
+  const { grouped, onGrouped, selectedKey, onSelect, managers = [] } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const onRange = useRef(props.onRange);
   onRange.current = props.onRange;
@@ -73,7 +75,7 @@ export function ResourceList(props: Props) {
 
   const shown = listColumns(columns, rows.some((entry) => ("group" in entry ? entry.group.namespace : entry.namespace)));
   const sortable = shown.filter((column) => column.sortable);
-  const filtered = !!(filter.text || filter.labels || filter.problems || filter.column || (filter.hideCompleted && hidden > 0));
+  const filtered = !!(filter.text || filter.labels || filter.problems || filter.column || filter.managedBy !== undefined || (filter.hideCompleted && hidden > 0));
 
   return (
     <section className={grouped ? "rlist grouped" : "rlist"} aria-label={label}>
@@ -138,6 +140,22 @@ export function ResourceList(props: Props) {
               {filter.hideCompleted && <span className="rlist-hidden">{hidden} hidden</span>}
             </Button>
           </>
+        )}
+        {(managers.length > 0 || filter.managedBy !== undefined) && (
+          <select
+            className="rlist-sort"
+            aria-label="Managed by"
+            value={filter.managedBy ?? "*"}
+            onChange={(e) => onFilter({ ...filter, managedBy: e.target.value === "*" ? undefined : e.target.value })}
+          >
+            <option value="*">Managed by anything</option>
+            {/* The chosen kind stays offered after its last row goes. */}
+            {[...new Set([...managers, filter.managedBy ?? ""])].map((kind) => (
+              <option key={kind} value={kind}>
+                {kind ? `Managed by ${kind}` : "Managed by nothing known"}
+              </option>
+            ))}
+          </select>
         )}
         {/* The headers sort with the mouse; this sorts with the keyboard and keeps the rows first in the list region. */}
         {sortable.length > 0 && (

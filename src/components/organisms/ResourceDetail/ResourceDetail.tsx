@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
+import { provenanceRows, type Provenance } from "../../../provenance";
 import type { Health } from "../../../table";
 import type { Edit } from "../YamlView/YamlView";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
@@ -21,7 +22,14 @@ export type Child = { namespace: string; name: string; created: string; status: 
  * As `resource_detail` returns it; `events` and `children` are null when the user may not list them. `children` holds
  * the pods of a Node or the jobs of a CronJob, `nextRun` when a CronJob runs next (RFC 3339).
  */
-export type Detail = { object: KubeObject; health: Health; events: ObjectEvent[] | null; children: Child[] | null; nextRun: string | null };
+export type Detail = {
+  object: KubeObject;
+  health: Health;
+  provenance: Provenance;
+  events: ObjectEvent[] | null;
+  children: Child[] | null;
+  nextRun: string | null;
+};
 
 type Props = {
   kind: string;
@@ -47,7 +55,6 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
   const health = detail?.health.status;
   const summary = object && (summaryStatus(object) ?? (health && health !== "ok" ? { status: health, reason: undefined } : undefined));
   const refs = object ? related(object) : [];
-  const controller = object?.metadata.ownerReferences?.find((owner) => owner.controller);
   const created = object?.metadata.creationTimestamp;
   const meta = [object?.metadata.namespace, object?.spec?.nodeName, object?.status?.podIP, created && `created ${age(created)} ago`];
 
@@ -62,9 +69,9 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
         meta={meta.filter((m): m is string => !!m)}
         actions={actions}
         provenance={
-          controller && (
+          detail && (
             <ManagedBy
-              rows={[{ term: "Managed by", chain: [controller], confidence: "high", source: "ownerReference" }]}
+              rows={provenanceRows(detail.provenance)}
               onOpen={(owner) => onOpen(refs.find((ref) => ref.kind === owner.kind && ref.name === owner.name)!)}
             />
           )

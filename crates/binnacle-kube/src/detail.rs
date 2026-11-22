@@ -2,9 +2,11 @@
 use kube::Client;
 use kube::api::{Api, ListParams};
 use kube::core::{ApiResource, DynamicObject, Resource};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::health::{Health, evaluate};
+use crate::provenance::{self, Metadata, Provenance, Rule};
 use crate::store::Column;
 use crate::watch::table_request;
 use crate::{ConnectError, Kind, schedule};
@@ -16,6 +18,8 @@ pub struct Detail {
     pub object: Value,
     /// As the lists evaluate it, from the object's row.
     pub health: Health,
+    /// As the lists evaluate it, with the last field manager the lists leave out.
+    pub provenance: Provenance,
     /// Newest first; None when RBAC denies the user a list of the events.
     pub events: Option<Vec<ObjectEvent>>,
     /// The pods on a Node, or the Jobs of a CronJob, newest first; None when RBAC denies their list. Empty for the
@@ -48,13 +52,15 @@ pub struct ObjectEvent {
     pub last: String,
 }
 
-/// The object `name` of `kind`, in `namespace` (empty for a cluster-scoped kind), and the events that involve it.
+/// The object `name` of `kind`, in `namespace` (empty for a cluster-scoped kind), and the events that involve it. The
+/// custom provenance `rules` run before the built-in ones.
 // shortcut: read once when the detail opens; watch the object when the detail must follow its changes.
 pub async fn read(
     client: &Client,
     kind: &Kind,
     namespace: &str,
     name: &str,
+    rules: &[Rule],
 ) -> Result<Detail, ConnectError> {
     let path = DynamicObject::url_path(&kind.resource, kind.namespaced.then_some(namespace));
     // One read returns the object and the row its health is evaluated from.
@@ -64,6 +70,8 @@ pub async fn read(
         )))
         .await?;
     let (object, health) = object_and_health(&kind.resource.kind, read);
+    let metadata = Metadata::deserialize(&object["metadata"]).unwrap_or_default();
+    let provenance = provenance::evaluate(&metadata.facts(), rules);
     let object = shown(object);
     let uid = object["metadata"]["uid"]
         .as_str()
@@ -112,6 +120,7 @@ pub async fn read(
     Ok(Detail {
         object,
         health,
+        provenance,
         events,
         children,
         next_run,

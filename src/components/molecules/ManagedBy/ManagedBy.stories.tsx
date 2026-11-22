@@ -47,6 +47,28 @@ export const NoOwner: Story = {
   },
 };
 
+export const DeployedByHelm: Story = {
+  args: {
+    rows: [
+      { term: "Managed by", chain: [], confidence: "high", source: "no ownerReference" },
+      { term: "Deployed by", chain: [{ kind: "Helm", name: "grafana" }], confidence: "med", source: "annotation meta.helm.sh/release-name", plain: true },
+    ],
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("grafana")).toBeVisible();
+    await expect(canvas.queryByRole("button")).toBeNull();
+  },
+};
+
+export const LastWrittenBy: Story = {
+  args: {
+    rows: [
+      { term: "Managed by", chain: [], confidence: "high", source: "no ownerReference" },
+      { term: "Last written by", chain: [{ kind: "", name: "kustomize-controller" }], confidence: "low", source: "managedFields", plain: true },
+    ],
+  },
+};
+
 export const Hover: Story = { parameters: { pseudo: { hover: true } } };
 
 export const Focus: Story = {

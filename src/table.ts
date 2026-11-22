@@ -20,6 +20,8 @@ export type Row = {
   created: string;
   cells: unknown[];
   health: Health;
+  /** The kind of what manages or deployed it, see src/provenance.ts; empty for none. */
+  managedBy: string;
   lastSeen?: string;
   involved?: Involved;
 };
@@ -42,8 +44,9 @@ export type Entry = Row | { group: Group };
 export const entryKey = (entry: Entry) => ("group" in entry ? entry.group.key : entry.key);
 
 // `total` counts the entries, `count` the rows that pass the filter, `hidden` the completed pods it hides.
-// Updates leave out `columns` and `rows` when they did not change.
-export type Window = { total: number; offset: number; count: number; hidden: number; columns?: Column[]; rows?: Entry[] };
+// `managers` are the Managed by kinds of all the rows, "" for none. Updates leave out `columns`, `rows` and `managers`
+// when they did not change.
+export type Window = { total: number; offset: number; count: number; hidden: number; columns?: Column[]; rows?: Entry[]; managers?: string[] };
 
 export type Sort = { column: string; descending?: boolean };
 
@@ -56,6 +59,8 @@ export type Filter = {
   /** Only the unhealthy rows. */
   problems?: boolean;
   hideCompleted?: boolean;
+  /** Only the rows whose Managed by is this kind, "" for the rows with none. */
+  managedBy?: string;
 };
 
 /** Groups the rows by owner; the expanded groups show their rows. */

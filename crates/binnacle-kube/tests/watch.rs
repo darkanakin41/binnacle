@@ -295,7 +295,7 @@ async fn event_churn_keeps_the_rows_within_the_cap() {
         .await
         .unwrap();
     // The empty list first, so every event arrives as an added row.
-    let mut store = TableStore::new("Event");
+    let mut store = TableStore::new("Event", Vec::new());
     match next(&mut view).await {
         page @ Update::Page(_) => store.apply_update(page).unwrap(),
         other => panic!("expected the list, got {other:?}"),

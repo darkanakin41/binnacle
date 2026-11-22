@@ -6,7 +6,7 @@ import { ResourceDetail, type Detail } from "./ResourceDetail";
 // error states, and no hover of its own.
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const OK = { status: "ok", problem: false } as const;
-const EXTRA = { health: OK, children: [], nextRun: null };
+const EXTRA = { health: OK, children: [], nextRun: null, provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
 
 const POD: Detail = {
   object: {
@@ -34,6 +34,11 @@ const POD: Detail = {
   },
   ...EXTRA,
   health: { status: "fail", problem: true },
+  provenance: {
+    managedBy: { kind: "ReplicaSet", name: "open-webui-6c8d9b7f4", confidence: "high", source: "ownerReference" },
+    deployedBy: { kind: "Argo CD", name: "open-webui", confidence: "med", source: "annotation argocd.argoproj.io/tracking-id" },
+    lastWrittenBy: null,
+  },
   events: [
     { type: "Warning", reason: "BackOff", message: "Back-off restarting failed container open-webui", count: 61, last: ago(2) },
     { type: "Normal", reason: "Pulled", message: "Image ghcr.io/open-webui/open-webui:v0.6.18 already present", count: 15, last: ago(2) },
@@ -53,6 +58,11 @@ const DEPLOYMENT: Detail = {
     },
   },
   ...EXTRA,
+  provenance: {
+    managedBy: null,
+    deployedBy: { kind: "Helm", name: "forgejo", confidence: "med", source: "annotation meta.helm.sh/release-name" },
+    lastWrittenBy: { kind: "", name: "helm", confidence: "low", source: "managedFields" },
+  },
   events: [],
 };
 
@@ -137,6 +147,7 @@ const JOB: Detail = {
   } as Detail["object"],
   ...EXTRA,
   health: { status: "fail", problem: true },
+  provenance: { managedBy: { kind: "CronJob", name: "reindex", confidence: "high", source: "ownerReference" }, deployedBy: null, lastWrittenBy: null },
   events: [],
 };
 

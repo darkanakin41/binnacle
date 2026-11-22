@@ -9,7 +9,7 @@ import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
 import type { ServedKind } from "./components/organisms/Sidebar/kinds";
 import { closeTable, entryKey, openTable, tableWindow, type Column, type Entry, type Filter, type Grouping, type Outage, type Sort } from "./table";
 
-type Shown = { total: number; offset: number; count: number; hidden: number; columns: Column[]; rows: Entry[] };
+type Shown = { total: number; offset: number; count: number; hidden: number; columns: Column[]; rows: Entry[]; managers: string[] };
 
 type Props = {
   context: string;
@@ -31,7 +31,7 @@ export function KindList({ context, cluster, kind: id, label, onOpen, onOutage }
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
   const pods = group === "" && kind === "Pod";
-  const [shown, setShown] = useState<Shown>({ total: 0, offset: 0, count: 0, hidden: 0, columns: [], rows: [] });
+  const [shown, setShown] = useState<Shown>({ total: 0, offset: 0, count: 0, hidden: 0, columns: [], rows: [], managers: [] });
   const [error, setError] = useState<string>();
   const [labelError, setLabelError] = useState<string>();
   const [range, setRange] = useState({ offset: 0, limit: 0 });

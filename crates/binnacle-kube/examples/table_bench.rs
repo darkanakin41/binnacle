@@ -75,7 +75,7 @@ async fn main() -> anyhow::Result<()> {
     let grouped = args.get(1).map(String::as_str) == Some("--grouped");
     let mut store = TableStore::default();
     if grouped {
-        store = TableStore::new("Pod");
+        store = TableStore::new("Pod", Vec::new());
         let hide_completed = Filter {
             hide_completed: true,
             ..Filter::default()

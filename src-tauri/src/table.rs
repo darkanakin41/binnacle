@@ -65,7 +65,7 @@ impl TableViews {
     fn open(&self, kind: &str, updates: Channel<InvokeResponseBody>) -> u32 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let view = View {
-            store: TableStore::new(kind),
+            store: TableStore::new(kind, Vec::new()),
             sent: Sent::default(),
             flushed_rev: 0,
             updates,

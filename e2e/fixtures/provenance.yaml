@@ -1,0 +1,14 @@
+# The object the provenance e2e test opens: the labels and annotations Helm sets on every object of a release
+# (helm pkg/action/validate.go setMetadataVisitor). `make e2e` creates it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: e2e-helm-release
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    meta.helm.sh/release-name: e2e-chart
+    meta.helm.sh/release-namespace: default
+data:
+  key: value

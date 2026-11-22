@@ -283,7 +283,7 @@ async fn resource_detail(
 ) -> Result<binnacle_kube::detail::Detail, ConnectError> {
     let client = watches.client(&context).await?;
     let served = served(&watches, &context, &group, &kind).await?;
-    binnacle_kube::detail::read(&client, &served, &namespace, &name).await
+    binnacle_kube::detail::read(&client, &served, &namespace, &name, &[]).await
 }
 
 /// Deletes the object `name` of the `group`/`kind` of a context, after the webview confirmed it. Refused on a context

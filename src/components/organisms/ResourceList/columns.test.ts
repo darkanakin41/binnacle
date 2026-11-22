@@ -10,7 +10,7 @@ test("renders the age in the largest unit, as kubectl does", () => {
   expect(age("", now)).toBe("");
 });
 
-test("shows the kubectl columns and the namespace of namespaced kinds", () => {
+test("shows the kubectl columns, the namespace of namespaced kinds and what manages each row", () => {
   const columns = [
     { name: "Name", type: "string", format: "name", priority: 0 },
     { name: "Restarts", type: "integer", format: "", priority: 0 },
@@ -20,6 +20,12 @@ test("shows the kubectl columns and the namespace of namespaced kinds", () => {
     ["Name", false],
     ["Namespace", false],
     ["Restarts", true],
+    ["Managed by", false],
   ]);
-  expect(listColumns(columns, false).map(({ key }) => key)).toEqual(["Name", "Restarts"]);
+  expect(listColumns([...columns, { name: "Age", type: "date", format: "", priority: 0 }], false).map(({ key }) => key)).toEqual([
+    "Name",
+    "Restarts",
+    "Managed by",
+    "Age",
+  ]);
 });

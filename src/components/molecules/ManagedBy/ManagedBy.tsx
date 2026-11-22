@@ -10,6 +10,8 @@ export type Provenance = {
   confidence: "high" | "med" | "low";
   /** What the guess was read from, such as "ownerReference". */
   source: string;
+  /** Shows the chain as text, for owners the app cannot open, such as a Helm release. */
+  plain?: boolean;
 };
 
 const CONFIDENCE = { high: "High", med: "Medium", low: "Low" };
@@ -35,9 +37,15 @@ export function ManagedBy({ rows, onOpen }: { rows: Provenance[]; onOpen: (owner
                         <span className="sr">controlled by</span>
                       </>
                     )}
-                    <button type="button" className="link" onClick={() => onOpen(owner)}>
-                      <span className="k">{owner.kind}</span> {owner.name}
-                    </button>
+                    {row.plain ? (
+                      <span className="link plain">
+                        <OwnerName {...owner} />
+                      </span>
+                    ) : (
+                      <button type="button" className="link" onClick={() => onOpen(owner)}>
+                        <OwnerName {...owner} />
+                      </button>
+                    )}
                   </Fragment>
                 ))}
               </span>
@@ -49,5 +57,16 @@ export function ManagedBy({ rows, onOpen }: { rows: Provenance[]; onOpen: (owner
         </div>
       ))}
     </dl>
+  );
+}
+
+/** A field manager has no kind, and an owner a label names has no name. */
+function OwnerName({ kind, name }: Owner) {
+  return (
+    <>
+      {kind && <span className="k">{kind}</span>}
+      {kind && name && " "}
+      {name}
+    </>
   );
 }

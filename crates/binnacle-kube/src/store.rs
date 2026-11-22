@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::health::{Health, Status, evaluate};
+use crate::provenance::{self, Facts, OwnerRef, Rule};
 use crate::{ConnectError, Update};
 
 /// A list page or a watch event as the API server sends it. Deserializing into it skips managedFields
@@ -105,16 +106,11 @@ struct RowMeta {
     creation_timestamp: String,
     #[serde(deserialize_with = "pairs")]
     labels: Vec<(String, String)>,
+    /// Read for provenance, then dropped.
+    #[serde(deserialize_with = "pairs")]
+    annotations: Vec<(String, String)>,
     #[serde(deserialize_with = "nullable")]
     owner_references: Vec<OwnerRef>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
-struct OwnerRef {
-    kind: String,
-    name: String,
-    controller: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,6 +136,9 @@ pub struct Row {
     pub created: String,
     pub cells: Vec<Value>,
     pub health: Health,
+    /// The kind of what manages or deployed the object, see `provenance::Provenance::kind`; empty for none.
+    #[serde(rename = "managedBy")]
+    pub managed_by: String,
     /// Events only: the object the event is about, and when it last happened (RFC 3339).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub involved: Option<Involved>,
@@ -176,6 +175,8 @@ pub struct Filter {
     pub problems: bool,
     /// Leaves out the pods that ran to completion, which `Window::hidden` counts.
     pub hide_completed: bool,
+    /// Only the rows whose Managed by is this kind; empty for the rows with none.
+    pub managed_by: Option<String>,
 }
 
 /// Shows the rows under one entry per owner: the rows of a controller, or a namespace's rows without one.
@@ -234,6 +235,9 @@ pub struct Window<'a> {
     pub columns: Option<&'a [Column]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rows: Option<Vec<Entry<'a>>>,
+    /// The Managed by kinds of all the rows, sorted, empty for the rows with none; left out when unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub managers: Option<Vec<&'a str>>,
 }
 
 /// What a webview last received, to tell whether a batch of changes touches it.
@@ -245,6 +249,7 @@ pub struct Sent {
     count: usize,
     hidden: usize,
     columns_rev: u64,
+    managers_rev: u64,
     /// Per entry, the rev of a row, or the latest rev and the row count of a group.
     revs: Vec<(u64, usize)>,
 }
@@ -277,6 +282,11 @@ pub struct TableStore {
     /// The indexes of the columns that `sort` and `filter` name, resolved once per rebuild.
     sort_index: Option<usize>,
     filter_index: Option<usize>,
+    /// The custom provenance rules of the context.
+    rules: Vec<Rule>,
+    /// The rows per Managed by kind, for the filter; the rev changes when a kind appears or goes.
+    managers: HashMap<String, usize>,
+    managers_rev: u64,
     rev: u64,
 }
 
@@ -290,9 +300,11 @@ impl Table {
 }
 
 impl TableStore {
-    pub fn new(kind: &str) -> Self {
+    /// A store of `kind` rows, whose provenance runs the custom `rules` before the built-in ones.
+    pub fn new(kind: &str, rules: Vec<Rule>) -> Self {
         Self {
             kind: kind.into(),
+            rules,
             ..Self::default()
         }
     }
@@ -323,7 +335,7 @@ impl TableStore {
             WatchEvent::Added(table) | WatchEvent::Modified(table) => self.apply_rows(table),
             WatchEvent::Deleted(table) => {
                 for row in table.rows {
-                    self.remove(&Row::from(row).key);
+                    self.remove(&Row::new(row, &[]).key);
                 }
             }
             WatchEvent::Bookmark(_) | WatchEvent::Error(_) => {}
@@ -351,13 +363,15 @@ impl TableStore {
         self.ids.clear();
         self.view.clear();
         self.hidden = 0;
+        self.managers.clear();
         self.rev += 1;
+        self.managers_rev = self.rev;
     }
 
     fn apply_rows(&mut self, table: Table) {
         self.set_columns(table.column_definitions);
         for row in table.rows {
-            self.upsert(row.into());
+            self.upsert(Row::new(row, &self.rules));
         }
     }
 
@@ -390,8 +404,11 @@ impl TableStore {
             count: self.view.len(),
             hidden: self.hidden,
             columns_rev: self.columns_rev,
+            managers_rev: self.managers_rev,
             revs: rows.iter().map(Entry::rev).collect(),
         };
+        let mut managers: Vec<&str> = self.managers.keys().map(String::as_str).collect();
+        managers.sort_unstable();
         Window {
             total,
             offset,
@@ -399,6 +416,7 @@ impl TableStore {
             hidden: self.hidden,
             columns: Some(&self.columns),
             rows: Some(rows),
+            managers: Some(managers),
         }
     }
 
@@ -409,9 +427,14 @@ impl TableStore {
         let mut window = self.window(before.offset, before.limit, sent);
         let rows_changed = sent.offset != before.offset || sent.revs != before.revs;
         let columns_changed = sent.columns_rev != before.columns_rev;
+        let managers_changed = sent.managers_rev != before.managers_rev;
         let counts = |sent: &Sent| (sent.total, sent.count, sent.hidden);
-        if !rows_changed && !columns_changed && counts(sent) == counts(&before) {
+        if !rows_changed && !columns_changed && !managers_changed && counts(sent) == counts(&before)
+        {
             return None;
+        }
+        if !managers_changed {
+            window.managers = None;
         }
         if !rows_changed {
             window.rows = None;
@@ -514,10 +537,16 @@ impl TableStore {
         // shortcut: evaluated when the row arrives, so a Pending row with no later event never times out into a
         // problem; re-evaluate on a timer if stuck rows go unnoticed.
         row.health = evaluate(&self.kind, &self.columns, &row.cells);
+        self.count_manager(&row.managed_by, true);
         let slot = match self.ids.get(&row.key) {
             Some(&slot) => {
                 self.unview(slot);
                 self.hidden -= self.hides(self.row(slot)) as usize;
+                let row = self.rows[slot as usize]
+                    .as_mut()
+                    .expect("ids map to live slots");
+                let before = std::mem::take(&mut row.managed_by);
+                self.count_manager(&before, false);
                 slot
             }
             None => {
@@ -548,8 +577,26 @@ impl TableStore {
         self.rev += 1;
         self.unview(slot);
         self.hidden -= self.hides(self.row(slot)) as usize;
-        self.rows[slot as usize] = None;
+        let row = self.rows[slot as usize]
+            .take()
+            .expect("ids map to live slots");
+        self.count_manager(&row.managed_by, false);
         self.free.push(slot);
+    }
+
+    fn count_manager(&mut self, kind: &str, added: bool) {
+        match self.managers.get_mut(kind) {
+            Some(count) if added => *count += 1,
+            None if added => {
+                self.managers.insert(kind.into(), 1);
+                self.managers_rev = self.rev;
+            }
+            Some(count) if *count > 1 => *count -= 1,
+            _ => {
+                self.managers.remove(kind);
+                self.managers_rev = self.rev;
+            }
+        }
     }
 
     fn unview(&mut self, slot: u32) {
@@ -628,6 +675,10 @@ impl TableStore {
         let filter = &self.filter;
         (filter.namespaces.is_empty() || filter.namespaces.contains(&row.namespace))
             && (!filter.problems || row.health.problem)
+            && filter
+                .managed_by
+                .as_ref()
+                .is_none_or(|kind| *kind == row.managed_by)
             && self.labels.iter().all(|label| label.matches(&row.labels))
             && filter.column.as_ref().is_none_or(|wanted| {
                 self.filter_index
@@ -780,8 +831,9 @@ fn parse_selector(selector: &str) -> Result<Vec<Label>, String> {
         .collect()
 }
 
-impl From<TableRow> for Row {
-    fn from(row: TableRow) -> Self {
+impl Row {
+    /// The row of a list, with its provenance; the custom `rules` run before the built-in ones.
+    fn new(row: TableRow, rules: &[Rule]) -> Self {
         let last_seen = match row.object.involved_object {
             Some(_) => row.object.last_seen().to_owned(),
             None => String::new(),
@@ -792,8 +844,19 @@ impl From<TableRow> for Row {
             uid,
             creation_timestamp,
             labels,
+            annotations,
             owner_references,
         } = row.object.metadata;
+        let owner = owner_references.into_iter().find(|owner| owner.controller);
+        let provenance = provenance::evaluate(
+            &Facts {
+                labels: &labels,
+                annotations: &annotations,
+                controller: owner.as_ref(),
+                managers: &[],
+            },
+            rules,
+        );
         Row {
             key: if uid.is_empty() {
                 format!("{namespace}/{name}")
@@ -805,23 +868,26 @@ impl From<TableRow> for Row {
             created: creation_timestamp,
             cells: row.cells,
             health: Health::default(),
+            managed_by: provenance.kind().into(),
             involved: row.object.involved_object,
             last_seen,
             labels,
-            owner: owner_references.into_iter().find(|owner| owner.controller),
+            owner,
             rev: 0,
         }
     }
 }
 
-fn nullable<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(
+pub(crate) fn nullable<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(
     deserializer: D,
 ) -> Result<T, D::Error> {
     Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// Reads a JSON object of strings, or null, as pairs: a few labels fit a Vec better than a map.
-fn pairs<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<(String, String)>, D::Error> {
+pub(crate) fn pairs<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<(String, String)>, D::Error> {
     struct Pairs;
     impl<'de> Visitor<'de> for Pairs {
         type Value = Vec<(String, String)>;
@@ -1076,7 +1142,7 @@ mod tests {
 
     #[test]
     fn sorts_problems_first_and_filters_them() {
-        let mut store = TableStore::new("Pod");
+        let mut store = TableStore::new("Pod", Vec::new());
         // The Age cells say 5m: not yet Pending for too long.
         store.apply_page(page(vec![
             pod("a", "web", "Running", 0, ""),
@@ -1220,8 +1286,65 @@ mod tests {
     }
 
     #[test]
+    fn shows_and_filters_by_what_manages_each_row_and_lists_the_kinds() {
+        let mut helm = owned("a", "grafana", "Running", "");
+        helm["object"]["metadata"]["annotations"] =
+            json!({ "meta.helm.sh/release-name": "grafana" });
+        let custom: Vec<Rule> = serde_json::from_value(json!([
+            { "layer": "managed", "field": "label", "key": "tier", "value": "web", "shows": "Web tier" },
+        ]))
+        .unwrap();
+        let mut store = TableStore::new("Pod", custom);
+        store.apply_page(page(vec![
+            owned("a", "web-1", "Running", "ReplicaSet/web"),
+            helm,
+            owned("b", "web-1", "Running", "StatefulSet/web"),
+        ]));
+        let mut sent = Sent::default();
+        let window = store.window(0, 10, &mut sent);
+        let managed: Vec<_> = window
+            .rows
+            .unwrap()
+            .iter()
+            .map(|entry| row(entry).managed_by.as_str())
+            .collect();
+        // The sample pods carry tier=web, which the custom rule reads when no controller owns them.
+        assert_eq!(managed, ["Web tier", "ReplicaSet", "StatefulSet"]);
+        assert_eq!(
+            window.managers.unwrap(),
+            ["ReplicaSet", "StatefulSet", "Web tier"]
+        );
+
+        let only = |kind: &str| Filter {
+            managed_by: Some(kind.into()),
+            ..Filter::default()
+        };
+        store
+            .set_query(Sort::default(), only("ReplicaSet"))
+            .unwrap();
+        assert_eq!(names(&store), ["a/web-1"]);
+
+        // The kinds go out again only when one appears or goes.
+        store.update(&mut sent);
+        store.apply_event(WatchEvent::Added(event(owned(
+            "c",
+            "x",
+            "Running",
+            "ReplicaSet/x",
+        ))));
+        assert_eq!(store.update(&mut sent).unwrap().managers, None);
+        store.apply_event(WatchEvent::Deleted(event(owned(
+            "b", "web-1", "Running", "",
+        ))));
+        assert_eq!(
+            store.update(&mut sent).unwrap().managers.unwrap(),
+            ["ReplicaSet", "Web tier"]
+        );
+    }
+
+    #[test]
     fn groups_rows_by_controller_in_the_order_of_their_first_row() {
-        let mut store = TableStore::new("Pod");
+        let mut store = TableStore::new("Pod", Vec::new());
         store.apply_page(page(vec![
             owned("a", "web-1", "Running", "ReplicaSet/web"),
             owned("a", "web-2", "CrashLoopBackOff", "ReplicaSet/web"),
@@ -1262,7 +1385,7 @@ mod tests {
 
     #[test]
     fn hides_completed_pods_and_counts_them() {
-        let mut store = TableStore::new("Pod");
+        let mut store = TableStore::new("Pod", Vec::new());
         store.apply_page(page(vec![
             owned("a", "job-1", "Completed", "Job/job"),
             owned("a", "job-2", "Error", "Job/job"),
@@ -1314,7 +1437,7 @@ mod tests {
 
     #[test]
     fn sends_a_collapsed_group_again_when_one_of_its_rows_changes() {
-        let mut store = TableStore::new("Pod");
+        let mut store = TableStore::new("Pod", Vec::new());
         store.apply_page(page(vec![
             owned("a", "web-1", "Running", "ReplicaSet/web"),
             owned("a", "web-2", "Running", "ReplicaSet/web"),
@@ -1376,7 +1499,7 @@ mod tests {
 
     #[test]
     fn keeps_the_involved_object_of_an_event_and_sorts_by_when_it_last_happened() {
-        let mut store = TableStore::new("Event");
+        let mut store = TableStore::new("Event", Vec::new());
         let mut newer = event_row("newer", "");
         newer["object"]["eventTime"] = json!("2026-01-03T00:00:00.000001Z");
         let mut repeated = event_row("repeated", "2026-01-01T00:00:00Z");

@@ -22,6 +22,7 @@ const pod = (namespace: string, name: string, ready: string, status: string, res
   created: ago(minutes),
   cells: [name, ready, status, restarts, "", "10.42.0.7"],
   health,
+  managedBy: namespace === "argocd" ? "StatefulSet" : "ReplicaSet",
 });
 
 const PODS: Row[] = [
@@ -48,6 +49,7 @@ const meta = {
     onFilter: fn(),
     onSelect: fn(),
     onRange: fn(),
+    managers: ["", "ReplicaSet", "StatefulSet"],
   },
   render: function Render(args) {
     const [sort, setSort] = useState(args.sort);
@@ -92,12 +94,24 @@ export const Default: Story = {
       "Ready",
       "Status ↑",
       "Restarts",
+      "Managed by",
       "Age",
     ]);
     await expect(canvas.getByRole("row", { name: /plex-transcode/ })).toHaveTextContent("6m");
     // The status colour is the health Rust evaluated, not a reading of the cell.
     await expect(canvas.getByRole("row", { name: /open-webui/ }).querySelector(".status")?.getAttribute("style")).toContain("var(--fail)");
     await expect(canvas.getByText("5 Pods")).toBeVisible();
+    await expect(canvas.getByRole("row", { name: /argocd-application-controller/ })).toHaveTextContent("StatefulSet");
+  },
+};
+
+/** The Managed by filter offers the kinds of all the rows; Rust filters. */
+export const ManagedByFilter: Story = {
+  play: async ({ canvas, args }) => {
+    await userEvent.selectOptions(canvas.getByRole("combobox", { name: "Managed by" }), "Managed by StatefulSet");
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ managedBy: "StatefulSet" });
+    await userEvent.selectOptions(canvas.getByRole("combobox", { name: "Managed by" }), "Managed by nothing known");
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ managedBy: "" });
   },
 };
 
@@ -257,6 +271,7 @@ const event = (name: string, type: string, reason: string, object: string, messa
   created: ago(60),
   cells: ["1h", type, reason, object, message],
   health: { status: "ok", problem: false },
+  managedBy: "",
   lastSeen: ago(minutes),
   involved: { apiVersion: "v1", kind: "Pod", namespace: "apps", name: object.split("/")[1] },
 });
@@ -269,7 +284,7 @@ const EVENTS: Row[] = [
 export const Events: Story = {
   args: { label: "Events", columns: EVENT_COLUMNS, rows: EVENTS, total: EVENTS.length, sort: { column: "Last Seen" }, warningFilter: true },
   play: async ({ canvas, args }) => {
-    await expect(canvas.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Namespace", "Last Seen ↑", "Type", "Reason", "Object", "Message"]);
+    await expect(canvas.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Namespace", "Last Seen ↑", "Type", "Reason", "Object", "Message", "Managed by"]);
     await expect(canvas.getByRole("row", { name: /open-webui/ })).toHaveTextContent("2m");
     await expect(canvas.queryByRole("button", { name: "Problems" })).toBeNull();
     await userEvent.click(canvas.getByRole("button", { name: "Warnings" }));

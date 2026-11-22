@@ -5,6 +5,7 @@ pub mod detail;
 pub mod forward;
 pub mod health;
 pub mod logs;
+pub mod provenance;
 mod schedule;
 pub mod search;
 pub mod shell;

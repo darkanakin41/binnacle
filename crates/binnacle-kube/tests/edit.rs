@@ -43,7 +43,7 @@ async fn config_map(name: &str) -> (Client, Kind) {
 }
 
 async fn live(client: &Client, kind: &Kind, name: &str) -> Value {
-    detail::read(client, kind, "default", name)
+    detail::read(client, kind, "default", name, &[])
         .await
         .unwrap()
         .object
