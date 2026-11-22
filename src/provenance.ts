@@ -6,6 +6,12 @@ export type Confidence = "high" | "med" | "low";
 /** `name` is empty when the rule names no object; `kind` is empty for a field manager. */
 export type Owner = { kind: string; name: string; confidence: Confidence; source: string };
 
+/**
+ * A label or annotation that names what manages (`managed`) or deployed (`deployed`) an object. Without `value`, any
+ * value matches and names the owner. Custom rules leave out `confidence`, which is then medium.
+ */
+export type Rule = { layer: "managed" | "deployed"; field: "label" | "annotation"; key: string; value?: string; shows: string; confidence?: Confidence };
+
 /** `lastWrittenBy` is the last field manager, a guess the lists leave out. */
 export type Provenance = { managedBy: Owner | null; deployedBy: Owner | null; lastWrittenBy: Owner | null };
 

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use binnacle_kube::provenance::Rule;
 use binnacle_kube::snapshot::{Probe, Snapshot};
 use binnacle_kube::{
     ClusterEntry, ConnectError, ConnectionOverride, Kubeconfig, WatchManager, cluster_entries,
@@ -274,6 +275,7 @@ async fn search_resources(
 /// cluster-scoped kind.
 #[tauri::command]
 async fn resource_detail(
+    app: tauri::AppHandle,
     watches: State<'_, WatchManager>,
     context: String,
     group: String,
@@ -283,7 +285,35 @@ async fn resource_detail(
 ) -> Result<binnacle_kube::detail::Detail, ConnectError> {
     let client = watches.client(&context).await?;
     let served = served(&watches, &context, &group, &kind).await?;
-    binnacle_kube::detail::read(&client, &served, &namespace, &name, &[]).await
+    let rules = provenance_rules(&app, &context)?;
+    binnacle_kube::detail::read(&client, &served, &namespace, &name, &rules).await
+}
+
+/// The built-in provenance rules, in the order they run after the custom ones, for Settings > Clusters.
+#[tauri::command]
+fn built_in_provenance_rules() -> Vec<Rule> {
+    binnacle_kube::provenance::BUILT_IN.clone()
+}
+
+/// The custom provenance rules of `context`, as Settings > Clusters saved them in `clusters.json`.
+pub(crate) fn provenance_rules(
+    app: &tauri::AppHandle,
+    context: &str,
+) -> Result<Vec<Rule>, ConnectError> {
+    let settings =
+        load_config(app, CLUSTERS_FILE).map_err(|message| ConnectError::Failed { message })?;
+    custom_rules(&settings, context)
+}
+
+fn custom_rules(clusters: &serde_json::Value, context: &str) -> Result<Vec<Rule>, ConnectError> {
+    match &clusters[context]["provenance"]["rules"] {
+        serde_json::Value::Null => Ok(Vec::new()),
+        rules => serde_json::from_value(rules.clone()).map_err(|error| ConnectError::Failed {
+            message: format!(
+                "The provenance rules of {context} in Settings > Clusters are unreadable: {error}"
+            ),
+        }),
+    }
 }
 
 /// Deletes the object `name` of the `group`/`kind` of a context, after the webview confirmed it. Refused on a context
@@ -618,6 +648,7 @@ pub fn run() {
             access::can_i,
             search_resources,
             resource_detail,
+            built_in_provenance_rules,
             delete_resource,
             apply_resource,
             resource_schema,
@@ -673,5 +704,23 @@ mod tests {
         assert!(!super::read_only(&clusters, "named"));
         assert!(!super::read_only(&clusters, "unknown"));
         assert!(!super::read_only(&serde_json::Value::Null, "prod"));
+    }
+
+    #[test]
+    fn custom_provenance_rules_come_from_the_settings_of_the_context() {
+        let clusters = serde_json::json!({
+            "lab": { "provenance": { "rules": [
+                { "layer": "deployed", "field": "label", "key": "app.kubernetes.io/managed-by", "value": "ansible", "shows": "Ansible" },
+            ]}},
+            "broken": { "provenance": { "rules": [{ "key": "x" }] } },
+        });
+        let rules = super::custom_rules(&clusters, "lab").unwrap();
+        assert_eq!((rules.len(), rules[0].shows.as_str()), (1, "Ansible"));
+        assert!(
+            super::custom_rules(&clusters, "unknown")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(super::custom_rules(&clusters, "broken").is_err());
     }
 }

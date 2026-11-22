@@ -16,6 +16,8 @@ import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
 import { Segmented } from "../../molecules/Segmented/Segmented";
 import { GROUPS } from "../Sidebar/kinds";
+import type { Provenance, Rule } from "../../../provenance";
+import { ProvenanceRules, type TestTarget } from "./ProvenanceRules";
 import "./ClusterSettings.css";
 
 const COLOURS: [string, string][] = [
@@ -87,10 +89,15 @@ type Props = {
   groups: string[];
   /** The names of the saved workspace layouts of this cluster. */
   layouts: string[];
+  /** The built-in provenance rules, shown read-only. */
+  builtInRules: Rule[];
+  /** Evaluates the saved provenance rules against one object of the cluster. */
+  onTestProvenance: (target: TestTarget) => Promise<Provenance>;
 };
 
 /** Settings > Clusters for one context. Every change is reported at once; the app saves as the user goes. */
-export function ClusterSettings({ cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts }: Props) {
+export function ClusterSettings(props: Props) {
+  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, onTestProvenance } = props;
   const id = useId();
   const set = (change: Partial<Settings>) => onChange({ ...settings, ...change });
   const setOverride = (change: Partial<ConnectionOverride>) => onOverridesChange({ ...overrides, ...change });
@@ -326,6 +333,13 @@ export function ClusterSettings({ cluster, kubeconfig, settings, onChange, overr
           </Row>
         </div>
       </section>
+
+      <ProvenanceRules
+        rules={settings.provenance?.rules ?? []}
+        onChange={(rules) => set({ provenance: { ...settings.provenance, rules: rules.length > 0 ? rules : undefined } })}
+        builtIn={builtInRules}
+        onTest={onTestProvenance}
+      />
 
       <details className="csec">
         <summary>

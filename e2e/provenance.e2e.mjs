@@ -43,3 +43,30 @@ test("an object Helm installed shows Deployed by Helm and its release", async ()
   assert.match(text, /Medium · annotation meta\.helm\.sh\/release-name/);
   assert.match(text, /Managed byNone found/);
 });
+
+test("a custom rule from Settings reaches the detection, which the test against a resource shows", async () => {
+  await (await driver.wait(until.elementLocated(By.css(".settings-toggle")), 10_000)).click();
+  await driver.findElement(By.xpath(`//nav[@aria-label="Settings sections"]//button[.="${process.env.E2E_CONTEXT}"]`)).click();
+  const add = await driver.wait(until.elementLocated(By.css('form[aria-label="Add rule"]')), 10_000);
+  await add.findElement(By.css('input[aria-label="Key"]')).sendKeys("app.kubernetes.io/managed-by");
+  await add.findElement(By.css('input[aria-label="Value"]')).sendKeys("Helm");
+  await add.findElement(By.css('input[aria-label="Shows as"]')).sendKeys("E2E chart");
+  await add.findElement(By.xpath('.//button[.="Add rule"]')).click();
+
+  const check = await driver.findElement(By.css('form[aria-label="Test against a resource"]'));
+  await check.findElement(By.css('input[aria-label="Kind to test"]')).sendKeys("ConfigMap");
+  await check.findElement(By.css('input[aria-label="Object to test"]')).sendKeys("default/e2e-helm-release");
+  await check.findElement(By.xpath('.//button[.="Test"]')).click();
+  try {
+    // Custom rules run before the built-in Helm annotation rule.
+    const block = await driver.wait(until.elementLocated(By.css(".cpage dl.prov")), 30_000);
+    assert.match(await block.getAttribute("textContent"), /Deployed byE2E chart/);
+  } finally {
+    // Leaves the saved settings as the other e2e files expect them.
+    // WebDriver scrolls the button to the top of the page, under the cluster tabs, which then take the click.
+    const remove = await driver.findElement(By.css('button[aria-label="Remove rule label app.kubernetes.io/managed-by=Helm"]'));
+    await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", remove);
+    await remove.click();
+    await driver.findElement(By.css(".settings-toggle")).click();
+  }
+});

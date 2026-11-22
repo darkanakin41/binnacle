@@ -6,6 +6,8 @@ import { ClusterSettings } from "./components/organisms/ClusterSettings/ClusterS
 import type { SavedLayouts } from "./components/organisms/Workspace/Workspace";
 import { ThemePicker } from "./components/molecules/ThemePicker/ThemePicker";
 import type { Theme } from "./theme/theme";
+import type { Rule } from "./provenance";
+import type { Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
 import "./Settings.css";
 
 type Props = {
@@ -27,6 +29,11 @@ export function SettingsView({ theme, onTheme, clusters, settings, onChange, con
   const [kubeconfig, setKubeconfig] = useState("");
   const [overrides, setOverrides] = useState<Record<string, ConnectionOverride>>({});
   const [error, setError] = useState<string>();
+  const [builtInRules, setBuiltInRules] = useState<Rule[]>([]);
+
+  useEffect(() => {
+    invoke<Rule[]>("built_in_provenance_rules").then(setBuiltInRules);
+  }, []);
 
   useEffect(() => {
     invoke<{ kubeconfig: string; overrides: Record<string, ConnectionOverride> }>("connection_settings").then(
@@ -92,6 +99,8 @@ export function SettingsView({ theme, onTheme, clusters, settings, onChange, con
             onConnect={() => onConnect(cluster.context)}
             groups={groups.filter(Boolean)}
             layouts={layouts[cluster.context]?.layouts.map(({ name }) => name) ?? []}
+            builtInRules={builtInRules}
+            onTestProvenance={(target) => invoke<Detail>("resource_detail", { context: cluster.context, ...target }).then((detail) => detail.provenance)}
           />
         ) : (
           <>

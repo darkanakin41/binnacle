@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use binnacle_kube::provenance::Rule;
 use binnacle_kube::store::{Filter, Grouping, Sent, Sort, TableStore};
 use binnacle_kube::{ConnectError, Update, WatchManager};
 use tauri::async_runtime::JoinHandle;
@@ -62,10 +63,10 @@ impl TableViews {
         true
     }
 
-    fn open(&self, kind: &str, updates: Channel<InvokeResponseBody>) -> u32 {
+    fn open(&self, kind: &str, rules: Vec<Rule>, updates: Channel<InvokeResponseBody>) -> u32 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let view = View {
-            store: TableStore::new(kind, Vec::new()),
+            store: TableStore::new(kind, rules),
             sent: Sent::default(),
             flushed_rev: 0,
             updates,
@@ -124,9 +125,12 @@ pub async fn open_table(
         .ok_or_else(|| ConnectError::Failed {
             message: format!("{context} does not serve {kind} in the API group \"{group}\""),
         })?;
+    // shortcut: the rules are read when the list opens; a list opened before a rule changed keeps the old ones until
+    // it opens again.
+    let rules = crate::provenance_rules(&app, &context)?;
     let mut watch = watches.subscribe(&context, &served.resource, None).await?;
     let views = app.state::<TableViews>();
-    let id = views.open(&kind, updates);
+    let id = views.open(&kind, rules, updates);
     let feeder = app.clone();
     let feed = tauri::async_runtime::spawn(async move {
         while let Some(update) = watch.updates.recv().await {
@@ -196,6 +200,7 @@ mod tests {
         let views = TableViews::default();
         let id = views.open(
             "Pod",
+            Vec::new(),
             Channel::new(move |body| {
                 if let InvokeResponseBody::Json(json) = body {
                     messages.lock().unwrap().push(json);

@@ -18,6 +18,16 @@ const meta = {
     onConnect: fn(),
     groups: ["Homelab", "Work"],
     layouts: ["Default", "Triage"],
+    builtInRules: [
+      { layer: "deployed", field: "annotation", key: "argocd.argoproj.io/tracking-id", shows: "Argo CD", confidence: "med" },
+      { layer: "deployed", field: "label", key: "app.kubernetes.io/managed-by", value: "Helm", shows: "Helm", confidence: "med" },
+      { layer: "deployed", field: "label", key: "app.kubernetes.io/instance", shows: "Argo CD", confidence: "low" },
+    ],
+    onTestProvenance: fn(async () => ({
+      managedBy: { kind: "ExternalSecret", name: "authentik-db", confidence: "high" as const, source: "ownerReference" },
+      deployedBy: { kind: "Ansible", name: "", confidence: "med" as const, source: "label app.kubernetes.io/managed-by" },
+      lastWrittenBy: null,
+    })),
   },
   render: function Render(args) {
     const [settings, setSettings] = useState(args.settings);
@@ -141,5 +151,36 @@ export const Keyboard: Story = {
     await expect(canvas.getByRole("radio", { name: "Blue" })).toHaveFocus();
     await userEvent.keyboard("{ArrowRight}");
     await expect(canvas.getByRole("radio", { name: "Green" })).toBeChecked();
+  },
+};
+
+/** A custom rule runs before the built-in ones; the test evaluates the saved rules against one object. */
+export const ProvenanceRules: Story = {
+  play: async ({ canvas, args }) => {
+    const add = within(canvas.getByRole("form", { name: "Add rule" }));
+    await expect(add.getByRole("button", { name: "Add rule" })).toBeDisabled();
+    await userEvent.type(add.getByLabelText("Key"), "app.kubernetes.io/managed-by");
+    await userEvent.type(add.getByLabelText("Value"), "ansible");
+    await userEvent.type(add.getByLabelText("Shows as"), "Ansible");
+    await userEvent.click(add.getByRole("button", { name: "Add rule" }));
+    await expect(args.onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        provenance: { rules: [{ layer: "deployed", field: "label", key: "app.kubernetes.io/managed-by", value: "ansible", shows: "Ansible" }] },
+      }),
+    );
+    const rows = canvas.getAllByRole("row").map((row) => row.textContent);
+    // Built-in owner reference first, the custom rule next, the built-in labels after it.
+    await expect(rows[2]).toContain("label app.kubernetes.io/managed-by=ansible");
+    await expect(rows[2]).toContain("Custom");
+
+    const test = within(canvas.getByRole("form", { name: "Test against a resource" }));
+    await userEvent.type(test.getByLabelText("Kind to test"), "Secret");
+    await userEvent.type(test.getByLabelText("Object to test"), "apps/authentik-db");
+    await userEvent.click(test.getByRole("button", { name: "Test" }));
+    await expect(args.onTestProvenance).toHaveBeenCalledWith({ group: "", kind: "Secret", namespace: "apps", name: "authentik-db" });
+    await expect(await canvas.findByText("ExternalSecret")).toBeVisible();
+
+    await userEvent.click(canvas.getByRole("button", { name: "Remove rule label app.kubernetes.io/managed-by=ansible" }));
+    await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ provenance: { rules: undefined } }));
   },
 };

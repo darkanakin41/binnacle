@@ -1,3 +1,4 @@
+import type { Rule } from "./provenance";
 import type { Safety } from "./safety";
 
 /** Absent means the context-name rules decide. */
@@ -27,6 +28,8 @@ export type ClusterSettings = {
   safety?: Safety;
   /** Started again on launch, in Rust. */
   forwards?: SavedForward[];
+  /** Rust reads these custom rules, which run before the built-in ones. */
+  provenance?: { rules?: Rule[] };
 };
 
 /** A port-forward to restore on launch: `port` of the pod or the Service, on 127.0.0.1:`localPort`. */
