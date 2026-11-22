@@ -16,8 +16,10 @@ use kube::api::{Api, DeleteParams, DynamicObject, ListParams, PostParams, Resour
 use kube::core::ApiResource;
 use serde_json::{Value, json};
 
-/// Labels the namespaces of the list test, so that any run removes what a failed one left.
+/// Labels the namespaces of the list test, and of the Refresh and Sync test, so that any run removes what a failed one
+/// left. Each its own, as the tests run in parallel.
 const FAKES: &str = "binnacle.dev/it=argo";
+const ACTED_ON: &str = "binnacle.dev/it=argo-actions";
 
 const CRD: &str = "applications.argoproj.io";
 
@@ -166,10 +168,10 @@ async fn reads_the_sync_policy_of_the_application_a_tracking_id_names() {
     }
 }
 
-async fn remove_fakes(client: &Client) {
+async fn remove_fakes(client: &Client, label: &str) {
     let namespaces = Api::<Namespace>::all(client.clone());
     for namespace in namespaces
-        .list(&ListParams::default().labels(FAKES))
+        .list(&ListParams::default().labels(label))
         .await
         .unwrap()
     {
@@ -190,11 +192,11 @@ async fn lists_applications_unhealthy_then_out_of_sync_first() {
     let kubeconfig = Kubeconfig::read_from(path).unwrap();
     let context = kubeconfig.current_context.clone().unwrap();
     let client = k3d().await;
-    remove_fakes(&client).await;
+    remove_fakes(&client, FAKES).await;
     let outcome = AssertUnwindSafe(list(client.clone(), kubeconfig, context))
         .catch_unwind()
         .await;
-    remove_fakes(&client).await;
+    remove_fakes(&client, FAKES).await;
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }
@@ -318,4 +320,86 @@ async fn list(client: Client, kubeconfig: Kubeconfig, context: String) {
     };
     assert!(health("web").await.problem);
     assert!(!health("docs").await.problem);
+}
+
+#[tokio::test]
+#[ignore = "needs the k3d cluster with the Argo CD CRDs; run make it"]
+async fn refreshes_and_syncs_an_application() {
+    let client = k3d().await;
+    remove_fakes(&client, ACTED_ON).await;
+    let outcome = AssertUnwindSafe(refresh_and_sync(client.clone()))
+        .catch_unwind()
+        .await;
+    remove_fakes(&client, ACTED_ON).await;
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+async fn refresh_and_sync(client: Client) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let ns = format!("binnacle-it-argo-actions-{}", now.unwrap().as_millis());
+    let (key, value) = ACTED_ON.split_once('=').unwrap();
+    let namespace =
+        serde_json::from_value(json!({ "metadata": { "name": ns, "labels": { key: value } } }))
+            .unwrap();
+    Api::<Namespace>::all(client.clone())
+        .create(&PostParams::default(), &namespace)
+        .await
+        .unwrap();
+    let accounts = Api::<ServiceAccount>::namespaced(client.clone(), &ns);
+    for _ in 0..120 {
+        if accounts.get_opt("default").await.unwrap().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    // No controller runs, so what Refresh and Sync write stays for the test to read.
+    let apps = Api::<DynamicObject>::namespaced_with(client.clone(), &ns, &argo::application());
+    let app = serde_json::from_value::<DynamicObject>(json!({
+        "apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+        "metadata": { "name": "docs" },
+        "spec": {
+            "project": "default",
+            "source": { "repoURL": "https://git.binnacle.dev/apps.git", "path": "docs", "targetRevision": "main" },
+            "destination": { "name": "in-cluster", "namespace": "docs" },
+        },
+        "status": {
+            "health": { "status": "Healthy" },
+            "sync": { "status": "OutOfSync" },
+            "operationState": { "operation": { "sync": {} }, "phase": "Succeeded", "finishedAt": "2026-11-19T12:00:05Z" },
+        },
+    }))
+    .unwrap();
+    apps.create(&PostParams::default(), &app).await.unwrap();
+
+    argo::refresh(&client, &ns, "docs").await.unwrap();
+    let refreshed = apps.get("docs").await.unwrap();
+    assert_eq!(
+        refreshed
+            .annotations()
+            .get("argocd.argoproj.io/refresh")
+            .map(String::as_str),
+        Some("normal")
+    );
+
+    argo::sync(&client, &ns, "docs").await.unwrap();
+    let synced = apps.get("docs").await.unwrap();
+    assert_eq!(
+        synced.data["operation"],
+        json!({
+            "initiatedBy": { "username": "binnacle" },
+            "sync": { "syncStrategy": { "hook": {} } },
+        })
+    );
+    assert!(synced.data["status"]["operationState"].is_null());
+    assert_eq!(synced.data["status"]["sync"]["status"], "OutOfSync");
+
+    // An operation already set is not replaced, as Argo CD refuses it too.
+    let again = argo::sync(&client, &ns, "docs").await.unwrap_err();
+    assert!(
+        format!("{again:?}").contains("already in progress"),
+        "{again:?}"
+    );
 }

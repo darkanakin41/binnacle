@@ -1,6 +1,11 @@
-//! Argo CD Applications, read through the Kubernetes API: their list columns and sync policy.
-use kube::core::ApiResource;
+//! Argo CD Applications, read through the Kubernetes API: their list columns and sync policy, and their Refresh and
+//! Sync, written through it too. Kubernetes RBAC on Applications applies to both; Argo CD projects and roles do not.
+use kube::Client;
+use kube::api::{Api, Patch, PatchParams, PostParams};
+use kube::core::{ApiResource, DynamicObject};
 use serde_json::{Value, json};
+
+use crate::ConnectError;
 
 pub const GROUP: &str = "argoproj.io";
 /// The list column of an Application's sync status, Synced or OutOfSync.
@@ -18,6 +23,46 @@ pub fn application() -> ApiResource {
 
 pub fn is_application(resource: &ApiResource) -> bool {
     resource.group == GROUP && resource.kind == "Application"
+}
+
+/// Has Argo CD compare the Application with Git now, as `argocd app get --refresh` does: the controller refreshes an
+/// Application that carries this annotation, then removes it (argo-cd v3.6.2,
+/// pkg/apis/application/v1alpha1/application_annotations.go `AnnotationKeyRefresh`; the values are `RefreshTypeNormal`
+/// and `RefreshTypeHard` in types.go).
+pub async fn refresh(client: &Client, namespace: &str, name: &str) -> Result<(), ConnectError> {
+    let patch =
+        json!({ "metadata": { "annotations": { "argocd.argoproj.io/refresh": "normal" } } });
+    Api::<DynamicObject>::namespaced_with(client.clone(), namespace, &application())
+        .patch(name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await?;
+    Ok(())
+}
+
+/// Has Argo CD sync the Application to its target revision, as `argocd app sync` does: it sets the `operation` field the
+/// controller runs, and clears the state of the last one, unless an operation is already set (argo-cd v3.6.2,
+/// util/argo/argo.go `SetAppOperation`). The operation is the one docs/user-guide/sync-kubectl.md shows. A replace, so
+/// a write since the read is not overwritten: a conflict reads the Application again, as `SetAppOperation` does.
+pub async fn sync(client: &Client, namespace: &str, name: &str) -> Result<(), ConnectError> {
+    let api = Api::<DynamicObject>::namespaced_with(client.clone(), namespace, &application());
+    loop {
+        let mut app = api.get(name).await?;
+        if !app.data["operation"].is_null() {
+            return Err(ConnectError::Failed {
+                message: "another operation is already in progress".into(),
+            });
+        }
+        app.data["operation"] = json!({
+            "initiatedBy": { "username": "binnacle" },
+            "sync": { "syncStrategy": { "hook": {} } },
+        });
+        if let Some(status) = app.data["status"].as_object_mut() {
+            status.remove("operationState");
+        }
+        match api.replace(name, &PostParams::default(), &app).await {
+            Err(kube::Error::Api(status)) if status.code == 409 => continue,
+            replaced => return replaced.map(|_| ()).map_err(Into::into),
+        }
+    }
 }
 
 /// Whether Argo CD syncs the Application when Git changes, and whether it also reverts a change made on the cluster.

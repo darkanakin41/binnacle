@@ -442,6 +442,34 @@ async fn renew_certificate(
     binnacle_kube::certmanager::renew(&client, &served, &namespace, &name).await
 }
 
+/// Has Argo CD compare the Application `name` with Git now, after the webview confirmed it. Refused in read-only mode.
+#[tauri::command]
+async fn refresh_application(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    namespace: String,
+    name: String,
+) -> Result<(), ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    binnacle_kube::argo::refresh(&client, &namespace, &name).await
+}
+
+/// Has Argo CD sync the Application `name`, after the webview confirmed it. Refused in read-only mode.
+#[tauri::command]
+async fn sync_application(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    namespace: String,
+    name: String,
+) -> Result<(), ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    binnacle_kube::argo::sync(&client, &namespace, &name).await
+}
+
 /// Cordons or uncordons a node, after the webview confirmed it. Refused in read-only mode.
 #[tauri::command]
 async fn cordon_node(
@@ -697,6 +725,8 @@ pub fn run() {
             restart_resource,
             force_sync,
             renew_certificate,
+            refresh_application,
+            sync_application,
             cordon_node,
             drain_node,
             save_theme,
