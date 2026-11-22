@@ -18,7 +18,11 @@ async function expand(title) {
     until.elementLocated(By.xpath(`//nav[@aria-label="Resources"]//button[@aria-expanded][span[@class="tl" and .="${title}"]]`)),
     30_000,
   );
-  if ((await head.getAttribute("aria-expanded")) === "false") await head.click();
+  if ((await head.getAttribute("aria-expanded")) === "false") {
+    // WebKitWebDriver does not scroll the sidebar to a header below its fold before a click.
+    await driver.executeScript('arguments[0].scrollIntoView({ block: "center" })', head);
+    await head.click();
+  }
   const kinds = await driver.findElement(By.id(await head.getAttribute("aria-controls")));
   await driver.wait(until.elementIsVisible(kinds), 10_000);
   return kinds;
