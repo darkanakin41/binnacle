@@ -3,10 +3,17 @@ import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { confirmation, type Confirmation, type Safety } from "./safety";
 
 /** What the detail header offers on one object. */
-export type ObjectAction = "scale" | "restart" | "cordon" | "uncordon" | "drain" | "delete";
+export type ObjectAction = "scale" | "restart" | "cordon" | "uncordon" | "drain" | "force-sync" | "delete";
 
 const SCALES = ["apps/Deployment", "apps/StatefulSet", "apps/ReplicaSet"];
 const RESTARTS = ["apps/Deployment", "apps/StatefulSet", "apps/DaemonSet"];
+
+/** The ExternalSecret that Force sync refreshes: the object itself, or the one that controls a Secret. */
+export function externalSecretOf(group: string, kind: string, object: KubeObject): string | undefined {
+  if (`${group}/${kind}` === "external-secrets.io/ExternalSecret") return object.metadata.name;
+  if (`${group}/${kind}` !== "/Secret") return undefined;
+  return object.metadata.ownerReferences?.find((owner) => owner.controller && owner.kind === "ExternalSecret" && owner.apiVersion.startsWith("external-secrets.io/"))?.name;
+}
 
 /** The actions of an object of `group`/`kind`, in the order the header shows them. Every kind can be deleted. */
 export function objectActions(group: string, kind: string, object: KubeObject): ObjectAction[] {
@@ -15,6 +22,7 @@ export function objectActions(group: string, kind: string, object: KubeObject): 
   if (SCALES.includes(id)) actions.push("scale");
   if (RESTARTS.includes(id)) actions.push("restart");
   if (id === "/Node") actions.push(object.spec?.unschedulable ? "uncordon" : "cordon", "drain");
+  if (externalSecretOf(group, kind, object)) actions.push("force-sync");
   actions.push("delete");
   return actions;
 }
@@ -24,6 +32,8 @@ export function actionCheck(action: ObjectAction, kind: string, replicas: number
   switch (action) {
     case "restart":
       return confirmation("restart", "object", environment, safety);
+    case "force-sync":
+      return confirmation("force-sync", "object", environment, safety);
     case "cordon":
     case "drain":
       return confirmation("drain", "cluster", environment, safety);

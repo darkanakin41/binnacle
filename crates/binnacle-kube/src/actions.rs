@@ -108,6 +108,24 @@ pub async fn restart(
     Ok(())
 }
 
+/// Asks External Secrets Operator to refresh an ExternalSecret now. ESO refreshes when the hash of its labels and
+/// annotations changes, so this sets the `force-sync` annotation its docs name to the current time (docs/api/externalsecret.md:
+/// "kubectl annotate es my-es force-sync=$(date +%s) --overwrite"; pkg/controllers/externalsecret `shouldRefreshPeriodic`).
+/// An ExternalSecret with `refreshPolicy: CreatedOnce` ignores it.
+pub async fn force_sync(
+    client: &Client,
+    kind: &Kind,
+    namespace: &str,
+    name: &str,
+) -> Result<(), ConnectError> {
+    let now = jiff::Timestamp::now().as_second().to_string();
+    let patch = json!({ "metadata": { "annotations": { "force-sync": now } } });
+    api(client, kind, namespace)
+        .patch(name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await?;
+    Ok(())
+}
+
 /// Marks the node unschedulable (cordon) or schedulable again (uncordon).
 pub async fn cordon(client: &Client, node: &str, unschedulable: bool) -> Result<(), ConnectError> {
     let patch = json!({ "spec": { "unschedulable": unschedulable } });

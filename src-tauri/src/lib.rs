@@ -405,6 +405,22 @@ async fn restart_resource(
     binnacle_kube::actions::restart(&client, &served, &namespace, &name).await
 }
 
+/// Asks External Secrets Operator to refresh the ExternalSecret `name` now, after the webview confirmed it. Refused in
+/// read-only mode.
+#[tauri::command]
+async fn force_sync(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    namespace: String,
+    name: String,
+) -> Result<(), ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    let served = served(&watches, &context, "external-secrets.io", "ExternalSecret").await?;
+    binnacle_kube::actions::force_sync(&client, &served, &namespace, &name).await
+}
+
 /// Cordons or uncordons a node, after the webview confirmed it. Refused in read-only mode.
 #[tauri::command]
 async fn cordon_node(
@@ -658,6 +674,7 @@ pub fn run() {
             secrets::copy_secret,
             scale_resource,
             restart_resource,
+            force_sync,
             cordon_node,
             drain_node,
             save_theme,

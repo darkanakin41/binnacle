@@ -4,7 +4,7 @@ import type { ConnectError } from "./App";
 import { displayName, environmentOf, type ClusterSettings, type SavedForward } from "./clusters";
 import type { Resource } from "./Palette";
 import { useDenial, type Denial } from "./access";
-import { actionCheck, objectActions, type ObjectAction } from "./actions";
+import { actionCheck, externalSecretOf, objectActions, type ObjectAction } from "./actions";
 import { Button } from "./components/atoms/Button/Button";
 import { TAGS } from "./components/atoms/EnvTag/EnvTag";
 import { Input } from "./components/atoms/Input/Input";
@@ -51,6 +51,7 @@ const LABELS: Record<ObjectAction, { verb: string; done: string }> = {
   cordon: { verb: "Cordon", done: "Cordoned" },
   uncordon: { verb: "Uncordon", done: "Uncordoned" },
   drain: { verb: "Drain", done: "Drained" },
+  "force-sync": { verb: "Force sync", done: "Sync requested" },
   delete: { verb: "Delete", done: "Deleted" },
 };
 
@@ -59,6 +60,7 @@ const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
   cordon: "Marks the node unschedulable. Its pods keep running.",
   uncordon: "Marks the node schedulable again.",
   drain: "Marks the node unschedulable and evicts its pods but DaemonSet pods. PodDisruptionBudgets are respected.",
+  "force-sync": "External Secrets Operator reads the values from the provider again and rewrites the Secret.",
 };
 
 /** Both denials of an action that needs two rights: pending while either is, else the first denial. */
@@ -98,10 +100,21 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
   const deleteDenied = useDenial(offers("delete") ? "delete" : undefined, resource);
   const patchDenied = useDenial(offers("restart", "cordon", "uncordon", "drain") ? "patch" : undefined, resource);
   const scaleDenied = useDenial(offers("scale") ? "patch" : undefined, resource, "scale");
+  // Force sync annotates the ExternalSecret, which is the Secret's controller when the detail shows a Secret.
+  const externalSecret = object && externalSecretOf(group, kind, object);
+  const syncDenied = useDenial(offers("force-sync") ? "patch" : undefined, { context, group: "external-secrets.io", kind: "ExternalSecret", namespace, name: externalSecret ?? "" });
   // Drain evicts pods in any namespace through the eviction API.
   const evictDenied = useDenial(offers("drain") ? "create" : undefined, { context, group: "", kind: "Pod", namespace: "", name: "" }, "eviction");
   const denialOf = (action: ObjectAction) =>
-    action === "delete" ? deleteDenied : action === "scale" ? scaleDenied : action === "drain" ? either(patchDenied, evictDenied) : patchDenied;
+    action === "delete"
+      ? deleteDenied
+      : action === "scale"
+        ? scaleDenied
+        : action === "drain"
+          ? either(patchDenied, evictDenied)
+          : action === "force-sync"
+            ? syncDenied
+            : patchDenied;
   const reasonId = useId();
   const guard = useMemo(() => detail && editGuard(detail.object, detail.provenance, detail.argoApplication), [detail]);
   const check = running && actionCheck(running.action, kind, running.replicas, environment, settings?.safety, !!guard);
@@ -194,9 +207,11 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
           ? invoke<void>("restart_resource", target)
           : action === "delete"
             ? invoke<void>("delete_resource", target)
-            : action === "drain"
-              ? invoke<void>("drain_node", { context, name })
-              : invoke<void>("cordon_node", { context, name, unschedulable: action === "cordon" });
+            : action === "force-sync"
+              ? invoke<void>("force_sync", { context, namespace, name: externalSecret })
+              : action === "drain"
+                ? invoke<void>("drain_node", { context, name })
+                : invoke<void>("cordon_node", { context, name, unschedulable: action === "cordon" });
     call.then(
       () => {
         setRunning(undefined);
