@@ -33,6 +33,7 @@ pub async fn delete(
 /// Replaces the object `name` of `kind` with `object`, as `kubectl edit` does, and returns it as stored. The API server
 /// refuses it with a conflict when its `metadata.resourceVersion` is no longer the live one, and names every unknown or
 /// duplicate field. With `dry_run`, the server runs every check and stores nothing.
+/// A Secret gets its masked values back from the live one, and returns masked.
 pub async fn replace(
     client: &Client,
     kind: &Kind,
@@ -49,6 +50,11 @@ pub async fn replace(
                     .into(),
         });
     }
+    let object = if crate::secrets::is_secret(kind) {
+        &crate::secrets::unmasked(client, namespace, name, object.clone()).await?
+    } else {
+        object
+    };
     let namespace = kind.namespaced.then_some(namespace);
     let params = PostParams {
         dry_run,
@@ -66,7 +72,7 @@ pub async fn replace(
         Err(kube::Error::Api(status)) if status.code == 409 => Err(ConnectError::Conflict {
             message: status.message,
         }),
-        stored => Ok(crate::detail::shown(stored?)),
+        stored => Ok(crate::secrets::masked(kind, crate::detail::shown(stored?))),
     }
 }
 

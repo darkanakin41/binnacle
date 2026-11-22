@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::health::{Health, evaluate};
 use crate::provenance::{self, Metadata, Provenance, Rule};
+use crate::secrets::{is_secret, masked};
 use crate::store::Column;
 use crate::watch::table_request;
 use crate::{ConnectError, Kind, schedule};
@@ -63,16 +64,23 @@ pub async fn read(
     rules: &[Rule],
 ) -> Result<Detail, ConnectError> {
     let path = DynamicObject::url_path(&kind.resource, kind.namespaced.then_some(namespace));
-    // One read returns the object and the row its health is evaluated from.
-    let read: Value = client
-        .request(table_request(&format!(
-            "{path}/{name}?includeObject=Object"
-        )))
-        .await?;
+    // One read returns the object and the row its health is evaluated from. A Secret is listed by name rather than
+    // read, as `get` is the verb that reveals its values, which come back masked.
+    let uri = if is_secret(kind) {
+        format!("{path}?fieldSelector=metadata.name%3D{name}&includeObject=Object")
+    } else {
+        format!("{path}/{name}?includeObject=Object")
+    };
+    let read: Value = client.request(table_request(&uri)).await?;
     let (object, health) = object_and_health(&kind.resource.kind, read);
+    if object.is_null() {
+        return Err(ConnectError::Failed {
+            message: format!("{} {name} not found", kind.resource.kind),
+        });
+    }
     let metadata = Metadata::deserialize(&object["metadata"]).unwrap_or_default();
     let provenance = provenance::evaluate(&metadata.facts(), rules);
-    let object = shown(object);
+    let object = masked(kind, shown(object));
     let uid = object["metadata"]["uid"]
         .as_str()
         .unwrap_or_default()

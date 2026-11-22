@@ -3,10 +3,12 @@ import { forceLinting, lintGutter, linter } from "@codemirror/lint";
 import { MergeView } from "@codemirror/merge";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { parse } from "yaml";
 import { Button } from "../../atoms/Button/Button";
+import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
 import type { Denial } from "../../../access";
+import { changedKeys, editedValue, maskedSecret, useRevealed, type SecretAccess, type SecretObject } from "../../../secrets";
 import { yamlEditor } from "./editor";
 import { problems, type OpenApi } from "./schema";
 
@@ -20,7 +22,11 @@ export type Edit = {
   reload: () => void;
   /** RBAC denies the user an update: Edit shows disabled, with why. */
   denied?: Denial | null;
+  /** For a Secret: the diff masks every value and reveals the live value of a changed key on request. */
+  secret?: SecretAccess;
 };
+
+type Review = { text: string; object: unknown; live: string; edited: string; changed: string[] };
 
 type Refusal = { kind: string; message: string };
 type Check = { state: "running" | "passed" } | { state: "refused"; refusal: Refusal };
@@ -47,7 +53,7 @@ export function YamlEdit({ text, label, edit, onClose }: Props) {
   const schema = useRef<OpenApi>(undefined);
   const editor = useRef<EditorView>(undefined);
   const checks = useRef(0);
-  const [review, setReview] = useState<{ text: string; object: unknown }>();
+  const [review, setReview] = useState<Review>();
   const [check, setCheck] = useState<Check>();
   const [hint, setHint] = useState<string>();
   const [applying, setApplying] = useState(false);
@@ -78,8 +84,8 @@ export function YamlEdit({ text, label, edit, onClose }: Props) {
       ];
       const merge = new MergeView({
         parent: parent.current!,
-        a: { doc: text, extensions: side("on the cluster") },
-        b: { doc: review.text, extensions: side("your version") },
+        a: { doc: review.live, extensions: side("on the cluster") },
+        b: { doc: review.edited, extensions: side("your version") },
         collapseUnchanged: {},
       });
       return () => merge.destroy();
@@ -114,7 +120,11 @@ export function YamlEdit({ text, label, edit, onClose }: Props) {
     if (draft.current === text) return setHint("Nothing changed yet.");
     const object = parse(draft.current);
     setHint(undefined);
-    setReview({ text: draft.current, object });
+    if (edit.secret) {
+      const live = parse(text);
+      const changed = changedKeys(live, (object ?? {}) as SecretObject);
+      setReview({ text: draft.current, object, live: maskedSecret(live, changed), edited: maskedSecret(object, changed), changed: [...changed].sort() });
+    } else setReview({ text: draft.current, object, live: text, edited: draft.current, changed: [] });
     setCheck({ state: "running" });
     // A dry run still answering for an earlier review must not report on this one.
     const id = ++checks.current;
@@ -165,6 +175,7 @@ export function YamlEdit({ text, label, edit, onClose }: Props) {
           </>
         )}
       </div>
+      {review && edit.secret && review.changed.length > 0 && <ChangedValues keys={review.changed} live={parse(text)} edited={(review.object ?? {}) as SecretObject} access={edit.secret} />}
       {review && (
         <div className="yaml-sides" aria-hidden="true">
           <span>On the cluster</span>
@@ -195,5 +206,46 @@ function Outcome({ check, onReload }: { check?: Check; onReload: () => void }) {
     <span className="yaml-refused" role="alert">
       {message}
     </span>
+  );
+}
+
+/** The keys an edit of a Secret changes, each revealing on request the value on the cluster and the edited one. */
+function ChangedValues({ keys, live, edited, access }: { keys: string[]; live: SecretObject; edited: SecretObject; access: SecretAccess }) {
+  const { values, show, hide } = useRevealed();
+  const [error, setError] = useState<string>();
+  const reasonId = useId();
+  const reveal = (key: string) => {
+    const now = editedValue(edited, key) ?? "(removed)";
+    if (!(key in (live.data ?? {}))) return show(key, `(new) -> ${now}`);
+    access.reveal(key).then(
+      (before) => show(key, `${before} -> ${now}`),
+      (reason: { message: string }) => setError(reason.message),
+    );
+  };
+  return (
+    <div className="yaml-changed" aria-label="Changed values">
+      {keys.map((key) => (
+        <div key={key} className="yaml-changed-key">
+          <b>{key}</b> <span className="faint">value changed</span>{" "}
+          {values[key] !== undefined && <code>{values[key]}</code>}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`${values[key] !== undefined ? "Hide" : "Reveal"} ${key}`}
+            disabled={access.denied !== null}
+            aria-describedby={access.denied ? reasonId : undefined}
+            onClick={() => (values[key] !== undefined ? hide(key) : reveal(key))}
+          >
+            {values[key] !== undefined ? "Hide" : "Reveal this key"}
+          </Button>
+        </div>
+      ))}
+      {error && (
+        <span className="yaml-refused" role="alert">
+          {error}
+        </span>
+      )}
+      {access.denied && <AccessDenied denial={access.denied} reasonId={reasonId} />}
+    </div>
   );
 }

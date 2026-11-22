@@ -1,5 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent } from "storybook/test";
+import { expect, fn, userEvent, waitFor } from "storybook/test";
+import { denial } from "../../../access";
+import { MASK } from "../../../secrets";
 import { ResourceDetail, type Detail } from "./ResourceDetail";
 
 // Sample data, as `resource_detail` returns it. Links are never selected or disabled; the detail has loading and
@@ -332,5 +334,58 @@ export const Logs: Story = {
     await userEvent.click(canvas.getByRole("tab", { name: "Logs" }));
     await expect(canvas.getByRole("tabpanel", { name: "Logs" })).toHaveTextContent("The logs of the pod");
     await expect(canvas.getByRole("button", { name: "Logs" })).toBeVisible();
+  },
+};
+
+const SECRET: Detail = {
+  object: {
+    apiVersion: "v1",
+    kind: "Secret",
+    metadata: { name: "authentik-db", namespace: "apps", uid: "5e", creationTimestamp: ago(41 * 1440) },
+    ...{ type: "Opaque", data: { AUTHENTIK_POSTGRESQL__PASSWORD: MASK, AUTHENTIK_POSTGRESQL__USER: MASK } },
+  },
+  ...EXTRA,
+  events: [],
+};
+
+/** A Secret: its keys masked; a reveal reads one value and hides it again, a copy leaves the value to Rust. */
+export const Secret: Story = {
+  args: {
+    kind: "Secret",
+    name: "authentik-db",
+    detail: SECRET,
+    secret: { reveal: fn(async () => "authentik"), copy: fn(async () => {}), denied: null },
+  },
+  play: async ({ canvas, args }) => {
+    const data = canvas.getByRole("region", { name: "Data" });
+    await expect(data).toHaveTextContent("TypeOpaque");
+    await expect(data).not.toHaveTextContent("authentik");
+    await userEvent.click(canvas.getByRole("button", { name: "Reveal AUTHENTIK_POSTGRESQL__USER" }));
+    await expect(args.secret!.reveal).toHaveBeenCalledWith("AUTHENTIK_POSTGRESQL__USER");
+    await waitFor(() => expect(data).toHaveTextContent("authentik"));
+    await userEvent.click(canvas.getByRole("button", { name: "Hide AUTHENTIK_POSTGRESQL__USER" }));
+    await expect(data).not.toHaveTextContent("authentik");
+    await userEvent.click(canvas.getByRole("button", { name: "Copy AUTHENTIK_POSTGRESQL__PASSWORD" }));
+    await expect(args.secret!.copy).toHaveBeenCalledWith("AUTHENTIK_POSTGRESQL__PASSWORD");
+    await expect(await canvas.findByText(/The clipboard clears in 30 s/)).toBeVisible();
+  },
+};
+
+/** A user who may list Secrets but not get one: Reveal and Copy show disabled, with why. */
+export const SecretDenied: Story = {
+  args: {
+    kind: "Secret",
+    name: "authentik-db",
+    detail: SECRET,
+    secret: {
+      reveal: fn(),
+      copy: fn(),
+      denied: denial("homelab", { verb: "get", group: "", plural: "secrets", namespace: "apps", name: "authentik-db" }),
+    },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("button", { name: "Reveal AUTHENTIK_POSTGRESQL__USER" })).toBeDisabled();
+    await expect(canvas.getByRole("button", { name: "Copy AUTHENTIK_POSTGRESQL__USER" })).toBeDisabled();
+    await expect(canvas.getByText("Your user on homelab may not get secrets/authentik-db in apps.")).toBeVisible();
   },
 };

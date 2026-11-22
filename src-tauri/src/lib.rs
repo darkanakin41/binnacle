@@ -15,6 +15,7 @@ use tauri_plugin_dialog::DialogExt;
 mod access;
 pub mod forward;
 pub mod logs;
+mod secrets;
 pub mod shell;
 pub mod table;
 
@@ -605,6 +606,7 @@ fn save_config(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(secrets::Clipboard::default())
         .manage(table::TableViews::default())
         .manage(logs::LogViews::default())
         .manage(access::Reviews::default())
@@ -652,6 +654,8 @@ pub fn run() {
             delete_resource,
             apply_resource,
             resource_schema,
+            secrets::reveal_secret,
+            secrets::copy_secret,
             scale_resource,
             restart_resource,
             cordon_node,

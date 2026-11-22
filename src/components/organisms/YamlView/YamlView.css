@@ -40,3 +40,19 @@
 .yaml-refused {
   color: var(--fail);
 }
+
+.yaml-changed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2) var(--s4);
+  border-top: 1px solid var(--line);
+  font-size: var(--t12);
+}
+
+.yaml-changed-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}

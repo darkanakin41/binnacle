@@ -16,6 +16,7 @@ import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
 import type { ShellTarget } from "./PodShell";
 import type { Edit } from "./components/organisms/YamlView/YamlView";
+import { secretTimeouts, type SecretAccess } from "./secrets";
 
 const PREFIX = "resource:";
 
@@ -112,12 +113,27 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
   const forwardDenied = useDenial(forwardKind && "create", { context, group: "", kind: "Pod", namespace, name: forwardKind === "Pod" ? name : "" }, "portforward");
   const forwardReasonId = useId();
   const [forwarding, setForwarding] = useState<{ port: number; localPort: number; restore: boolean; busy?: boolean; error?: string }>();
+  // Values are read only on reveal or copy, and both need get on the Secret.
+  const isSecret = group === "" && kind === "Secret";
+  const getDenied = useDenial(isSecret ? "get" : undefined, resource);
+  const secret = useMemo<SecretAccess | undefined>(
+    () =>
+      isSecret
+        ? {
+            reveal: (key) => invoke<string>("reveal_secret", { context, namespace, name, key }),
+            copy: (key) => invoke<void>("copy_secret", { context, namespace, name, key, clearAfterMs: secretTimeouts().clipboardMs }),
+            denied: getDenied,
+          }
+        : undefined,
+    [isSecret, getDenied, context, namespace, name],
+  );
   // Apply always goes through the diff and the dry run of the YAML view, as production requires.
   const edit = useMemo<Edit | undefined>(
     () =>
       readOnly
         ? undefined
         : {
+            secret,
             schema: () => invoke("resource_schema", { context, group, kind }),
             save: (object, dryRun) =>
               // Read again after an apply, so the health and the related objects follow the change too.
@@ -127,7 +143,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
             reload: () => setReads((count) => count + 1),
             denied: editDenied,
           },
-    [readOnly, editDenied, context, group, kind, namespace, name],
+    [readOnly, editDenied, secret, context, group, kind, namespace, name],
   );
 
   const openForward = () => {
@@ -191,6 +207,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
           kind === "Pod" && <PodLogs context={context} namespace={namespace} label={label} pod={name} containers={containersOf(object)} settings={settings?.logs} />
         }
         edit={edit}
+        secret={secret}
         actions={
           (done || logs || shell || forwardKind || actions.length > 0) && (
             <>

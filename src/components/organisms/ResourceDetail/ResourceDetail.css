@@ -72,6 +72,17 @@
   white-space: nowrap;
 }
 
+.secret-data dd {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.secret-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .kv dd.labels {
   display: flex;
   flex-wrap: wrap;

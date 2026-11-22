@@ -1,10 +1,12 @@
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { age } from "../ResourceList/columns";
 import type { Child, Detail } from "./ResourceDetail";
+import { SecretData } from "./SecretData";
 import { Section } from "./Section";
+import type { SecretAccess } from "../../../secrets";
 import { apiGroup, type KubeObject, type Ref } from "./summary";
 
-type Props = { detail: Detail; onOpen: (ref: Ref) => void };
+type Props = { detail: Detail; onOpen: (ref: Ref) => void; secret?: SecretAccess };
 
 type MetricValue = { averageUtilization?: number; averageValue?: string; value?: string };
 type MetricSource = { name?: string; metric?: { name: string }; target?: MetricValue; current?: MetricValue };
@@ -20,6 +22,7 @@ type Job = {
   spec: { completions?: number; parallelism?: number; backoffLimit?: number; suspend?: boolean };
   status?: { active?: number; succeeded?: number; failed?: number; startTime?: string; completionTime?: string };
 };
+type Secret = { type?: string; data?: Record<string, string> };
 type CronJob = {
   spec: { schedule: string; timeZone?: string; suspend?: boolean; concurrencyPolicy?: string };
   status?: { lastScheduleTime?: string; lastSuccessfulTime?: string };
@@ -28,8 +31,8 @@ type CronJob = {
 // The object is JSON as the API server sends it; each kind reads only the fields it shows.
 const as = <T,>(object: KubeObject) => object as unknown as T;
 
-/** The sections the Overview of an HPA, a Node, a Job or a CronJob shows before the generic ones; none for other kinds. */
-export function KindSections({ detail, onOpen }: Props) {
+/** The sections the Overview of an HPA, a Node, a Job, a CronJob or a Secret shows before the generic ones; none for other kinds. */
+export function KindSections({ detail, onOpen, secret }: Props) {
   const { object } = detail;
   switch (`${apiGroup(object.apiVersion)}/${object.kind}`) {
     case "autoscaling/HorizontalPodAutoscaler":
@@ -40,6 +43,8 @@ export function KindSections({ detail, onOpen }: Props) {
       return <Completions job={as<Job>(object)} />;
     case "batch/CronJob":
       return <CronJobSections cronJob={as<CronJob>(object)} detail={detail} onOpen={onOpen} />;
+    case "/Secret":
+      return <SecretData {...as<Secret>(object)} access={secret} />;
     default:
       return null;
   }

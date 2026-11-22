@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { provenanceRows, type Provenance } from "../../../provenance";
+import type { SecretAccess } from "../../../secrets";
 import type { Health } from "../../../table";
 import type { Edit } from "../YamlView/YamlView";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
@@ -45,10 +46,12 @@ type Props = {
   logs?: ReactNode;
   /** Lets the user edit the YAML; absent, it stays read-only. */
   edit?: Edit;
+  /** Reads the values of a Secret on reveal or copy; absent, they stay masked. */
+  secret?: SecretAccess;
 };
 
 /** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its events. */
-export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs, edit }: Props) {
+export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs, edit, secret }: Props) {
   const [view, setView] = useState("overview");
   const object = detail?.object;
   // The list's health shows when the object reports no status of its own, such as an HPA at its maximum.
@@ -82,7 +85,7 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
           {error}
         </p>
       )}
-      {detail && <Views detail={detail} label={`${kind} ${name}`} refs={refs} view={view} onView={setView} onOpen={onOpen} logs={logs} edit={edit} />}
+      {detail && <Views detail={detail} label={`${kind} ${name}`} refs={refs} view={view} onView={setView} onOpen={onOpen} logs={logs} edit={edit} secret={secret} />}
     </section>
   );
 }
@@ -96,12 +99,13 @@ type ViewsProps = {
   onOpen: (ref: Ref) => void;
   logs?: ReactNode;
   edit?: Edit;
+  secret?: SecretAccess;
 };
 
 /** The views of a loaded object, one tab each: a new view is one more entry. */
-function Views({ detail, label, refs, view, onView, onOpen, logs, edit }: ViewsProps) {
+function Views({ detail, label, refs, view, onView, onOpen, logs, edit, secret }: ViewsProps) {
   const views = [
-    { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} /> },
+    { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} secret={secret} /> },
     ...(detail.object.kind === "Node" && detail.object.apiVersion === "v1"
       ? [
           {
@@ -137,12 +141,12 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, edit }: ViewsP
   );
 }
 
-function Overview({ detail, refs, onOpen }: { detail: Detail; refs: Ref[]; onOpen: (ref: Ref) => void }) {
+function Overview({ detail, refs, onOpen, secret }: { detail: Detail; refs: Ref[]; onOpen: (ref: Ref) => void; secret?: SecretAccess }) {
   const { metadata, status } = detail.object;
   return (
     // Focusable, so the keyboard reaches and scrolls it.
     <div className="dbody" tabIndex={0}>
-      <KindSections detail={detail} onOpen={onOpen} />
+      <KindSections detail={detail} onOpen={onOpen} secret={secret} />
       {status?.conditions && status.conditions.length > 0 && (
         <Section title="Conditions">
           <dl className="kv">
