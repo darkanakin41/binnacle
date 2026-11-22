@@ -9,11 +9,19 @@ let driver;
 
 before(async () => {
   driver = await startApp();
+  // Home holds the Connect button; an earlier file may have left other tabs in front of it.
+  await resetLayout();
 });
 
 after(() => stopApp(driver));
 
 const NAV = '//nav[@aria-label="Resources"]';
+
+async function resetLayout() {
+  await driver.wait(until.elementLocated(By.css('button[popovertarget="ws-layouts"]')), 30_000).then((button) => button.click());
+  await driver.findElement(By.xpath('//button[normalize-space()="Reset to default"]')).click();
+  await driver.wait(async () => (await driver.findElements(By.css(".dv-groupview"))).length === 1, 10_000, "one pane after the reset");
+}
 
 test("the sidebar and the Home card count the same unhealthy objects", async () => {
   const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 10_000);
@@ -24,13 +32,15 @@ test("the sidebar and the Home card count the same unhealthy objects", async () 
   const podProblems = Number(await badge.getText());
   assert.ok(podProblems >= 1, "the invalid image pod is counted");
 
-  const home = await driver.findElement(By.xpath('//dt[.="Unhealthy"]/following-sibling::dd[1]'));
-  const sidebarTotal = await driver.executeScript(`
+  const home = await driver.wait(until.elementLocated(By.xpath('//dt[.="Unhealthy"]/following-sibling::dd[1]')), 10_000);
+  const sidebarTotal = () =>
+    driver.executeScript(`
     return [...document.querySelectorAll('nav[aria-label="Resources"] .rnav > .rgroup > .rhead')]
       .filter((head) => head.querySelector('.tl').textContent !== 'Pinned')
       .map((head) => head.querySelector('.n.bad:not(.limit)'))
       .reduce((total, count) => total + (count ? Number(count.textContent) : 0), 0)`);
-  assert.equal(Number(await home.getText()), sidebarTotal);
+  // Both counts follow the live watches, so pods an earlier file scaled may still be arriving or leaving.
+  await driver.wait(async () => Number(await home.getText()) === (await sidebarTotal()), 10_000, "Home and the sidebar count the same");
 
   // The live list agrees: its Problems filter shows the pod the badge counts.
   await pods.click();
