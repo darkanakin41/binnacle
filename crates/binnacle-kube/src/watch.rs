@@ -134,7 +134,8 @@ struct Rows {
     by_time: BTreeSet<(String, String)>,
     /// Set while the watch is down, for the views that join meanwhile.
     outage: Option<Outage>,
-    /// Sets the cells the rows of a kind get from their object, such as a Certificate's expiry.
+    /// Sets the cells the rows of a kind get from their object, such as a Certificate's expiry, or keeps the parts of
+    /// the object its rows read, such as a pod's limits.
     cells: Option<fn(&mut Value)>,
 }
 
@@ -255,6 +256,9 @@ impl WatchManager {
                 Some(crate::certmanager::add_validity)
             } else if crate::argo::is_application(resource) {
                 Some(crate::argo::set_columns)
+            } else if resource.group.is_empty() && matches!(resource.kind.as_str(), "Pod" | "Node")
+            {
+                Some(crate::list_metrics::keep_limits)
             } else {
                 None
             };

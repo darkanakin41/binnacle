@@ -150,6 +150,7 @@ export function KindList({ context, cluster, kind: id, label, onOpen, onOutage }
       warningFilter={events}
       labelError={labelError}
       hideToggle={pods ? "Hide completed" : secrets ? "Hide Helm releases" : undefined}
+      metrics={pods || (group === "" && kind === "Node")}
       grouped={pods ? grouping !== undefined : undefined}
       onGrouped={pods ? (grouped) => setGrouping(grouped ? { expanded: [] } : undefined) : undefined}
       selectedKey={selected}

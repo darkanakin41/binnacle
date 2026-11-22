@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use binnacle_kube::list_metrics;
 use binnacle_kube::provenance::Rule;
 use binnacle_kube::store::{Filter, Grouping, Sent, Sort, TableStore};
 use binnacle_kube::{ConnectError, Update, WatchManager};
@@ -20,8 +21,9 @@ struct View {
     flushed_rev: u64,
     /// Serialized `Window`s, written straight from the borrowed rows, or `{"error": ConnectError}`.
     updates: Channel<InvokeResponseBody>,
-    /// Feeds the store from the watch; closing the view stops it, which leaves the watch.
-    feed: Option<JoinHandle<()>>,
+    /// Feed the store from the watch, and the metrics for pods and nodes; closing the view stops them, which leaves
+    /// the watch.
+    feeds: Vec<JoinHandle<()>>,
 }
 
 #[derive(Default)]
@@ -70,15 +72,15 @@ impl TableViews {
             sent: Sent::default(),
             flushed_rev: 0,
             updates,
-            feed: None,
+            feeds: Vec::new(),
         };
         self.views.lock().unwrap().insert(id, view);
         id
     }
 
-    fn set_feed(&self, view: u32, feed: JoinHandle<()>) {
+    fn add_feed(&self, view: u32, feed: JoinHandle<()>) {
         match self.views.lock().unwrap().get_mut(&view) {
-            Some(view) => view.feed = Some(feed),
+            Some(view) => view.feeds.push(feed),
             None => feed.abort(),
         }
     }
@@ -128,6 +130,11 @@ pub async fn open_table(
     // shortcut: the rules are read when the list opens; a list opened before a rule changed keeps the old ones until
     // it opens again.
     let rules = crate::provenance_rules(&app, &context)?;
+    let metrics = if group.is_empty() && matches!(kind.as_str(), "Pod" | "Node") {
+        Some(watches.client(&context).await?)
+    } else {
+        None
+    };
     let mut watch = watches.subscribe(&context, &served.resource, None).await?;
     let views = app.state::<TableViews>();
     let id = views.open(&kind, rules, updates);
@@ -139,7 +146,16 @@ pub async fn open_table(
             }
         }
     });
-    views.set_feed(id, feed);
+    views.add_feed(id, feed);
+    if let Some(client) = metrics {
+        let feeder = app.clone();
+        let usage = list_metrics::follow(client, kind == "Node", move |usage| {
+            feeder
+                .state::<TableViews>()
+                .with_store(id, |store| store.set_usage(usage))
+        });
+        views.add_feed(id, tauri::async_runtime::spawn(usage));
+    }
     Ok(id)
 }
 
@@ -170,7 +186,7 @@ pub fn table_window(
 #[tauri::command]
 pub fn close_table(views: State<TableViews>, view: u32) {
     let closed = views.views.lock().unwrap().remove(&view);
-    if let Some(feed) = closed.and_then(|view| view.feed) {
+    for feed in closed.into_iter().flat_map(|view| view.feeds) {
         feed.abort();
     }
 }

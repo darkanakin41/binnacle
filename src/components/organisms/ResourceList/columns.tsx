@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import type { Entry, Group, Column as ServerColumn, Row } from "../../../table";
+import { formatCpu, formatMemory } from "../../../metrics";
 import { STATUS, type Status } from "../../../theme/status";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
+import { UsageMeter } from "../../molecules/UsageMeter/UsageMeter";
 import type { Column } from "../Table/Table";
 
 const UNITS = [
@@ -29,10 +31,11 @@ const text = (cell: unknown) => (cell == null ? "" : typeof cell === "object" ? 
 
 /**
  * The columns `kubectl get` shows, from the server's column definitions, with a Namespace column after the name for
- * namespaced kinds and a Managed by column before the age. The Age cell is rendered from the creation time, as the
- * server's one goes stale, and so is an event's Last Seen.
+ * namespaced kinds and a Managed by column before the age, after the CPU and Memory columns of pods and nodes with
+ * `metrics`. The Age cell is rendered from the creation time, as the server's one goes stale, and so is an event's Last
+ * Seen.
  */
-export function listColumns(columns: ServerColumn[], namespaced: boolean): Column<Row>[] {
+export function listColumns(columns: ServerColumn[], namespaced: boolean, metrics = false): Column<Row>[] {
   const shown = columns.flatMap(({ name, type, format, priority }, index): Column<Row>[] => {
     if (priority !== 0) return [];
     if (name === "Name") return [{ key: name, header: name, name: true, sortable: true, render: (row) => row.name }];
@@ -73,6 +76,15 @@ export function listColumns(columns: ServerColumn[], namespaced: boolean): Colum
   const ageAt = shown.findIndex((column) => column.key === "Age");
   // Not sortable: it is not a server column.
   shown.splice(ageAt < 0 ? shown.length : ageAt, 0, { key: "Managed by", header: "Managed by", width: 136, render: (row) => row.managedBy });
+  if (metrics) {
+    // Not sortable: the store sorts by the server's columns.
+    shown.splice(
+      ageAt < 0 ? shown.length - 1 : ageAt,
+      0,
+      { key: "CPU", header: "CPU", width: 116, numeric: true, render: (row) => <UsageMeter value={row.usage?.cpu} limit={row.limits?.cpu} format={formatCpu} /> },
+      { key: "Memory", header: "Memory", width: 128, numeric: true, render: (row) => <UsageMeter value={row.usage?.memory} limit={row.limits?.memory} format={formatMemory} /> },
+    );
+  }
   if (!namespaced) return shown;
   const at = shown.findIndex((column) => column.key === "Name") + 1;
   // Not sortable: the store sorts by the server's columns, and breaks ties by namespace already.

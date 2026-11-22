@@ -1,0 +1,62 @@
+.usage {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage .v {
+  color: var(--fg2);
+}
+
+.usage .b {
+  flex: none;
+  width: 32px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--bg3);
+}
+
+.usage .b i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--fg3);
+}
+
+.usage .b.nolimit {
+  height: 6px;
+  border: 1px dashed var(--line2);
+  background: none;
+}
+
+.usage .p {
+  width: 32px;
+  color: var(--fg3);
+  font-size: var(--t11);
+  text-align: right;
+}
+
+.usage.warn .b i {
+  background: var(--pend);
+}
+
+.usage.warn .p {
+  color: var(--pend);
+  font-weight: 600;
+}
+
+.usage.hot .b i {
+  background: var(--fail);
+}
+
+.usage.hot .p {
+  color: var(--fail);
+  font-weight: 600;
+}
+
+.usage.none {
+  color: var(--fg3);
+}

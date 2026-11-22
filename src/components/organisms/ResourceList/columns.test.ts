@@ -35,3 +35,12 @@ test("renders a time as a distance from now, ahead or past", () => {
   expect(relative("2027-01-27T12:00:00Z", now)).toBe("in 67d");
   expect(relative("2026-11-19T12:00:00Z", now)).toBe("2d ago");
 });
+
+test("puts the CPU and Memory columns of pods and nodes before Managed by", () => {
+  const columns = [
+    { name: "Name", type: "string", format: "name", priority: 0 },
+    { name: "Age", type: "date", format: "", priority: 0 },
+  ];
+  expect(listColumns(columns, false, true).map(({ key }) => key)).toEqual(["Name", "CPU", "Memory", "Managed by", "Age"]);
+  expect(listColumns(columns.slice(0, 1), false, true).map(({ key }) => key)).toEqual(["Name", "CPU", "Memory", "Managed by"]);
+});

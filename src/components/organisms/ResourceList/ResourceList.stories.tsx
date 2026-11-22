@@ -168,6 +168,38 @@ export const PodsFlat: Story = {
   },
 };
 
+const MI = 2 ** 20;
+const USED: Row[] = [
+  { ...PODS[0], usage: { cpu: 0.012, memory: 498 * MI }, limits: { cpu: 0.5, memory: 512 * MI } },
+  { ...PODS[1], limits: { cpu: 1, memory: 1024 * MI } },
+  { ...PODS[2], usage: { cpu: 0.41, memory: 120 * MI }, limits: { cpu: 0.5, memory: null } },
+  { ...PODS[3], usage: { cpu: 0.18, memory: 610 * MI }, limits: { cpu: null, memory: null } },
+  { ...PODS[4], usage: { cpu: 0.08, memory: 300 * MI }, limits: { cpu: 1, memory: 1024 * MI } },
+];
+
+/** CPU and memory against the limit: amber from 80 %, red from 95 %, a dashed bar without a limit, a dash without metrics. */
+export const WithMetrics: Story = {
+  args: { rows: USED, metrics: true },
+  play: async ({ canvas }) => {
+    await expect(canvas.getAllByRole("columnheader").map((th) => th.textContent)).toContain("CPU");
+    const webui = canvas.getByRole("row", { name: /open-webui/ });
+    await expect(webui.querySelector(".usage.hot")).toHaveTextContent("498Mi97%");
+    await expect(webui).toHaveTextContent("12m2%");
+    await expect(canvas.getByRole("row", { name: /paperless/ }).querySelector(".usage.warn")).toHaveTextContent("410m82%");
+    await expect(canvas.getByRole("row", { name: /argocd/ }).querySelectorAll(".nolimit")).toHaveLength(2);
+    await expect(canvas.getByRole("row", { name: /plex-transcode/ }).querySelectorAll(".usage.none")).toHaveLength(2);
+  },
+};
+
+/** A cluster without the metrics API: every pod shows a dash. */
+export const WithoutMetrics: Story = {
+  args: { metrics: true },
+  play: async ({ canvas }) => {
+    await expect(canvas.getAllByRole("columnheader").map((th) => th.textContent)).toContain("Memory");
+    await expect(canvas.getByRole("grid").querySelectorAll(".usage.none")).toHaveLength(PODS.length * 2);
+  },
+};
+
 export const Loading: Story = {
   args: { columns: [], rows: [], total: 0, count: 0, loading: true },
   play: async ({ canvas }) => {

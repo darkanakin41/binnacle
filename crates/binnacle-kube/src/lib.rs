@@ -7,6 +7,7 @@ pub mod detail;
 mod eso;
 pub mod forward;
 pub mod health;
+pub mod list_metrics;
 pub mod logs;
 pub mod metrics;
 pub mod packs;

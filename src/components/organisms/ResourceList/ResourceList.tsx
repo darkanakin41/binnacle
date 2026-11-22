@@ -34,6 +34,8 @@ type Props = {
   warningFilter?: boolean;
   /** Why the label selector is not valid. */
   labelError?: string;
+  /** Pods and nodes: shows their CPU and memory use. */
+  metrics?: boolean;
   /** Pods only: lists them by owner. */
   grouped?: boolean;
   onGrouped?: (grouped: boolean) => void;
@@ -52,7 +54,7 @@ const STEP = 10;
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
   const { label, columns, rows, offset, total, count, hidden = 0, loading, error, notice, sort, onSort, filter, onFilter, warningFilter, labelError } = props;
-  const { grouped, onGrouped, hideToggle, selectedKey, onSelect, managers = [] } = props;
+  const { grouped, onGrouped, hideToggle, selectedKey, onSelect, managers = [], metrics } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const onRange = useRef(props.onRange);
   onRange.current = props.onRange;
@@ -75,7 +77,11 @@ export function ResourceList(props: Props) {
     };
   }, []);
 
-  const shown = listColumns(columns, rows.some((entry) => ("group" in entry ? entry.group.namespace : entry.namespace)));
+  const shown = listColumns(
+    columns,
+    rows.some((entry) => ("group" in entry ? entry.group.namespace : entry.namespace)),
+    metrics,
+  );
   const sortable = shown.filter((column) => column.sortable);
   const filtered = !!(filter.text || filter.labels || filter.problems || filter.column || filter.managedBy !== undefined || (filter.hideCompleted && hidden > 0));
 

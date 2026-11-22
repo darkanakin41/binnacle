@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::health::{Health, Status, evaluate};
+use crate::list_metrics::{Amount, Limits, Quantities, Usage};
 use crate::provenance::{self, Facts, OwnerRef, Rule};
 use crate::{ConnectError, Update};
 
@@ -55,6 +56,38 @@ pub(crate) struct RowObject {
     series: Series,
     last_timestamp: Option<String>,
     event_time: Option<String>,
+    /// Pods: the limits of the containers; nodes: the allocatable.
+    #[serde(deserialize_with = "nullable")]
+    spec: RowSpec,
+    #[serde(deserialize_with = "nullable")]
+    status: RowStatus,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct RowSpec {
+    #[serde(deserialize_with = "nullable")]
+    containers: Vec<RowContainer>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct RowContainer {
+    #[serde(deserialize_with = "nullable")]
+    resources: RowResources,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct RowResources {
+    #[serde(deserialize_with = "nullable")]
+    limits: Quantities,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+struct RowStatus {
+    allocatable: Option<Quantities>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -144,6 +177,12 @@ pub struct Row {
     pub involved: Option<Involved>,
     #[serde(rename = "lastSeen", skip_serializing_if = "String::is_empty")]
     pub last_seen: String,
+    /// Pods and nodes: the CPU and memory use, None without metrics.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Amount>,
+    /// Pods and nodes: what the use compares to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limits: Option<Limits>,
     #[serde(skip)]
     labels: Vec<(String, String)>,
     /// The controller among the owner references, which a grouped list groups by.
@@ -287,6 +326,8 @@ pub struct TableStore {
     /// The rows per Managed by kind, for the filter; the rev changes when a kind appears or goes.
     managers: HashMap<String, usize>,
     managers_rev: u64,
+    /// The last metrics, which a row that arrives meanwhile takes.
+    usage: Usage,
     rev: u64,
 }
 
@@ -387,6 +428,24 @@ impl TableStore {
         self.filter = filter;
         self.rebuild();
         Ok(())
+    }
+
+    /// Sets the use of each row from `usage`; a row it leaves out has none.
+    pub fn set_usage(&mut self, usage: Usage) {
+        let mut key = String::new();
+        for row in self.rows.iter_mut().flatten() {
+            key.clear();
+            key.push_str(&row.namespace);
+            key.push('/');
+            key.push_str(&row.name);
+            let next = usage.get(&key).copied();
+            if row.usage != next {
+                self.rev += 1;
+                row.usage = next;
+                row.rev = self.rev;
+            }
+        }
+        self.usage = usage;
     }
 
     /// Groups the rows by owner, or lists them flat with None. Takes effect on the next window.
@@ -542,14 +601,20 @@ impl TableStore {
             Some(&slot) => {
                 self.unview(slot);
                 self.hidden -= self.hides(self.row(slot)) as usize;
-                let row = self.rows[slot as usize]
+                let existing = self.rows[slot as usize]
                     .as_mut()
                     .expect("ids map to live slots");
-                let before = std::mem::take(&mut row.managed_by);
+                let before = std::mem::take(&mut existing.managed_by);
+                // The use comes from the metrics, not from the watch.
+                row.usage = existing.usage;
                 self.count_manager(&before, false);
                 slot
             }
             None => {
+                if !self.usage.is_empty() {
+                    let key = format!("{}/{}", row.namespace, row.name);
+                    row.usage = self.usage.get(&key).copied();
+                }
                 let slot = self.free.pop().unwrap_or_else(|| {
                     self.rows.push(None);
                     (self.rows.len() - 1) as u32
@@ -842,6 +907,15 @@ fn parse_selector(selector: &str) -> Result<Vec<Label>, String> {
 impl Row {
     /// The row of a list, with its provenance; the custom `rules` run before the built-in ones.
     fn new(row: TableRow, rules: &[Rule]) -> Self {
+        let containers: Vec<&Quantities> = row
+            .object
+            .spec
+            .containers
+            .iter()
+            .map(|container| &container.resources.limits)
+            .collect();
+        let limits =
+            crate::list_metrics::limits(row.object.status.allocatable.as_ref(), &containers);
         let last_seen = match row.object.involved_object {
             Some(_) => row.object.last_seen().to_owned(),
             None => String::new(),
@@ -879,6 +953,8 @@ impl Row {
             managed_by: provenance.kind().into(),
             involved: row.object.involved_object,
             last_seen,
+            usage: None,
+            limits,
             labels,
             owner,
             rev: 0,
@@ -993,6 +1069,58 @@ mod tests {
             pod("a", "db", "Pending", 0, "2026-01-03T00:00:00Z"),
             pod("a", "web", "Running", 2, "2026-01-01T00:00:00Z"),
         ])
+    }
+
+    #[test]
+    fn sets_the_use_of_the_rows_and_sends_only_the_rows_it_changed() {
+        let mut limited = pod("a", "web", "Running", 0, "2026-01-01T00:00:00Z");
+        limited["object"]["spec"] =
+            json!({ "containers": [{ "resources": { "limits": { "cpu": "500m" } } }] });
+        let mut store = store(vec![
+            limited,
+            pod("b", "web", "Running", 0, "2026-01-01T00:00:00Z"),
+        ]);
+        let mut sent = Sent::default();
+        store.window(0, 10, &mut sent);
+        let web = Amount {
+            cpu: 0.1,
+            memory: 1024.0,
+        };
+
+        store.set_usage(Usage::from([("a/web".into(), web)]));
+        let update = store.update(&mut sent).unwrap();
+        let rows = update.rows.unwrap();
+        assert_eq!(row(&rows[0]).usage, Some(web));
+        assert_eq!(
+            row(&rows[0]).limits,
+            Some(Limits {
+                cpu: Some(0.5),
+                memory: None
+            })
+        );
+        assert_eq!(row(&rows[1]).usage, None);
+
+        store.set_usage(Usage::from([("a/web".into(), web)]));
+        assert!(store.update(&mut sent).is_none());
+        // A watch event keeps the use until the next metrics.
+        store.apply_event(WatchEvent::Modified(event(pod(
+            "a",
+            "web",
+            "Running",
+            1,
+            "2026-01-01T00:00:00Z",
+        ))));
+        // So does a row that arrives after the metrics.
+        store.set_usage(Usage::from([("a/web".into(), web), ("c/web".into(), web)]));
+        store.apply_page(page(vec![
+            pod("c", "web", "Running", 0, "2026-01-01T00:00:00Z"),
+            pod("d", "web", "Running", 0, "2026-01-01T00:00:00Z"),
+        ]));
+        let window = store.window(0, 10, &mut sent);
+        let rows = window.rows.unwrap();
+        assert_eq!(row(&rows[0]).usage, Some(web));
+        assert_eq!(row(&rows[2]).usage, Some(web));
+        assert_eq!(row(&rows[3]).usage, None);
     }
 
     #[test]

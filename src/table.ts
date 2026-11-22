@@ -24,6 +24,10 @@ export type Row = {
   managedBy: string;
   lastSeen?: string;
   involved?: Involved;
+  /** Pods and nodes: the CPU in cores and memory in bytes they use, left out without metrics. */
+  usage?: { cpu: number; memory: number };
+  /** Pods and nodes: a pod's limits when every container sets one, a node's allocatable. */
+  limits?: { cpu: number | null; memory: number | null };
 };
 
 /** The rows of one owner, `namespace/Kind/name`; `kind` is empty for the rows without an owner. */
