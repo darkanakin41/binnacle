@@ -51,7 +51,7 @@ type Props = {
   actions?: ReactNode;
   /** The panel of a Logs tab, for a pod. */
   logs?: ReactNode;
-  /** The panel of a Metrics tab, for a node or a pod. */
+  /** The panel of a Metrics tab, for a node, a pod or an HPA. */
   metrics?: ReactNode;
   /** Lets the user edit the YAML; absent, it stays read-only. */
   edit?: Edit;

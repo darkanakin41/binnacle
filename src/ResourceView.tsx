@@ -265,7 +265,12 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
           group === "" &&
           kind === "Pod" && <PodLogs context={context} namespace={namespace} label={label} pod={name} containers={containersOf(object)} settings={settings?.logs} />
         }
-        metrics={object && group === "" && (kind === "Pod" || kind === "Node") && <ResourceMetrics context={context} object={object} />}
+        metrics={
+          object &&
+          ((group === "" && (kind === "Pod" || kind === "Node")) || (group === "autoscaling" && kind === "HorizontalPodAutoscaler")) && (
+            <ResourceMetrics context={context} object={object} settings={settings} />
+          )
+        }
         edit={edit}
         secret={secret}
         actions={

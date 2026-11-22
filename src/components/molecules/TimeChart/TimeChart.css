@@ -1,0 +1,91 @@
+.chartcard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r3);
+  background: var(--bg2);
+}
+
+.chartcard .hd {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  font-size: var(--t12);
+}
+
+.chartcard .hd b {
+  font-weight: 600;
+  font-size: var(--t13);
+}
+
+.chartcard .hd .now {
+  margin-left: auto;
+  font: var(--t12) var(--mono);
+  color: var(--fg);
+}
+
+.tchart {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-size: 10px;
+  fill: var(--fg3);
+}
+
+.tchart .grid {
+  stroke: var(--line);
+}
+
+.tchart .area {
+  fill: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.tchart .line {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.tchart .reference line {
+  stroke: currentColor;
+  stroke-width: 1.2;
+}
+
+.tchart .reference text {
+  fill: currentColor;
+  paint-order: stroke;
+  stroke: var(--bg2);
+  stroke-width: 3px;
+}
+
+.tchart .kill line {
+  stroke: var(--fail);
+  stroke-dasharray: 1 2;
+}
+
+.tchart .kill path,
+.legend .killmark {
+  fill: var(--fail);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  font-size: var(--t11);
+  color: var(--fg2);
+}
+
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.legend svg {
+  width: 22px;
+  height: 8px;
+}

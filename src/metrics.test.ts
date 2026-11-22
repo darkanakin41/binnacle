@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
-import { bounds, formatCpu, formatMemory, quantity, total, type Metrics } from "./metrics";
+import { bounds, duration, formatCpu, formatDuration, formatMemory, quantity, spanOf, total, windowOf, type Metrics } from "./metrics";
 
 test("a quantity reads its decimal and binary suffixes and its exponent", () => {
   expect(quantity("1520318n")).toBeCloseTo(0.001520318);
@@ -40,4 +40,19 @@ test("a pod has a limit only when every container sets one, and a node compares 
   expect(bounds(pod([]))).toEqual({ cpu: undefined, memory: undefined });
   const node: KubeObject = { apiVersion: "v1", kind: "Node", metadata: { name: "n" }, status: { allocatable: { cpu: "8", memory: "32Gi" } } as KubeObject["status"] };
   expect(bounds(node)).toEqual({ cpu: 8, memory: 32 * 2 ** 30 });
+});
+
+test("a span keeps a point every few pixels at the first step long enough, and rate covers two steps", () => {
+  expect(spanOf({ last: 6 * 3600 }, 560, 100_000)).toEqual({ start: 100_000 - 6 * 3600, end: 100_000, step: 300 });
+  expect(spanOf({ last: 900 }, 560, 100_000).step).toBe(15);
+  expect(spanOf({ start: 0, end: 30 * 86400 }, 100).step).toBe(21600);
+  expect(windowOf(15)).toBe("2m");
+  expect(windowOf(300)).toBe("10m");
+  expect(duration(90)).toBe("90s");
+});
+
+test("a duration reads in minutes, hours or days", () => {
+  expect(formatDuration(40 * 60)).toBe("40m");
+  expect(formatDuration(16 * 3600)).toBe("16h");
+  expect(formatDuration((14 / 3) * 86400)).toBe("4.7d");
 });

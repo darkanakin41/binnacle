@@ -108,7 +108,7 @@ export type HistorySource =
 /** As `test_metrics_query` returns it: a row per series, or one without labels for a scalar. */
 export type Answer = { series: number; rows: { labels: Record<string, string>; value: string }[] };
 /** What a query runs for; a variable the query uses must be set. */
-export type Variables = { namespace?: string; pod?: string; node?: string; window?: string; step?: string };
+export type Variables = { namespace?: string; pod?: string; node?: string; hpa?: string; window?: string; step?: string };
 /** As `probe_metrics_packs` returns it, the pack whose metric names the source has first; see crates/binnacle-kube/src/packs.rs. */
 export type Probe = {
   id: string;
@@ -122,3 +122,38 @@ export type Detection = {
   metricsApi: { service: string | null; available: boolean } | null;
   candidates: { product: string; source: HistorySource; version: string | null; error: string | null }[];
 };
+/** As `metrics_range` returns it: `[time, value]` points, time in Unix seconds. */
+export type Series = { labels: Record<string, string>; points: [number, number][] };
+/** In Unix seconds. */
+export type Span = { start: number; end: number; step: number };
+/** The last `last` seconds up to now, or a fixed span. */
+export type TimeRange = { last: number } | { start: number; end: number };
+
+export const PRESETS = [
+  { label: "15m", last: 15 * 60 },
+  { label: "1h", last: 3600 },
+  { label: "6h", last: 6 * 3600 },
+  { label: "24h", last: 24 * 3600 },
+  { label: "7d", last: 7 * 24 * 3600 },
+];
+
+const STEPS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600];
+/** A point every this many pixels of chart width at most. */
+const PIXELS_PER_POINT = 4;
+
+/** The span of `range` with a step that gives a chart `width` pixels wide a point every few pixels. */
+export function spanOf(range: TimeRange, width: number, now = Date.now() / 1000): Span {
+  const [start, end] = "last" in range ? [now - range.last, now] : [range.start, range.end];
+  const wanted = (end - start) / Math.max(width / PIXELS_PER_POINT, 1);
+  return { start, end, step: STEPS.find((step) => step >= wanted) ?? STEPS[STEPS.length - 1] };
+}
+
+/** `seconds` as a PromQL duration, such as `5m`. */
+export const duration = (seconds: number) => (seconds % 3600 === 0 ? `${seconds / 3600}h` : seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`);
+
+/** A span of time for people, such as `40m`, `16h` or `4.7d`. */
+export const formatDuration = (seconds: number) =>
+  seconds >= 2 * 86400 ? `${+(seconds / 86400).toFixed(1)}d` : seconds >= 2 * 3600 ? `${+(seconds / 3600).toFixed(1)}h` : `${Math.max(1, Math.round(seconds / 60))}m`;
+
+/** The `rate` range for a step: two steps, and at least the 2m that four 30 s scrapes need. */
+export const windowOf = (step: number) => duration(Math.max(2 * step, 120));

@@ -10,11 +10,11 @@ type Props = Live & {
 
 const SOURCES = { metricsApi: "metrics.k8s.io", kubelet: "the kubelet stats summary" };
 
-/** The CPU and memory use of a node or a pod, from the samples taken since the view opened. */
+/** The CPU and memory use of a node or a pod, from the samples taken since the view opened, for a scrolling detail body. */
 export function LiveMetrics({ samples, latest, error, bounds, boundLabel }: Props) {
   if (!latest) {
     return (
-      <div className="dbody" tabIndex={0}>
+      <>
         {error ? (
           <section className="metrics-state" aria-label="No metrics">
             <b>No metrics</b>
@@ -24,12 +24,12 @@ export function LiveMetrics({ samples, latest, error, bounds, boundLabel }: Prop
         ) : (
           <p className="faint">Reading the first sample...</p>
         )}
-      </div>
+      </>
     );
   }
   const now = total(latest);
   return (
-    <div className="dbody" tabIndex={0}>
+    <>
       <p className="faint metrics-note">
         Live only: {SOURCES[latest.source]}, sampled every {INTERVAL_SECONDS} s while this view is open.
       </p>
@@ -64,7 +64,7 @@ export function LiveMetrics({ samples, latest, error, bounds, boundLabel }: Prop
           </table>
         </Section>
       )}
-    </div>
+    </>
   );
 }
 

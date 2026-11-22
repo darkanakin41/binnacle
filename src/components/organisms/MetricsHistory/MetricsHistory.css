@@ -1,0 +1,39 @@
+.rangebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  font-size: var(--t12);
+}
+
+.rangebar label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.history-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--s3);
+}
+
+.history-panels > .wide {
+  grid-column: 1 / -1;
+}
+
+.state-panel .sp {
+  display: flex;
+  gap: var(--s2);
+  font-size: var(--t12);
+}
+
+.state-panel .sp p {
+  margin: var(--s1) 0 var(--s2);
+  color: var(--fg2);
+}
+
+.state-text {
+  margin: 0;
+  font-size: var(--t12);
+}

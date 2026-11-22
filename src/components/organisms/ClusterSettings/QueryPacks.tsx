@@ -15,7 +15,7 @@ type Props = {
   onTest: (query: string, variables: Variables) => Promise<Answer>;
 };
 
-const VARIABLES = ["namespace", "pod", "node", "window", "step"] as const;
+const VARIABLES = ["namespace", "pod", "node", "hpa", "window", "step"] as const;
 const PREVIEW_ROWS = 20;
 
 const series = (labels: Record<string, string>) =>
@@ -67,7 +67,7 @@ export function QueryPacks({ pack, overrides, onChange, onProbe, onTest }: Props
       <h3 id={`${id}-packs`}>Query pack</h3>
       <div className="fcard">
         <p className="callout">
-          Each metrics panel runs a PromQL template with the variables $namespace, $pod, $node, $window and $step. The pack is the one whose metric names the source
+          Each metrics panel runs a PromQL template with the variables $namespace, $pod, $node, $hpa, $window and $step. The pack is the one whose metric names the source
           has; any query can be overridden.
         </p>
         <Row label="Metric names" hint="Which pack's metric names the source has">

@@ -23,6 +23,8 @@ export default defineConfig(() => ({
         test: {
           name: "storybook",
           css: true,
+          // The metrics stories wait out the 10 s query timeout.
+          testTimeout: 20_000,
           browser: { enabled: true, headless: true, provider: playwright(), instances: [{ browser: "chromium" }] },
         },
       },

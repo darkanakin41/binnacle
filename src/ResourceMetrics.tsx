@@ -1,9 +1,101 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState, type ReactNode } from "react";
+import type { ConnectError } from "./App";
+import { displayName, type ClusterSettings } from "./clusters";
 import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { LiveMetrics } from "./components/organisms/LiveMetrics/LiveMetrics";
-import { bounds, useLiveMetrics } from "./metrics";
+import { MetricsHistory, Pressure, ProblemCard } from "./components/organisms/MetricsHistory/MetricsHistory";
+import { historyPanels, noSource, packQueries, queryProblem, topPods, type Eviction, type Problem, type QueryOf, type Run } from "./history";
+import { bounds, duration, useLiveMetrics, windowOf, type HistorySource, type Probe, type Series } from "./metrics";
 
-/** The live use of a node or a pod, sampled while its Metrics tab is open. */
-export function ResourceMetrics({ context, object }: { context: string; object: KubeObject }) {
+type Props = { context: string; object: KubeObject; settings?: ClusterSettings };
+type Metrics = NonNullable<ClusterSettings["metrics"]>;
+
+/** The Metrics tab of a node, a pod or an HPA: the history from the cluster's PromQL source, else the live use. */
+export function ResourceMetrics({ context, object, settings }: Props) {
+  const cluster = displayName(context, settings);
+  const metrics = settings?.metrics;
+  const live = object.kind !== "HorizontalPodAutoscaler" && <Live context={context} object={object} />;
+  if (!metrics?.history) {
+    return (
+      <div className="dbody" tabIndex={0}>
+        <ProblemCard title="History" problem={noSource(cluster, !!live)} />
+        {live}
+      </div>
+    );
+  }
+  // Remounted when the settings change, so the panels run the new source, pack or overrides.
+  return <History key={JSON.stringify(metrics)} context={context} cluster={cluster} object={object} metrics={{ ...metrics, history: metrics.history }} live={live || undefined} />;
+}
+
+function Live({ context, object }: { context: string; object: KubeObject }) {
   const live = useLiveMetrics(context, object);
   return <LiveMetrics {...live} bounds={bounds(object)} boundLabel={object.kind === "Node" ? "allocatable" : "limit"} />;
+}
+
+let nextQuery = 0;
+
+type HistoryProps = { context: string; cluster: string; object: KubeObject; metrics: Metrics & { history: HistorySource }; live?: ReactNode };
+
+function History({ context, cluster, object, metrics, live }: HistoryProps) {
+  const source = metrics.history;
+  const { kind, metadata } = object;
+  const [pack, setPack] = useState<Probe | Problem>();
+  const [eviction, setEviction] = useState<Eviction>({});
+  const node = kind === "Node" ? metadata.name : undefined;
+
+  useEffect(() => {
+    let current = true;
+    invoke<Probe[]>("probe_metrics_packs", { context, source }).then(
+      (probes) => current && setPack(probes.find(({ id }) => id === metrics.pack) ?? probes[0]),
+      (reason: ConnectError) => current && setPack(queryProblem(reason.message, false, source, cluster)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [context]);
+
+  useEffect(() => {
+    // Without nodes/proxy the charts only lack their eviction lines.
+    if (node) invoke<Eviction>("kubelet_eviction", { context, node }).then(setEviction, () => {});
+  }, [context, node]);
+
+  if (!pack) {
+    return (
+      <div className="dbody" tabIndex={0}>
+        <p className="faint">Checking the metric names of the source...</p>
+      </div>
+    );
+  }
+
+  const variables = {
+    namespace: metadata.namespace,
+    pod: kind === "Pod" ? metadata.name : undefined,
+    node,
+    hpa: kind === "HorizontalPodAutoscaler" ? metadata.name : undefined,
+  };
+  const run = (promql: string, overridden: boolean): Run => (span, signal) => {
+    const id = nextQuery++;
+    signal.addEventListener("abort", () => invoke("cancel_metrics_range", { id }));
+    return invoke<Series[]>("metrics_range", {
+      id,
+      context,
+      source,
+      query: promql,
+      variables: { ...variables, step: duration(span.step), window: windowOf(span.step) },
+      span,
+    }).catch((reason: ConnectError) => Promise.reject(queryProblem(reason.message, overridden, source, cluster)));
+  };
+  const queryOf: QueryOf = "queries" in pack ? packQueries(pack, metrics.queries ?? {}, cluster, run) : () => pack;
+
+  return (
+    <MetricsHistory
+      panels={historyPanels(object, queryOf, eviction)}
+      source={`${"name" in pack ? pack.name : "PromQL"} at ${source.via === "service" ? `${source.namespace}/${source.name}` : source.url}`}
+      live={live}
+      pods={kind === "Node" ? topPods(queryOf) : undefined}
+    >
+      {kind === "Node" && <Pressure conditions={object.status?.conditions} />}
+    </MetricsHistory>
+  );
 }
