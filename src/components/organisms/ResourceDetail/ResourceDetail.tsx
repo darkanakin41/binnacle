@@ -4,6 +4,7 @@ import type { SecretAccess } from "../../../secrets";
 import type { Health } from "../../../table";
 import type { Edit } from "../YamlView/YamlView";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
+import { ErrorBoundary } from "../../molecules/ErrorBoundary/ErrorBoundary";
 import { ManagedBy } from "../../molecules/ManagedBy/ManagedBy";
 import { Tabs } from "../../molecules/Tabs/Tabs";
 import { DetailHeader } from "../DetailHeader/DetailHeader";
@@ -144,7 +145,8 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, edit, secret }
   ];
   return (
     <Tabs label="Views" tabs={views} value={view} onChange={onView}>
-      {views.find(({ value }) => value === view)?.panel}
+      {/* Keyed by view, so another tab leaves a crashed one behind. */}
+      <ErrorBoundary key={view}>{views.find(({ value }) => value === view)?.panel}</ErrorBoundary>
     </Tabs>
   );
 }

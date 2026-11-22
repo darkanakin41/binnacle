@@ -145,3 +145,45 @@ export const ShowBeside: Story = {
     await expect(canvas.getByText("64 pods")).toBeVisible();
   },
 };
+
+// Throws until the story fixes it, like a section that reads a field the API left null.
+const hpa = { metrics: null as string[] | null };
+function Metrics() {
+  return <p style={{ padding: 16 }}>{hpa.metrics!.join(", ")}</p>;
+}
+
+function Counter() {
+  const [count, setCount] = useState(0);
+  return (
+    <button type="button" style={{ margin: 16 }} onClick={() => setCount(count + 1)}>
+      {`Clicked ${count}`}
+    </button>
+  );
+}
+
+/** A view that throws shows its error in its own pane; the pane beside it keeps working, and Reload mounts the view again. */
+export const CrashedPane: Story = {
+  args: {
+    views: { counter: { title: "Counter", content: <Counter /> }, hpa: { title: "HPA", content: <Metrics /> } },
+    show: { view: "hpa", beside: true },
+  },
+  beforeEach: () => {
+    hpa.metrics = null;
+  },
+  play: async ({ canvas, canvasElement }) => {
+    // Dockview has an alert live region of its own.
+    const alert = (await canvas.findByText("This view crashed")).parentElement!;
+    await waitFor(() => expect(groups(canvasElement)).toHaveLength(2));
+    const [left, right] = groups(canvasElement);
+    await expect(right).toContainElement(alert);
+    await expect(left.querySelector(".crashed")).toBeNull();
+
+    await userEvent.click(canvas.getByRole("button", { name: "Clicked 0" }));
+    await expect(canvas.getByRole("button", { name: "Clicked 1" })).toBeVisible();
+
+    hpa.metrics = ["cpu 40%"];
+    await userEvent.click(canvas.getByRole("button", { name: "Reload" }));
+    await expect(await canvas.findByText("cpu 40%")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Clicked 1" })).toBeVisible();
+  },
+};

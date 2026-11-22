@@ -11,6 +11,7 @@ import {
 import "dockview-react/dist/styles/dockview.css";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
+import { ErrorBoundary } from "../../molecules/ErrorBoundary/ErrorBoundary";
 import "./Workspace.css";
 
 export type View = { title: string; content: ReactNode };
@@ -48,7 +49,11 @@ const ViewsContext = createContext<Pick<Props, "views" | "render">>({ views: {} 
 
 function ViewPanel({ params }: IDockviewPanelProps<ViewParams>) {
   const { views, render } = useContext(ViewsContext);
-  return <div className="ws-view">{views[params.view]?.content ?? render?.(params.view, params.title ?? params.view)}</div>;
+  return (
+    <div className="ws-view">
+      <ErrorBoundary>{views[params.view]?.content ?? render?.(params.view, params.title ?? params.view)}</ErrorBoundary>
+    </div>
+  );
 }
 
 function openView(api: DockviewApi, view: string, title: string, position?: Parameters<DockviewApi["addPanel"]>[0]["position"]) {

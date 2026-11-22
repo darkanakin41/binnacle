@@ -1,0 +1,19 @@
+.crashed {
+  display: grid;
+  gap: var(--s2);
+  margin: var(--s4);
+  padding: var(--s4);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--fail);
+  border-radius: var(--r2);
+  background: var(--bg2);
+}
+
+.crashed h3 {
+  margin: 0;
+}
+
+.crashed code {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
