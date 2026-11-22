@@ -190,3 +190,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* The resources an Argo CD Application manages sit one level below it. */
+.children li.managed {
+  padding-left: var(--s4);
+}

@@ -548,3 +548,42 @@ export const TlsSecret: Story = {
     await expect(args.secret!.reveal).not.toHaveBeenCalled();
   },
 };
+
+/** An Argo CD Application out of sync: what it manages, with health and sync, and the resources out of sync. */
+export const Application: Story = {
+  args: {
+    kind: "Application",
+    name: "open-webui",
+    detail: {
+      object: {
+        apiVersion: "argoproj.io/v1alpha1",
+        kind: "Application",
+        metadata: { name: "open-webui", namespace: "argocd", uid: "a1", creationTimestamp: ago(90 * 1440) },
+        status: {
+          sync: { status: "OutOfSync" },
+          health: { status: "Degraded" },
+          resources: [
+            { group: "apps", kind: "Deployment", namespace: "apps", name: "open-webui", status: "Synced", health: { status: "Degraded", message: "0 of 1 pods ready" } },
+            { kind: "Service", namespace: "apps", name: "open-webui", status: "Synced", health: { status: "Healthy" } },
+            { kind: "ConfigMap", namespace: "apps", name: "open-webui-env", status: "OutOfSync" },
+          ],
+        },
+      } as Detail["object"],
+      ...EXTRA,
+      health: { status: "fail", problem: true },
+      events: [],
+    },
+  },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.getByRole("region", { name: "Sync" })).toHaveTextContent("SyncOutOfSync");
+    await expect(canvas.getByRole("region", { name: "Sync" })).toHaveTextContent("Argo CD projects and roles do not");
+    const tree = canvas.getByRole("region", { name: "Resources" });
+    await expect(tree).toHaveTextContent("Deployment open-webuiDegradedSynced");
+    await userEvent.click(canvas.getByRole("button", { name: "Deployment open-webui" }));
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "apps", kind: "Deployment", namespace: "apps", name: "open-webui" });
+    const outOfSync = canvas.getByRole("region", { name: "Out of sync" });
+    await expect(outOfSync).toHaveTextContent("ConfigMap open-webui-env");
+    await expect(outOfSync).not.toHaveTextContent("Deployment");
+    await expect(canvas.getByRole("region", { name: "Diff, history and rollback" })).toHaveTextContent("Connect the Argo CD API");
+  },
+};

@@ -20,7 +20,7 @@ export const ACTIONS: { action: Action; label: string; scope: Scope }[] = [
   { action: "delete", label: "Delete a resource", scope: "object" },
   { action: "scale-to-zero", label: "Scale to 0", scope: "object" },
   { action: "restart", label: "Restart a workload", scope: "object" },
-  { action: "force-sync", label: "Force sync or renew", scope: "object" },
+  { action: "force-sync", label: "Force sync, renew or Argo CD sync", scope: "object" },
   { action: "apply-managed", label: "Apply over a managed resource", scope: "object" },
   { action: "drain", label: "Cordon or drain a node", scope: "cluster" },
   { action: "delete-namespace", label: "Delete a namespace", scope: "cluster" },

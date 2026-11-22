@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { hpaMetrics } from "./KindSections";
+import { argoStatus, hpaMetrics } from "./KindSections";
 
 test("pairs each HPA metric with its current value by type and name", () => {
   const metrics = [
@@ -17,4 +17,8 @@ test("pairs each HPA metric with its current value by type and name", () => {
     { name: "queue_depth", type: "External", current: "unknown", target: "30" },
   ]);
   expect(hpaMetrics(metrics.slice(0, 1), null)).toEqual([{ name: "cpu", type: "Resource", current: "unknown", target: "70%" }]);
+});
+
+test("reads an Argo CD health as the lists count it", () => {
+  expect(["Healthy", "Suspended", "Progressing", "Degraded", "Missing", "Unknown", undefined].map(argoStatus)).toEqual(["ok", "ok", "pend", "fail", "fail", "unk", undefined]);
 });

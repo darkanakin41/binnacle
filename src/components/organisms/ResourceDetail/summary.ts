@@ -21,6 +21,8 @@ export type KubeObject = {
   };
   spec?: { nodeName?: string; replicas?: number; unschedulable?: boolean };
   status?: { phase?: string; podIP?: string; conditions?: Condition[]; containerStatuses?: ContainerStatus[] };
+  /** The operation an Argo CD Application asks its controller to run, such as a sync. */
+  operation?: object;
 };
 
 // A pod's phase or a container's reason, read from the full object; any other reason is why a container waits or

@@ -3,7 +3,7 @@ import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { confirmation, type Confirmation, type Safety } from "./safety";
 
 /** What the detail header offers on one object. */
-export type ObjectAction = "scale" | "restart" | "renew" | "cordon" | "uncordon" | "drain" | "force-sync" | "delete";
+export type ObjectAction = "scale" | "restart" | "renew" | "refresh" | "sync" | "cordon" | "uncordon" | "drain" | "force-sync" | "delete";
 
 const SCALES = ["apps/Deployment", "apps/StatefulSet", "apps/ReplicaSet"];
 const RESTARTS = ["apps/Deployment", "apps/StatefulSet", "apps/DaemonSet"];
@@ -22,6 +22,7 @@ export function objectActions(group: string, kind: string, object: KubeObject): 
   if (SCALES.includes(id)) actions.push("scale");
   if (RESTARTS.includes(id)) actions.push("restart");
   if (id === "cert-manager.io/Certificate") actions.push("renew");
+  if (id === "argoproj.io/Application") actions.push("sync", "refresh");
   if (id === "/Node") actions.push(object.spec?.unschedulable ? "uncordon" : "cordon", "drain");
   if (externalSecretOf(group, kind, object)) actions.push("force-sync");
   actions.push("delete");
@@ -35,6 +36,7 @@ export function actionCheck(action: ObjectAction, kind: string, replicas: number
       return confirmation("restart", "object", environment, safety);
     case "force-sync":
     case "renew":
+    case "sync":
       return confirmation("force-sync", "object", environment, safety);
     case "cordon":
     case "drain":
@@ -45,7 +47,7 @@ export function actionCheck(action: ObjectAction, kind: string, replicas: number
       if (replicas === 0) return confirmation("scale-to-zero", "object", environment, safety);
       if (managed) return confirmation("apply-managed", "object", environment, safety);
   }
-  // Scaling up or uncordoning destroys nothing: a plain confirm, in production too, and still none in read-only mode.
+  // Scaling up, uncordoning or a refresh destroys nothing: a plain confirm, in production too, and still none in read-only mode.
   const plain = confirmation("restart", "object", environment, safety);
   return plain.allowed ? { allowed: true } : plain;
 }

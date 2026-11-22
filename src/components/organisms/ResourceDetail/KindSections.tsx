@@ -5,6 +5,7 @@ import type { Child, Detail } from "./ResourceDetail";
 import { SecretData } from "./SecretData";
 import { Section } from "./Section";
 import type { SecretAccess } from "../../../secrets";
+import type { Status } from "../../../theme/status";
 import { apiGroup, type Condition, type KubeObject, type Ref } from "./summary";
 
 type Props = { detail: Detail; onOpen: (ref: Ref) => void; secret?: SecretAccess };
@@ -42,12 +43,21 @@ type Certificate = {
   status?: { notAfter?: string; renewalTime?: string; revision?: number };
 };
 
+type ArgoHealth = { status?: string; message?: string };
+/** A resource an Argo CD Application manages, as its `status.resources` lists it; `status` is Synced or OutOfSync. */
+type Managed = { group?: string; kind: string; namespace?: string; name: string; status?: string; health?: ArgoHealth };
+type Application = {
+  metadata: { name: string; namespace?: string };
+  status?: { sync?: { status?: string }; health?: ArgoHealth; resources?: Managed[]; operationState?: { phase?: string; message?: string } };
+  operation?: object;
+};
+
 // The object is JSON as the API server sends it; each kind reads only the fields it shows.
 const as = <T,>(object: KubeObject) => object as unknown as T;
 
 /**
- * The sections the Overview of an HPA, a Node, a Job, a CronJob, a Secret, an External Secrets Operator kind or a
- * cert-manager Certificate or issuer shows before the generic ones; none for other kinds.
+ * The sections the Overview of an HPA, a Node, a Job, a CronJob, a Secret, an External Secrets Operator kind, a
+ * cert-manager Certificate or issuer, or an Argo CD Application shows before the generic ones; none for other kinds.
  */
 export function KindSections({ detail, onOpen, secret }: Props) {
   const { object } = detail;
@@ -84,6 +94,8 @@ export function KindSections({ detail, onOpen, secret }: Props) {
           </Section>
         </>
       );
+    case "argoproj.io/Application":
+      return <ApplicationSections application={as<Application>(object)} onOpen={onOpen} />;
     case "cert-manager.io/Issuer":
     case "cert-manager.io/ClusterIssuer":
       return (
@@ -398,5 +410,101 @@ export function Children({ kind, group, items, onOpen }: { kind: string; group: 
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The status of an Argo CD health, as crates/binnacle-kube/src/health.rs reads it; undefined for a resource without one. */
+export function argoStatus(health?: string): Status | undefined {
+  switch (health) {
+    case undefined:
+    case "":
+      return undefined;
+    case "Degraded":
+    case "Missing":
+      return "fail";
+    case "Unknown":
+      return "unk";
+    case "Progressing":
+      return "pend";
+    default:
+      return "ok";
+  }
+}
+
+function Health({ health }: { health?: ArgoHealth }) {
+  const status = argoStatus(health?.status);
+  return status ? <StatusIcon status={status} small /> : <span className="ico sm" />;
+}
+
+/**
+ * What an Argo CD Application manages, with the health and sync of each, the resources out of sync, and what needs the
+ * Argo CD API. Each managed resource opens its own detail.
+ */
+// shortcut: one level, from status.resources; the ReplicaSets and pods below come from the Argo CD API's resource tree.
+function ApplicationSections({ application: { metadata, status, operation }, onOpen }: { application: Application; onOpen: (ref: Ref) => void }) {
+  const resources = status?.resources;
+  const outOfSync = resources?.filter((resource) => resource.status === "OutOfSync") ?? [];
+  const ref = (resource: Managed): Ref => ({ group: resource.group ?? "", kind: resource.kind, namespace: resource.namespace ?? "", name: resource.name });
+  const link = (resource: Managed) => (
+    <button type="button" className="link" onClick={() => onOpen(ref(resource))}>
+      <span className="k">{resource.kind}</span> {resource.name}
+    </button>
+  );
+  const last = status?.operationState;
+  return (
+    <>
+      <Section title="Sync">
+        <Rows
+          rows={[
+            ["Sync", status?.sync?.status ?? "Unknown"],
+            ["Health", status?.health?.status ?? "Unknown"],
+            ["Operation", operation ? "Running" : last ? [last.phase, last.message].filter(Boolean).join(": ") : undefined],
+          ]}
+        />
+        <p className="faint">Sync and Refresh write the Application through the Kubernetes API: your Kubernetes RBAC applies, Argo CD projects and roles do not.</p>
+      </Section>
+      <Section title="Resources">
+        {resources === undefined ? (
+          <p className="faint">Argo CD has not compared it with Git yet.</p>
+        ) : (
+          <ul className="children">
+            <li>
+              <Health health={status?.health} />
+              <span>
+                <span className="k">Application</span> {metadata.name}
+              </span>
+              <span>{status?.health?.status}</span>
+              <span>{status?.sync?.status}</span>
+            </li>
+            {resources.map((resource) => (
+              <li key={`${resource.group}/${resource.kind}/${resource.namespace}/${resource.name}`} className="managed">
+                <Health health={resource.health} />
+                {link(resource)}
+                <span title={resource.health?.message}>{resource.health?.status}</span>
+                <span>{resource.status}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+      <Section title="Out of sync">
+        {outOfSync.length === 0 ? (
+          <p className="faint">None.</p>
+        ) : (
+          <ul className="children">
+            {outOfSync.map((resource) => (
+              <li key={`${resource.group}/${resource.kind}/${resource.namespace}/${resource.name}`}>
+                {link(resource)}
+                <span className="faint">{resource.namespace}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+      <Section title="Diff, history and rollback">
+        <p>Connect the Argo CD API to see what differs from Git, the sync history, and to roll back.</p>
+        <p className="faint">Binnacle reads Applications through the Kubernetes API: it knows which resources are out of sync, not what Git wants them to be. The Argo CD API connection comes in a later version.</p>
+      </Section>
+    </>
   );
 }

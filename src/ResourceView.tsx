@@ -49,6 +49,8 @@ const LABELS: Record<ObjectAction, { verb: string; done: string }> = {
   scale: { verb: "Scale", done: "Scaled" },
   restart: { verb: "Restart", done: "Restarted" },
   renew: { verb: "Renew", done: "Renewal requested" },
+  refresh: { verb: "Refresh", done: "Refresh requested" },
+  sync: { verb: "Sync", done: "Sync requested" },
   cordon: { verb: "Cordon", done: "Cordoned" },
   uncordon: { verb: "Uncordon", done: "Uncordoned" },
   drain: { verb: "Drain", done: "Drained" },
@@ -59,6 +61,8 @@ const LABELS: Record<ObjectAction, { verb: string; done: string }> = {
 const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
   restart: "Its rollout replaces the pods, one by one for a rolling update.",
   renew: "cert-manager issues it again now, through a new CertificateRequest. Its Secret gets the new certificate once issued.",
+  refresh: "Argo CD compares it with Git again now, rather than at its next poll. Nothing on the cluster changes.",
+  sync: "Argo CD applies what Git holds to the cluster now. Your Kubernetes RBAC on Applications allows this; Argo CD projects and roles do not apply.",
   cordon: "Marks the node unschedulable. Its pods keep running.",
   uncordon: "Marks the node schedulable again.",
   drain: "Marks the node unschedulable and evicts its pods but DaemonSet pods. PodDisruptionBudgets are respected.",
@@ -90,6 +94,15 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
     };
   }, [context, group, kind, namespace, name, reads]);
 
+  // An Argo CD Application keeps its operation until the controller finishes it, so its detail follows until then.
+  // shortcut: polls while an operation is pending; watch the object when more kinds must follow their changes.
+  const pending = !!detail?.object.operation;
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => setReads((count) => count + 1), 2000);
+    return () => clearTimeout(timer);
+  }, [pending, detail]);
+
   const cluster = displayName(context, settings);
   const environment = environmentOf(context, settings);
   const object = detail?.object;
@@ -100,11 +113,13 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
   const actions = object && done?.action !== "delete" ? objectActions(group, kind, object).filter((action) => actionCheck(action, kind, 1, environment, settings?.safety).allowed) : [];
   const offers = (...some: ObjectAction[]) => some.some((action) => actions.includes(action));
   const deleteDenied = useDenial(offers("delete") ? "delete" : undefined, resource);
-  const patchDenied = useDenial(offers("restart", "cordon", "uncordon", "drain") ? "patch" : undefined, resource);
+  const patchDenied = useDenial(offers("restart", "refresh", "cordon", "uncordon", "drain") ? "patch" : undefined, resource);
   const scaleDenied = useDenial(offers("scale") ? "patch" : undefined, resource, "scale");
   // Force sync annotates the ExternalSecret, which is the Secret's controller when the detail shows a Secret.
   const externalSecret = object && externalSecretOf(group, kind, object);
   const syncDenied = useDenial(offers("force-sync") ? "patch" : undefined, { context, group: "external-secrets.io", kind: "ExternalSecret", namespace, name: externalSecret ?? "" });
+  // An Argo CD sync replaces the Application, as Argo CD's own server does.
+  const argoSyncDenied = useDenial(offers("sync") ? "update" : undefined, resource);
   // Renew replaces the status, as cmctl renew does.
   const renewDenied = useDenial(offers("renew") ? "update" : undefined, resource, "status");
   // Drain evicts pods in any namespace through the eviction API.
@@ -120,7 +135,9 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
             ? syncDenied
             : action === "renew"
               ? renewDenied
-              : patchDenied;
+              : action === "sync"
+                ? argoSyncDenied
+                : patchDenied;
   const reasonId = useId();
   const guard = useMemo(() => detail && editGuard(detail.object, detail.provenance, detail.argoApplication), [detail]);
   const check = running && actionCheck(running.action, kind, running.replicas, environment, settings?.safety, !!guard);
@@ -213,6 +230,10 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
           ? invoke<void>("restart_resource", target)
           : action === "renew"
             ? invoke<void>("renew_certificate", { context, namespace, name })
+          : action === "refresh"
+            ? invoke<void>("refresh_application", { context, namespace, name })
+          : action === "sync"
+            ? invoke<void>("sync_application", { context, namespace, name })
           : action === "delete"
             ? invoke<void>("delete_resource", target)
             : action === "force-sync"

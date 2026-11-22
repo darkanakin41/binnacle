@@ -15,6 +15,7 @@ test("each kind offers its actions, and every kind can be deleted", () => {
   expect(objectActions("e2e.binnacle.dev", "Deployment", object())).toEqual(["delete"]);
   expect(objectActions("external-secrets.io", "ExternalSecret", object())).toEqual(["force-sync", "delete"]);
   expect(objectActions("cert-manager.io", "Certificate", object())).toEqual(["renew", "delete"]);
+  expect(objectActions("argoproj.io", "Application", object())).toEqual(["sync", "refresh", "delete"]);
 });
 
 test("Force sync refreshes an ExternalSecret, or the one that controls a Secret", () => {
@@ -43,6 +44,9 @@ test("each action follows the policy of its kind of risk", () => {
   expect(actionCheck("force-sync", "ExternalSecret", 0, "development", { checks: { "force-sync": "type" } })).toEqual({ allowed: true, type: "object" });
   expect(actionCheck("renew", "Certificate", 0, "production")).toEqual({ allowed: true, type: "object" });
   expect(actionCheck("renew", "Certificate", 0, "none", { checks: { "force-sync": "type" } })).toEqual({ allowed: true, type: "object" });
+  expect(actionCheck("sync", "Application", 0, "production")).toEqual({ allowed: true, type: "object" });
+  expect(actionCheck("sync", "Application", 0, "none", { checks: { "force-sync": "type" } })).toEqual({ allowed: true, type: "object" });
+  expect(actionCheck("refresh", "Application", 0, "production")).toEqual({ allowed: true });
 });
 
 test("scaling a managed object up is an apply over it", () => {
@@ -52,6 +56,6 @@ test("scaling a managed object up is an apply over it", () => {
 });
 
 test("read-only mode refuses every action, the plain ones too", () => {
-  for (const action of ["scale", "restart", "renew", "cordon", "uncordon", "drain", "force-sync", "delete"] as const)
+  for (const action of ["scale", "restart", "renew", "refresh", "sync", "cordon", "uncordon", "drain", "force-sync", "delete"] as const)
     expect(actionCheck(action, "Node", 2, "development", { readOnly: true }).allowed).toBe(false);
 });
