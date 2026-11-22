@@ -2,10 +2,12 @@
 .DEFAULT_GOAL := help
 .PHONY: help dev storybook test it e2e lint fmt fmt-check licences ci dev-image cluster cluster-delete bench bench-check release-linux release-windows
 
+ifneq ($(OS),Windows_NT)
 export UID := $(shell id -u)
 export GID := $(shell id -g)
 # The dev image installs the browser build that this Playwright version drives.
 export PLAYWRIGHT_VERSION := $(shell sed -n 's/.*"playwright": "\(.*\)".*/\1/p' package.json)
+endif
 
 COMPOSE := docker compose
 RUN := $(COMPOSE) run --rm dev
