@@ -14,6 +14,9 @@ jobs:
           curl -fsSL https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 -o "$HOME/.local/bin/k3d"
           chmod +x "$HOME/.local/bin/k3d"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # A cancelled job skips the clean-up below and leaves a dead cluster on the shared daemon, which `make cluster`
+      # would reuse.
+      - run: make cluster-delete || true
       - run: make ci
       # The runner's daemon outlives the job, but its storage is capped (20Gi emptyDir): a full one gets the
       # runner evicted mid-job. Drop the build volumes and keep the build cache small; the dev image stays cached.
@@ -37,6 +40,7 @@ jobs:
           curl -fsSL https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 -o "$HOME/.local/bin/k3d"
           chmod +x "$HOME/.local/bin/k3d"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: make cluster-delete CLUSTER=binnacle-bench || true
       - run: make bench-check
       - if: always()
         run: |
