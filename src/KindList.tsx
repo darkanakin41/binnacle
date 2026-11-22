@@ -4,19 +4,29 @@ import { denial, type Denial } from "./access";
 import type { ConnectError } from "./App";
 import type { Resource } from "./Palette";
 import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
+import { ClusterOutage } from "./components/molecules/ClusterOutage/ClusterOutage";
 import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
 import type { ServedKind } from "./components/organisms/Sidebar/kinds";
-import { closeTable, entryKey, openTable, tableWindow, type Column, type Entry, type Filter, type Grouping, type Sort } from "./table";
+import { closeTable, entryKey, openTable, tableWindow, type Column, type Entry, type Filter, type Grouping, type Outage, type Sort } from "./table";
 
 type Shown = { total: number; offset: number; count: number; hidden: number; columns: Column[]; rows: Entry[] };
 
-type Props = { context: string; kind: string; label: string; onOpen: (resource: Resource) => void };
+type Props = {
+  context: string;
+  /** The cluster as Settings > Clusters names it. */
+  cluster: string;
+  kind: string;
+  label: string;
+  onOpen: (resource: Resource) => void;
+  /** Tells whether the watch of the list is down, and that it no longer is when the list closes. */
+  onOutage: (context: string, outage?: Outage) => void;
+};
 
 /**
  * The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust; for a kind
- * the sidebar locks, why the user may not list it.
+ * the sidebar locks, why the user may not list it. While its watch is down, it keeps the rows and says why.
  */
-export function KindList({ context, kind: id, label, onOpen }: Props) {
+export function KindList({ context, cluster, kind: id, label, onOpen, onOutage }: Props) {
   const slash = id.lastIndexOf("/");
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
@@ -32,6 +42,18 @@ export function KindList({ context, kind: id, label, onOpen }: Props) {
   const [selected, setSelected] = useState<string>();
   // undefined until the access review answers, null when the user may list the kind.
   const [locked, setLocked] = useState<{ title: string; denial: Denial } | null>();
+  const [outage, setOutage] = useState<Outage>();
+  const [now, setNow] = useState(Date.now);
+  const [signIn, setSignIn] = useState<{ busy: boolean; error?: string }>({ busy: false });
+
+  useEffect(() => {
+    onOutage(context, outage);
+    if (!outage) return;
+    setNow(Date.now());
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [context, outage, onOutage]);
+  useEffect(() => () => onOutage(context, undefined), [context, onOutage]);
 
   useEffect(() => {
     let current = true;
@@ -61,6 +83,8 @@ export function KindList({ context, kind: id, label, onOpen }: Props) {
     let closed = false;
     let opened: number | undefined;
     openTable(context, group, kind, (update) => {
+      if ("outage" in update) return setOutage(update.outage);
+      if ("live" in update) return setOutage(undefined);
       if ("error" in update) return setError(update.error.message);
       setError(undefined);
       // Updates leave out what did not change.
@@ -97,6 +121,26 @@ export function KindList({ context, kind: id, label, onOpen }: Props) {
       {...shown}
       loading={shown.columns.length === 0 && !error}
       error={error}
+      notice={
+        outage && (
+          <ClusterOutage
+            cluster={cluster}
+            outage={outage}
+            now={now}
+            stale={shown.columns.length > 0}
+            onRetry={() => invoke("retry_cluster", { context })}
+            signingIn={signIn.busy}
+            signInError={signIn.error}
+            onSignIn={() => {
+              setSignIn({ busy: true });
+              invoke<void>("relogin", { context }).then(
+                () => setSignIn({ busy: false }),
+                (reason: ConnectError) => setSignIn({ busy: false, error: reason.message }),
+              );
+            }}
+          />
+        )
+      }
       sort={sort}
       onSort={setSort}
       filter={filter}

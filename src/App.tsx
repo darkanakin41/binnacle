@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "./components/atoms/Button/Button";
 import { ClusterSidebar } from "./ClusterSidebar";
 import { SettingsView } from "./Settings";
-import { displayName, environmentOf, type AllClusterSettings, type ClusterSettings } from "./clusters";
+import { displayName, environmentOf, readOnlyWhileDown, type AllClusterSettings, type ClusterSettings } from "./clusters";
+import type { Outage } from "./table";
 import { useHome } from "./useHome";
 import { KindList } from "./KindList";
 import { applyTheme, followSystem, storedTheme, THEMES } from "./theme/theme";
@@ -43,6 +44,10 @@ export default function App() {
   const [palette, setPalette] = useState(false);
   const [show, setShow] = useState<{ view: string; title?: string; beside?: boolean }>();
   const region = useFocusRegions();
+  // The contexts whose list watch is down, which makes them read-only.
+  // shortcut: only an open kind list detects an outage, and the last list to report wins; track it per context in Rust if an object view alone must turn read-only.
+  const [outages, setOutages] = useState<Record<string, Outage | undefined>>({});
+  const reportOutage = useCallback((context: string, outage?: Outage) => setOutages((all) => ({ ...all, [context]: outage })), []);
 
   useEffect(() => followSystem(theme), [theme]);
 
@@ -164,7 +169,16 @@ export default function App() {
                   // A kind's list, `kind:<API group>/<Kind>`, needs the cluster the layout belongs to; an object names its own.
                   render={(view, title) => {
                     const resource = viewResource(view);
-                    if (resource) return <ResourceView resource={resource} settings={clusterSettings?.[resource.context]} onOpen={openResource} onLogs={openLogs} onShell={openShell} />;
+                    if (resource)
+                      return (
+                        <ResourceView
+                          resource={resource}
+                          settings={readOnlyWhileDown(clusterSettings?.[resource.context], !!outages[resource.context])}
+                          onOpen={openResource}
+                          onLogs={openLogs}
+                          onShell={openShell}
+                        />
+                      );
                     const logs = viewLogs(view);
                     if (logs) return <PodLogs {...logs} settings={clusterSettings?.[logs.context]?.logs} />;
                     const shell = viewShell(view);
@@ -175,9 +189,11 @@ export default function App() {
                         <KindList
                           key={`${connected} ${view}`}
                           context={connected}
+                          cluster={displayName(connected, clusterSettings?.[connected])}
                           kind={view.slice(5)}
                           label={title}
                           onOpen={(resource) => openResource(resource, true)}
+                          onOutage={reportOutage}
                         />
                       )
                     );

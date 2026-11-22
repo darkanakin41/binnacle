@@ -52,9 +52,11 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
     invoke<string[]>("load_favourites").then(setFavourites, (reason) => setError(`Pinned clusters unreadable: ${reason}`));
   }, [load]);
 
+  // After an expired sign-in, it signs in again first, with the login command of the exec plugin when the app knows it.
   const open = (context: string) => {
     setOpening(context);
-    invoke<Snapshot>("connect_cluster", { context }).then(
+    const signIn = reach[context]?.state === "signin" ? invoke<void>("relogin", { context }) : Promise.resolve();
+    signIn.then(() => invoke<Snapshot>("connect_cluster", { context })).then(
       (snapshot) => {
         setClusters((all) => all?.map((cluster) => (cluster.context === context ? { ...cluster, snapshot } : cluster)));
         setOne(context, { state: "reachable", probe: snapshot });

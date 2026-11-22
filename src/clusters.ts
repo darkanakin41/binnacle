@@ -52,6 +52,10 @@ const RULES: [string, Environment][] = [
   ["dev", "development"],
 ];
 
+/** An unreachable cluster is read-only until it is back: its settings with read-only mode on. */
+export const readOnlyWhileDown = (settings: ClusterSettings | undefined, down: boolean): ClusterSettings | undefined =>
+  down ? { ...settings, safety: { ...settings?.safety, readOnly: true } } : settings;
+
 /** The environment set by hand, else the first context-name rule that matches. */
 export const environmentOf = (context: string, settings?: ClusterSettings): Environment =>
   settings?.environment ?? RULES.find(([part]) => context.toLowerCase().includes(part))?.[1] ?? "none";

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { environmentOf } from "./clusters";
+import { environmentOf, readOnlyWhileDown } from "./clusters";
 
 test("marks the environment by the context name, ignoring case", () => {
   expect(environmentOf("eks-PROD-eu")).toBe("production");
@@ -7,6 +7,13 @@ test("marks the environment by the context name, ignoring case", () => {
   expect(environmentOf("int-1")).toBe("integration");
   expect(environmentOf("homelab-dev")).toBe("development");
   expect(environmentOf("k3d-homelab")).toBe("none");
+});
+
+test("makes a cluster read-only while it is down, keeping its other settings", () => {
+  const settings = { name: "lab", safety: { checks: { delete: "type" as const } } };
+  expect(readOnlyWhileDown(settings, true)).toEqual({ name: "lab", safety: { checks: { delete: "type" }, readOnly: true } });
+  expect(readOnlyWhileDown(undefined, true)).toEqual({ safety: { readOnly: true } });
+  expect(readOnlyWhileDown(settings, false)).toBe(settings);
 });
 
 test("puts production first when several rules match", () => {

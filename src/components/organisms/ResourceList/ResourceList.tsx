@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { entryKey, type Entry, type Column as ServerColumn, type Filter, type Sort } from "../../../table";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
@@ -22,6 +22,8 @@ type Props = {
   hidden?: number;
   loading?: boolean;
   error?: string;
+  /** Shown above the rows, such as why the cluster is unreachable. */
+  notice?: ReactNode;
   sort: Sort;
   onSort: (sort: Sort) => void;
   filter: Filter;
@@ -45,7 +47,7 @@ const STEP = 10;
 
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
-  const { label, columns, rows, offset, total, count, hidden = 0, loading, error, sort, onSort, filter, onFilter, warningFilter, labelError } = props;
+  const { label, columns, rows, offset, total, count, hidden = 0, loading, error, notice, sort, onSort, filter, onFilter, warningFilter, labelError } = props;
   const { grouped, onGrouped, selectedKey, onSelect } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const onRange = useRef(props.onRange);
@@ -167,6 +169,7 @@ export function ResourceList(props: Props) {
           {labelError}
         </p>
       )}
+      {notice}
       {/* A failure after rows arrived keeps them on screen; the watch retries. */}
       {error && rows.length > 0 && (
         <p className="rlist-error" role="alert">

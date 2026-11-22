@@ -61,12 +61,15 @@ export type Filter = {
 /** Groups the rows by owner; the expanded groups show their rows. */
 export type Grouping = { expanded: string[] };
 
-/** A watch failure leaves the rows as they are; the watch retries. */
-export type Failure = { error: ConnectError };
+/** Why a watch is down; times in ms since the Unix epoch. Its rows stay as of `since`. */
+export type Outage = { error: ConnectError; attempt: number; since: number; retryAt: number };
+
+/** An outage of the watch, which retries; its end; or an update the view could not read. */
+export type Notice = { outage: Outage } | { live: true } | { error: ConnectError };
 
 /** Every `group`/`kind` object of `context`, in all namespaces. Rejects with a ConnectError. */
-export function openTable(context: string, group: string, kind: string, onUpdate: (update: Window | Failure) => void): Promise<number> {
-  const updates = new Channel<Window | Failure>();
+export function openTable(context: string, group: string, kind: string, onUpdate: (update: Window | Notice) => void): Promise<number> {
+  const updates = new Channel<Window | Notice>();
   updates.onmessage = onUpdate;
   return invoke("open_table", { context, group, kind, updates });
 }

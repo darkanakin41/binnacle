@@ -1,0 +1,33 @@
+.outage {
+  display: grid;
+  gap: var(--s1);
+  margin: var(--s2) var(--s4) 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--fail);
+  border-radius: var(--r2);
+  background: var(--bg2);
+  font-size: var(--t12);
+}
+
+.outage.signin {
+  border-color: var(--unk);
+}
+
+.outage p {
+  margin: 0;
+}
+
+.outage-title {
+  font-weight: 600;
+}
+
+.outage code {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.outage-bar {
+  display: flex;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
