@@ -2,6 +2,7 @@ pub mod access;
 pub mod actions;
 mod client;
 pub mod detail;
+pub mod forward;
 pub mod health;
 pub mod logs;
 mod schedule;
