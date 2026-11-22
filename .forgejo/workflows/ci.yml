@@ -44,3 +44,10 @@ jobs:
           docker compose down -v --remove-orphans
           docker image prune -f
           docker builder prune -f --keep-storage 3GB
+
+  # Tags the next version from the conventional commits once main is green; the tag runs release.yml.
+  release:
+    needs: [ci, bench]
+    if: github.ref == 'refs/heads/main'
+    uses: components/semantic-release/.forgejo/workflows/release.yml@v1
+    secrets: inherit

@@ -2,7 +2,8 @@ on:
   push:
     tags: ['v*']
 
-# RELEASE_TOKEN: a Forgejo access token with write access to the repository, to create the release and upload files.
+# semantic-release (the release job of ci.yml) pushes the tag and creates the release; this adds the bundles to it.
+# SEMANTIC_RELEASE_TOKEN is the org release-bot token with write access to the repository.
 jobs:
   linux:
     runs-on: ubuntu-latest
@@ -23,10 +24,10 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: make release-linux VERSION="${GITHUB_REF_NAME#v}"
       - env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_TOKEN: ${{ secrets.SEMANTIC_RELEASE_TOKEN }}
         run: scripts/release-upload.sh target/release-linux/*
 
-  # Runs after linux, so only one job creates the release.
+  # Runs after linux, so only one job creates the release when semantic-release has not yet.
   windows:
     needs: linux
     runs-on: ubuntu-latest
@@ -35,7 +36,7 @@ jobs:
       - uses: https://forgejo.local.darkanakin41.com/components/actions/dind-workspace@v1
       - run: make release-windows VERSION="${GITHUB_REF_NAME#v}"
       - env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_TOKEN: ${{ secrets.SEMANTIC_RELEASE_TOKEN }}
         run: scripts/release-upload.sh target/release-windows/*
       # The runner's daemon storage is capped, as in ci.yml: drop the build volumes, the SDK cache among them.
       - if: always()
