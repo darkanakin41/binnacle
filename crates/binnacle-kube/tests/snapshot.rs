@@ -20,7 +20,7 @@ async fn takes_a_snapshot_of_the_k3d_cluster() {
     assert!(snapshot.namespaces >= 4, "{snapshot:?}");
     assert!(snapshot.pods >= 1, "{snapshot:?}");
     assert!(snapshot.metrics_api, "k3s ships metrics-server");
-    assert!(!snapshot.argo_cd);
+    assert!(snapshot.argo_cd, "make it installs the Argo CD CRDs");
     // The checked kinds list as Tables without their objects; the one node is Ready.
     assert!(!snapshot.problems.contains_key("/Node"), "{snapshot:?}");
     assert_eq!(

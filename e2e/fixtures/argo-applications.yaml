@@ -1,0 +1,48 @@
+# The Applications the Argo CD e2e test lists. `make e2e` installs only the Argo CD CRDs, so no controller overwrites the
+# status written here; the Application CRD has no status subresource, so an apply sets it. web is Degraded, docs out of
+# sync and api healthy: the list puts them in that order, the reverse of their names.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: e2e-argo-web
+  namespace: default
+spec:
+  project: default
+  source: { repoURL: https://git.binnacle.dev/apps.git, path: web, targetRevision: main }
+  destination: { name: in-cluster, namespace: web }
+  syncPolicy: { automated: { selfHeal: true } }
+status:
+  health: { status: Degraded }
+  sync: { status: Synced, revision: 9c41b2e0d3f81a92b9e40cf15c7d30e6a2b891c4 }
+  operationState:
+    operation: { sync: {} }
+    phase: Succeeded
+    startedAt: "2026-11-19T12:00:00Z"
+    finishedAt: "2026-11-19T12:00:05Z"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: e2e-argo-docs
+  namespace: default
+spec:
+  project: default
+  source: { repoURL: https://git.binnacle.dev/apps.git, path: docs, targetRevision: main }
+  destination: { name: in-cluster, namespace: docs }
+status:
+  health: { status: Healthy }
+  sync: { status: OutOfSync, revision: 1d0e7aa0d3f81a92b9e40cf15c7d30e6a2b891c4 }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: e2e-argo-api
+  namespace: default
+spec:
+  project: default
+  source: { repoURL: https://git.binnacle.dev/apps.git, path: api, targetRevision: main }
+  destination: { name: in-cluster, namespace: api }
+  syncPolicy: { automated: {} }
+status:
+  health: { status: Healthy }
+  sync: { status: Synced, revision: b72e5d00d3f81a92b9e40cf15c7d30e6a2b891c4 }

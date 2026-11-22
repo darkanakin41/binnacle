@@ -1,17 +1,23 @@
-//! Integration test of the Argo CD Application lookup against the k3d cluster; see tests/auth.rs for how `make it` runs
-//! it. It installs a minimal Application CRD when the cluster has none, and removes what it created, even on a panic.
+//! Integration tests of the Argo CD Applications against the k3d cluster, which `make it` installs the Argo CD CRDs on;
+//! see tests/auth.rs for how it runs them. The lookup test installs a minimal Application CRD when the cluster has none,
+//! and removes what it created, even on a panic.
+use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
-use binnacle_kube::detail::{ArgoApplication, argo_application};
-use binnacle_kube::{Kubeconfig, client};
+use binnacle_kube::detail::{self, ArgoApplication, argo_application};
+use binnacle_kube::store::{Entry, Filter, Sent, Sort, TableStore};
+use binnacle_kube::{Kind, Kubeconfig, Update, WatchManager, WatchSettings, argo, client};
 use futures::FutureExt;
-use k8s_openapi::api::core::v1::Namespace;
+use k8s_openapi::api::core::v1::{Namespace, ServiceAccount};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::Client;
-use kube::api::{Api, DeleteParams, DynamicObject, PostParams};
+use kube::api::{Api, DeleteParams, DynamicObject, ListParams, PostParams, ResourceExt};
 use kube::core::ApiResource;
-use serde_json::json;
+use serde_json::{Value, json};
+
+/// Labels the namespaces of the list test, so that any run removes what a failed one left.
+const FAKES: &str = "binnacle.dev/it=argo";
 
 const CRD: &str = "applications.argoproj.io";
 
@@ -90,7 +96,7 @@ async fn reads_the_sync_policy_of_the_application_a_tracking_id_names() {
             serde_json::from_value::<DynamicObject>(json!({
                 "apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
                 "metadata": { "name": name },
-                "spec": { "syncPolicy": sync_policy },
+                "spec": { "project": "default", "destination": {}, "syncPolicy": sync_policy },
             }))
             .unwrap()
         };
@@ -158,4 +164,158 @@ async fn reads_the_sync_policy_of_the_application_a_tracking_id_names() {
     if let Err(panic) = run {
         std::panic::resume_unwind(panic);
     }
+}
+
+async fn remove_fakes(client: &Client) {
+    let namespaces = Api::<Namespace>::all(client.clone());
+    for namespace in namespaces
+        .list(&ListParams::default().labels(FAKES))
+        .await
+        .unwrap()
+    {
+        if namespace.metadata.deletion_timestamp.is_none() {
+            namespaces
+                .delete(&namespace.name_any(), &DeleteParams::default())
+                .await
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs the k3d cluster with the Argo CD CRDs; run make it"]
+async fn lists_applications_unhealthy_then_out_of_sync_first() {
+    let path = std::env::var("BINNACLE_IT_KUBECONFIG")
+        .expect("BINNACLE_IT_KUBECONFIG names the k3d kubeconfig; run make it");
+    let kubeconfig = Kubeconfig::read_from(path).unwrap();
+    let context = kubeconfig.current_context.clone().unwrap();
+    let client = k3d().await;
+    remove_fakes(&client).await;
+    let outcome = AssertUnwindSafe(list(client.clone(), kubeconfig, context))
+        .catch_unwind()
+        .await;
+    remove_fakes(&client).await;
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+async fn list(client: Client, kubeconfig: Kubeconfig, context: String) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let ns = format!("binnacle-it-argo-list-{}", now.unwrap().as_millis());
+    let namespace = serde_json::from_value(
+        json!({ "metadata": { "name": ns, "labels": { "binnacle.dev/it": "argo" } } }),
+    )
+    .unwrap();
+    Api::<Namespace>::all(client.clone())
+        .create(&PostParams::default(), &namespace)
+        .await
+        .unwrap();
+    let accounts = Api::<ServiceAccount>::namespaced(client.clone(), &ns);
+    for _ in 0..120 {
+        if accounts.get_opt("default").await.unwrap().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    // No Argo CD controller runs, and the CRD has no status subresource: the status created here stays.
+    let apps = Api::<DynamicObject>::namespaced_with(client.clone(), &ns, &argo::application());
+    let app = |name: &str, health: &str, sync: &str, automated: Value| {
+        serde_json::from_value::<DynamicObject>(json!({
+            "apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+            "metadata": { "name": name },
+            "spec": {
+                "project": "default",
+                "source": { "repoURL": "https://git.binnacle.dev/apps.git", "targetRevision": "main" },
+                "destination": { "name": "in-cluster", "namespace": name },
+                "syncPolicy": { "automated": automated },
+            },
+            "status": {
+                "health": { "status": health },
+                "sync": { "status": sync, "revision": "9c41b2e0d3f81a92b9e40cf15c7d30e6a2b891c4" },
+            },
+        }))
+        .unwrap()
+    };
+    let post = PostParams::default();
+    for (name, health, sync, automated) in [
+        ("api", "Healthy", "Synced", json!({ "selfHeal": true })),
+        ("docs", "Healthy", "OutOfSync", json!({})),
+        ("web", "Degraded", "Synced", Value::Null),
+    ] {
+        apps.create(&post, &app(name, health, sync, automated))
+            .await
+            .unwrap();
+    }
+
+    let manager = WatchManager::new(kubeconfig, HashMap::new(), WatchSettings::default());
+    let mut view = manager
+        .subscribe(&context, &argo::application(), Some(&ns))
+        .await
+        .unwrap();
+    let page = loop {
+        match tokio::time::timeout(Duration::from_secs(30), view.updates.recv()).await {
+            Ok(Some(Update::Page(page))) => break page,
+            Ok(Some(_)) => {}
+            other => panic!("expected a page, got {other:?}"),
+        }
+    };
+    let mut store = TableStore::new("Application", Vec::new());
+    store.apply_update(Update::Page(page)).unwrap();
+    // The lists' default sort.
+    let status = Sort {
+        column: "Status".into(),
+        descending: false,
+    };
+    store.set_query(status, Filter::default()).unwrap();
+    let window = store.window(0, 10, &mut Sent::default());
+    let rows: Vec<_> = window
+        .rows
+        .unwrap()
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Row(row) => (row.name.clone(), row.cells.clone()),
+            Entry::Group { .. } => panic!("an ungrouped list"),
+        })
+        .collect();
+    let at = |name: &str| {
+        window
+            .columns
+            .unwrap()
+            .iter()
+            .position(|column| column.name == name)
+            .unwrap()
+    };
+    let names: Vec<_> = rows.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["web", "docs", "api"]);
+    let column = |name: &str| -> Vec<Value> {
+        rows.iter()
+            .map(|(_, cells)| cells[at(name)].clone())
+            .collect()
+    };
+    assert_eq!(column(argo::SYNC), ["Synced", "OutOfSync", "Synced"]);
+    assert_eq!(
+        column("Destination"),
+        ["in-cluster / web", "in-cluster / docs", "in-cluster / api"]
+    );
+    assert_eq!(column("Revision"), ["9c41b2e main"; 3]);
+    assert_eq!(column("Sync policy"), ["Manual", "Auto", "Auto, self-heal"]);
+
+    // The detail reads the CRD's own columns, and evaluates the same health.
+    let kind = Kind {
+        resource: argo::application(),
+        namespaced: true,
+    };
+    let health = |name: &'static str| {
+        let (client, kind, ns) = (client.clone(), &kind, &ns);
+        async move {
+            detail::read(&client, kind, ns, name, &[])
+                .await
+                .unwrap()
+                .health
+        }
+    };
+    assert!(health("web").await.problem);
+    assert!(!health("docs").await.problem);
 }
