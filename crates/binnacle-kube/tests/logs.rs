@@ -192,13 +192,12 @@ async fn follows_new_lines_until_the_view_closes() {
             "in order without gaps or repeats: {numbers:?}"
         );
         assert!(window.lines[0].time.ends_with('Z'));
-        let found = store.window(None, 100, "LINE 1");
-        assert!(found.total < window.total);
-        assert!(
-            found
-                .lines
-                .iter()
-                .all(|line| line.text.starts_with("line 1"))
+        // The last line: any other line that contains its text has a higher number, so it is not here yet.
+        let last = window.lines.last().unwrap().text;
+        let found = store.window(None, 100, &last.to_uppercase());
+        assert_eq!(
+            found.lines.iter().map(|line| line.text).collect::<Vec<_>>(),
+            [last]
         );
     }
 
