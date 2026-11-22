@@ -421,6 +421,27 @@ async fn force_sync(
     binnacle_kube::actions::force_sync(&client, &served, &namespace, &name).await
 }
 
+/// Has cert-manager issue a Certificate again, after the webview confirmed it. Refused in read-only mode.
+#[tauri::command]
+async fn renew_certificate(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    namespace: String,
+    name: String,
+) -> Result<(), ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    let served = served(
+        &watches,
+        &context,
+        binnacle_kube::certmanager::GROUP,
+        "Certificate",
+    )
+    .await?;
+    binnacle_kube::certmanager::renew(&client, &served, &namespace, &name).await
+}
+
 /// Cordons or uncordons a node, after the webview confirmed it. Refused in read-only mode.
 #[tauri::command]
 async fn cordon_node(
@@ -675,6 +696,7 @@ pub fn run() {
             scale_resource,
             restart_resource,
             force_sync,
+            renew_certificate,
             cordon_node,
             drain_node,
             save_theme,

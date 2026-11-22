@@ -48,6 +48,7 @@ type Props = {
 const LABELS: Record<ObjectAction, { verb: string; done: string }> = {
   scale: { verb: "Scale", done: "Scaled" },
   restart: { verb: "Restart", done: "Restarted" },
+  renew: { verb: "Renew", done: "Renewal requested" },
   cordon: { verb: "Cordon", done: "Cordoned" },
   uncordon: { verb: "Uncordon", done: "Uncordoned" },
   drain: { verb: "Drain", done: "Drained" },
@@ -57,6 +58,7 @@ const LABELS: Record<ObjectAction, { verb: string; done: string }> = {
 
 const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
   restart: "Its rollout replaces the pods, one by one for a rolling update.",
+  renew: "cert-manager issues it again now, through a new CertificateRequest. Its Secret gets the new certificate once issued.",
   cordon: "Marks the node unschedulable. Its pods keep running.",
   uncordon: "Marks the node schedulable again.",
   drain: "Marks the node unschedulable and evicts its pods but DaemonSet pods. PodDisruptionBudgets are respected.",
@@ -103,6 +105,8 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
   // Force sync annotates the ExternalSecret, which is the Secret's controller when the detail shows a Secret.
   const externalSecret = object && externalSecretOf(group, kind, object);
   const syncDenied = useDenial(offers("force-sync") ? "patch" : undefined, { context, group: "external-secrets.io", kind: "ExternalSecret", namespace, name: externalSecret ?? "" });
+  // Renew replaces the status, as cmctl renew does.
+  const renewDenied = useDenial(offers("renew") ? "update" : undefined, resource, "status");
   // Drain evicts pods in any namespace through the eviction API.
   const evictDenied = useDenial(offers("drain") ? "create" : undefined, { context, group: "", kind: "Pod", namespace: "", name: "" }, "eviction");
   const denialOf = (action: ObjectAction) =>
@@ -114,7 +118,9 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
           ? either(patchDenied, evictDenied)
           : action === "force-sync"
             ? syncDenied
-            : patchDenied;
+            : action === "renew"
+              ? renewDenied
+              : patchDenied;
   const reasonId = useId();
   const guard = useMemo(() => detail && editGuard(detail.object, detail.provenance, detail.argoApplication), [detail]);
   const check = running && actionCheck(running.action, kind, running.replicas, environment, settings?.safety, !!guard);
@@ -205,6 +211,8 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
         ? invoke<void>("scale_resource", { ...target, replicas })
         : action === "restart"
           ? invoke<void>("restart_resource", target)
+          : action === "renew"
+            ? invoke<void>("renew_certificate", { context, namespace, name })
           : action === "delete"
             ? invoke<void>("delete_resource", target)
             : action === "force-sync"

@@ -3,7 +3,7 @@ import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { confirmation, type Confirmation, type Safety } from "./safety";
 
 /** What the detail header offers on one object. */
-export type ObjectAction = "scale" | "restart" | "cordon" | "uncordon" | "drain" | "force-sync" | "delete";
+export type ObjectAction = "scale" | "restart" | "renew" | "cordon" | "uncordon" | "drain" | "force-sync" | "delete";
 
 const SCALES = ["apps/Deployment", "apps/StatefulSet", "apps/ReplicaSet"];
 const RESTARTS = ["apps/Deployment", "apps/StatefulSet", "apps/DaemonSet"];
@@ -21,6 +21,7 @@ export function objectActions(group: string, kind: string, object: KubeObject): 
   const actions: ObjectAction[] = [];
   if (SCALES.includes(id)) actions.push("scale");
   if (RESTARTS.includes(id)) actions.push("restart");
+  if (id === "cert-manager.io/Certificate") actions.push("renew");
   if (id === "/Node") actions.push(object.spec?.unschedulable ? "uncordon" : "cordon", "drain");
   if (externalSecretOf(group, kind, object)) actions.push("force-sync");
   actions.push("delete");
@@ -33,6 +34,7 @@ export function actionCheck(action: ObjectAction, kind: string, replicas: number
     case "restart":
       return confirmation("restart", "object", environment, safety);
     case "force-sync":
+    case "renew":
       return confirmation("force-sync", "object", environment, safety);
     case "cordon":
     case "drain":

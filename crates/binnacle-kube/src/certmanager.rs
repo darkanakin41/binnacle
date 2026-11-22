@@ -1,6 +1,10 @@
-//! cert-manager: when a Certificate expires and renews, as list cells.
-use kube::core::ApiResource;
+//! cert-manager: when a Certificate expires and renews, as list cells, and its manual renewal.
+use kube::Client;
+use kube::api::{Api, PostParams};
+use kube::core::{ApiResource, DynamicObject};
 use serde_json::{Value, json};
+
+use crate::{ConnectError, Kind};
 
 pub const GROUP: &str = "cert-manager.io";
 /// The columns a Certificate list gets after the Certificate's own: `status.notAfter` and `status.renewalTime`, RFC 3339.
@@ -45,6 +49,52 @@ pub(crate) fn add_validity(table: &mut Value) {
     }
 }
 
+/// Has cert-manager issue the Certificate again now, as `cmctl renew` does: it sets the Issuing condition to True
+/// through the status subresource (cert-manager/cmctl v2.1.1, pkg/renew/renew.go, `renewCertificate`). A replace,
+/// so a status cert-manager changed since the read fails with a conflict rather than being overwritten.
+pub async fn renew(
+    client: &Client,
+    kind: &Kind,
+    namespace: &str,
+    name: &str,
+) -> Result<(), ConnectError> {
+    let api: Api<DynamicObject> = Api::namespaced_with(client.clone(), namespace, &kind.resource);
+    let mut certificate = api.get_status(name).await?;
+    let issuing = json!({
+        "type": "Issuing",
+        "status": "True",
+        "reason": "ManuallyTriggered",
+        "message": "Certificate re-issuance manually triggered",
+        "lastTransitionTime": jiff::Timestamp::now().to_string(),
+        "observedGeneration": certificate.metadata.generation,
+    });
+    set_condition(&mut certificate.data["status"], issuing);
+    api.replace_status(name, &PostParams::default(), &certificate)
+        .await?;
+    Ok(())
+}
+
+/// Replaces the condition of the same type, keeping its transition time when its status stays, or adds it; as
+/// cert-manager's `apiutil.SetCertificateCondition` does.
+fn set_condition(status: &mut Value, mut condition: Value) {
+    if !status["conditions"].is_array() {
+        status["conditions"] = json!([]);
+    }
+    let conditions = status["conditions"].as_array_mut().expect("set above");
+    match conditions
+        .iter_mut()
+        .find(|existing| existing["type"] == condition["type"])
+    {
+        Some(existing) => {
+            if existing["status"] == condition["status"] {
+                condition["lastTransitionTime"] = existing["lastTransitionTime"].clone();
+            }
+            *existing = condition;
+        }
+        None => conditions.push(condition),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,5 +129,22 @@ mod tests {
             json!({ "columnDefinitions": null, "rows": [{ "cells": ["a"], "object": {} }] });
         add_validity(&mut table);
         assert!(table["columnDefinitions"].is_null());
+    }
+
+    #[test]
+    fn sets_issuing_like_cmctl_and_keeps_the_other_conditions() {
+        let ready = json!({ "type": "Ready", "status": "True" });
+        let mut status = json!({ "conditions": [ready] });
+        let issuing =
+            |at: &str| json!({ "type": "Issuing", "status": "True", "lastTransitionTime": at });
+        set_condition(&mut status, issuing("t1"));
+        assert_eq!(status["conditions"], json!([ready, issuing("t1")]));
+        // Still True: the transition time stays.
+        set_condition(&mut status, issuing("t2"));
+        assert_eq!(status["conditions"], json!([ready, issuing("t1")]));
+
+        let mut empty = Value::Null;
+        set_condition(&mut empty, issuing("t1"));
+        assert_eq!(empty["conditions"], json!([issuing("t1")]));
     }
 }
