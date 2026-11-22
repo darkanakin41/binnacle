@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev storybook test it e2e eso argo-cd lint fmt fmt-check licences ci dev-image cluster cert-manager cluster-delete bench bench-check release-linux release-windows
+.PHONY: help dev storybook test it e2e eso argo-cd vendor-update lint fmt fmt-check licences ci dev-image cluster cert-manager cluster-delete bench bench-check release-linux release-windows
 
 ifneq ($(OS),Windows_NT)
 export UID := $(shell id -u)
@@ -107,9 +107,8 @@ eso: cluster
 		-o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | grep -q ':$(ESO_VERSION)$$' \
 	|| { docker exec k3d-$(CLUSTER)-server-0 kubectl create namespace external-secrets --dry-run=client -o yaml \
 		| docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - \
-	&& curl -fsSL https://github.com/external-secrets/external-secrets/releases/download/$(ESO_VERSION)/external-secrets.yaml \
-		| sed -e 's/namespace: default$$/namespace: external-secrets/' -e 's/-namespace=default$$/-namespace=external-secrets/' \
-			-e 's/webhook\.default\.svc/webhook.external-secrets.svc/' \
+	&& sed -e 's/namespace: default$$/namespace: external-secrets/' -e 's/-namespace=default$$/-namespace=external-secrets/' \
+			-e 's/webhook\.default\.svc/webhook.external-secrets.svc/' $(VENDOR)/external-secrets-$(ESO_VERSION).yaml \
 		| docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply --server-side --force-conflicts -f - >/dev/null; }
 	docker exec k3d-$(CLUSTER)-server-0 kubectl -n external-secrets rollout status deploy/external-secrets-webhook --timeout=180s
 	docker exec k3d-$(CLUSTER)-server-0 kubectl -n external-secrets rollout status deploy/external-secrets --timeout=180s
@@ -141,7 +140,7 @@ K3D_EVICTION := --k3s-arg '--kubelet-arg=eviction-hard=imagefs.available<2Gi,nod
 cluster: ## Create the local k3d cluster if it does not exist
 	k3d cluster list $(CLUSTER) >/dev/null 2>&1 || k3d cluster create $(CLUSTER) --kubeconfig-update-default=false --kubeconfig-switch-context=false $(K3D_EVICTION)
 
-# cert-manager for the tests of its integration, from its official static manifest, which the node's kubectl fetches.
+# cert-manager for the tests of its integration, from its stored official static manifest.
 # Applied only when the cluster runs another version. The webhook serves only once its CA is injected, after the
 # deployments are available, so a server-side dry run of an Issuer waits for it.
 CERT_MANAGER_VERSION := v1.21.3
@@ -149,7 +148,7 @@ CERT_MANAGER_PROBE := {"apiVersion":"cert-manager.io/v1","kind":"Issuer","metada
 cert-manager: cluster
 	docker exec k3d-$(CLUSTER)-server-0 kubectl -n cert-manager get deploy cert-manager -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null \
 		| grep -q ':$(CERT_MANAGER_VERSION)$$' \
-		|| docker exec k3d-$(CLUSTER)-server-0 kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/$(CERT_MANAGER_VERSION)/cert-manager.yaml
+		|| docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < $(VENDOR)/cert-manager-$(CERT_MANAGER_VERSION).yaml
 	docker exec k3d-$(CLUSTER)-server-0 kubectl -n cert-manager wait --for=condition=Available deploy --all --timeout=300s
 	for attempt in $$(seq 60); do \
 		echo '$(CERT_MANAGER_PROBE)' | docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply --dry-run=server -f - >/dev/null 2>&1 && exit 0; \
@@ -169,6 +168,18 @@ argo-cd: cluster
 	&& docker exec k3d-$(CLUSTER)-server-0 kubectl annotate --overwrite crd applications.argoproj.io binnacle.dev/argo-cd=$(ARGO_CD_VERSION); }
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established \
 		crd/applications.argoproj.io crd/applicationsets.argoproj.io crd/appprojects.argoproj.io
+# The test manifests are stored in the repository, so a new test cluster needs no github.com. Each file names its
+# version and starts with its source URL; this target replaces them with the versions set above.
+VENDOR := e2e/vendor
+# scripts/bench/run.sh reads it to find the stored kwok manifests.
+export KWOK_VERSION := v0.8.0
+vendor-update: ## Download the test manifests of the versions set in the Makefile into e2e/vendor
+	rm -f $(VENDOR)/kwok-*.yaml $(VENDOR)/external-secrets-*.yaml $(VENDOR)/cert-manager-*.yaml
+	set -e; vendor() { { echo "# Source: $$1"; curl -fsSL "$$1"; } > $(VENDOR)/$$2; }; \
+	vendor https://github.com/kubernetes-sigs/kwok/releases/download/$(KWOK_VERSION)/kwok.yaml kwok-$(KWOK_VERSION).yaml; \
+	vendor https://github.com/kubernetes-sigs/kwok/releases/download/$(KWOK_VERSION)/stage-fast.yaml kwok-stage-fast-$(KWOK_VERSION).yaml; \
+	vendor https://github.com/external-secrets/external-secrets/releases/download/$(ESO_VERSION)/external-secrets.yaml external-secrets-$(ESO_VERSION).yaml; \
+	vendor https://github.com/cert-manager/cert-manager/releases/download/$(CERT_MANAGER_VERSION)/cert-manager.yaml cert-manager-$(CERT_MANAGER_VERSION).yaml
 
 cluster-delete: ## Delete the local k3d cluster
 	k3d cluster delete $(CLUSTER)

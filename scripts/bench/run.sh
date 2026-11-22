@@ -4,7 +4,6 @@
 set -euo pipefail
 
 CLUSTER=${CLUSTER:-binnacle-bench}
-KWOK_URL=https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0
 OUT=target/bench
 # The core bench runs in the dev image on the host network, so it reaches the API port k3d publishes on the Docker host.
 BENCH="docker compose run --rm -T bench cargo run --quiet --release --locked -p binnacle-kube --example table_bench --"
@@ -28,9 +27,9 @@ cluster() {
 
 # The kwok controller alone, for tests that add fake nodes of their own (`make it`).
 kwok_controller() {
-  kubectl apply -f "$KWOK_URL/kwok.yaml" >/dev/null
+  kubectl apply -f - <"e2e/vendor/kwok-${KWOK_VERSION:?set by the Makefile}.yaml" >/dev/null
   kubectl wait --for condition=established crd/stages.kwok.x-k8s.io
-  kubectl apply -f "$KWOK_URL/stage-fast.yaml" >/dev/null
+  kubectl apply -f - <"e2e/vendor/kwok-stage-fast-$KWOK_VERSION.yaml" >/dev/null
   kubectl -n kube-system rollout status deploy/kwok-controller --timeout=180s
 }
 
