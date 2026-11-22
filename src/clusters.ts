@@ -1,3 +1,4 @@
+import type { HistorySource } from "./metrics";
 import type { Rule } from "./provenance";
 import type { Safety } from "./safety";
 
@@ -30,6 +31,8 @@ export type ClusterSettings = {
   forwards?: SavedForward[];
   /** Rust reads these custom rules, which run before the built-in ones. */
   provenance?: { rules?: Rule[] };
+  /** Absent `history` means no PromQL source, so live values only. */
+  metrics?: { history?: HistorySource };
 };
 
 /** A port-forward to restore on launch: `port` of the pod or the Service, on 127.0.0.1:`localPort`. */

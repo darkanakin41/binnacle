@@ -100,3 +100,13 @@ export function useLiveMetrics(context: string, object: KubeObject): Live {
   }, [context, kind, namespace, metadata.name, node]);
   return live;
 }
+
+/** The PromQL source of a cluster's history, see crates/binnacle-kube/src/promql.rs. A URL source's secret stays in the OS keychain. */
+export type HistorySource =
+  | { via: "service"; namespace: string; name: string; port: number; path: string }
+  | { via: "url"; url: string; auth: "none" | "bearer" | "basic"; username?: string };
+/** As `detect_metrics` returns it; a candidate whose buildinfo answered has a version, else an error. */
+export type Detection = {
+  metricsApi: { service: string | null; available: boolean } | null;
+  candidates: { product: string; source: HistorySource; version: string | null; error: string | null }[];
+};

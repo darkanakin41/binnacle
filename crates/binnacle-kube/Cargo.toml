@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 croner = { version = "4", default-features = false, features = ["jiff"] }
+form_urlencoded = "1"
 futures = "0.3"
 http = "1"
 jiff = "0.2"

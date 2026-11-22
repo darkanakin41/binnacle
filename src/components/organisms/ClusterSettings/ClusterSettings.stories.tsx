@@ -28,6 +28,20 @@ const meta = {
       deployedBy: { kind: "Ansible", name: "", confidence: "med" as const, source: "label app.kubernetes.io/managed-by" },
       lastWrittenBy: null,
     })),
+    onDetectMetrics: fn(async () => ({
+      metricsApi: { service: "kube-system/metrics-server", available: true },
+      candidates: [
+        { product: "Prometheus", source: { via: "service" as const, namespace: "monitoring", name: "prometheus-operated", port: 9090, path: "" }, version: "3.5.0", error: null },
+        {
+          product: "Prometheus",
+          source: { via: "service" as const, namespace: "monitoring", name: "prometheus-node-exporter", port: 9100, path: "" },
+          version: null,
+          error: "404 page not found",
+        },
+      ],
+    })),
+    onTestMetrics: fn(async () => ({ series: 3 })),
+    onSaveMetricsSecret: fn(async () => {}),
   },
   render: function Render(args) {
     const [settings, setSettings] = useState(args.settings);
@@ -182,5 +196,39 @@ export const ProvenanceRules: Story = {
 
     await userEvent.click(canvas.getByRole("button", { name: "Remove rule label app.kubernetes.io/managed-by=ansible" }));
     await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ provenance: { rules: undefined } }));
+  },
+};
+
+/** Detection lists what answered; the user confirms one, then tests it. A URL source keeps its secret out of the settings. */
+export const Metrics: Story = {
+  play: async ({ canvas, args }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Detect sources" }));
+    const found = within(await canvas.findByRole("table", { name: "Found on this cluster" }));
+    await expect(found.getByText("kube-system/metrics-server")).toBeVisible();
+    await expect(found.getByText("404 page not found")).toBeVisible();
+    await expect(found.queryByRole("button", { name: "Use monitoring/prometheus-node-exporter:9100" })).toBeNull();
+    await userEvent.click(found.getByRole("button", { name: "Use monitoring/prometheus-operated:9090" }));
+    const history = { via: "service", namespace: "monitoring", name: "prometheus-operated", port: 9090, path: "" };
+    await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ metrics: { history } }));
+    await expect(canvas.getByRole("textbox", { name: "Service" })).toHaveValue("prometheus-operated");
+
+    await userEvent.click(within(canvas.getByRole("form", { name: "Test the source" })).getByRole("button", { name: "Test" }));
+    await expect(args.onTestMetrics).toHaveBeenCalledWith(history, "up");
+    await expect(await canvas.findByRole("status")).toHaveTextContent("3 series");
+
+    await userEvent.click(within(canvas.getByRole("radiogroup", { name: "History source" })).getByRole("radio", { name: "Direct URL" }));
+    await userEvent.type(canvas.getByLabelText("URL"), "https://prom.example.com");
+    await userEvent.click(within(canvas.getByRole("radiogroup", { name: "Auth" })).getByRole("radio", { name: "Bearer" }));
+    await expect(args.onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ metrics: { history: { via: "url", url: "https://prom.example.com", auth: "bearer" } } }),
+    );
+    await userEvent.type(canvas.getByLabelText("Token"), "s3cret");
+    await userEvent.click(canvas.getByRole("button", { name: "Save" }));
+    await expect(args.onSaveMetricsSecret).toHaveBeenCalledWith("s3cret");
+    await expect(await canvas.findByText("Saved in the OS keychain")).toBeVisible();
+    await expect(canvas.getByLabelText("Token")).toHaveValue("");
+
+    await userEvent.click(within(canvas.getByRole("radiogroup", { name: "History source" })).getByRole("radio", { name: "None" }));
+    await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ metrics: undefined }));
   },
 };

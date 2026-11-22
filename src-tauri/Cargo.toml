@@ -23,3 +23,5 @@ serde_json = "1"
 tauri-plugin-dialog = "2"
 # Copies a Secret value from Rust, which then clears it, so the webview never holds a copied value. Text only.
 arboard = { version = "3", default-features = false }
+# The token or password of a direct PromQL source, in the Secret Service on Linux and the Credential Manager on Windows.
+keyring = { version = "3", features = ["sync-secret-service", "windows-native"] }

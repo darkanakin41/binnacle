@@ -18,6 +18,9 @@ import { Segmented } from "../../molecules/Segmented/Segmented";
 import { GROUPS } from "../Sidebar/kinds";
 import type { Provenance, Rule } from "../../../provenance";
 import { ProvenanceRules, type TestTarget } from "./ProvenanceRules";
+import { MetricsSource } from "./MetricsSource";
+import { Row } from "./Row";
+import type { Detection, HistorySource } from "../../../metrics";
 import "./ClusterSettings.css";
 
 const COLOURS: [string, string][] = [
@@ -63,18 +66,6 @@ const text = (value: string) => (value.trim() === "" ? undefined : value);
 const whole = (value: string) => Number.parseInt(value, 10) || undefined;
 const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((other) => other !== id) : [...list, id]);
 
-function Row({ label, hint, htmlFor, children }: { label: string; hint?: string; htmlFor?: string; children: ReactNode }) {
-  return (
-    <div className="frow">
-      <div className="fl">
-        {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span>{label}</span>}
-        {hint && <span className="hint">{hint}</span>}
-      </div>
-      <div className="fc">{children}</div>
-    </div>
-  );
-}
-
 type Props = {
   cluster: ClusterEntry;
   /** The kubeconfig the app reads, as the user would name it. */
@@ -93,11 +84,14 @@ type Props = {
   builtInRules: Rule[];
   /** Evaluates the saved provenance rules against one object of the cluster. */
   onTestProvenance: (target: TestTarget) => Promise<Provenance>;
+  onDetectMetrics: () => Promise<Detection>;
+  onTestMetrics: (source: HistorySource, query: string) => Promise<{ series: number }>;
+  onSaveMetricsSecret: (secret: string) => Promise<void>;
 };
 
 /** Settings > Clusters for one context. Every change is reported at once; the app saves as the user goes. */
 export function ClusterSettings(props: Props) {
-  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, onTestProvenance } = props;
+  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, onTestProvenance, onDetectMetrics, onTestMetrics, onSaveMetricsSecret } = props;
   const id = useId();
   const set = (change: Partial<Settings>) => onChange({ ...settings, ...change });
   const setOverride = (change: Partial<ConnectionOverride>) => onOverridesChange({ ...overrides, ...change });
@@ -333,6 +327,14 @@ export function ClusterSettings(props: Props) {
           </Row>
         </div>
       </section>
+
+      <MetricsSource
+        source={settings.metrics?.history}
+        onChange={(history) => set({ metrics: history ? { ...settings.metrics, history } : undefined })}
+        onDetect={onDetectMetrics}
+        onTest={onTestMetrics}
+        onSaveSecret={onSaveMetricsSecret}
+      />
 
       <ProvenanceRules
         rules={settings.provenance?.rules ?? []}

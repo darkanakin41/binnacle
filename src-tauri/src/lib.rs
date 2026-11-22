@@ -15,6 +15,7 @@ use tauri_plugin_dialog::DialogExt;
 mod access;
 pub mod forward;
 pub mod logs;
+mod promql;
 mod secrets;
 pub mod shell;
 pub mod table;
@@ -735,6 +736,9 @@ pub fn run() {
             search_resources,
             resource_detail,
             resource_metrics,
+            promql::detect_metrics,
+            promql::test_metrics_query,
+            promql::save_metrics_secret,
             built_in_provenance_rules,
             delete_resource,
             apply_resource,

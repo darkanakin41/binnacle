@@ -123,7 +123,7 @@ async fn fallback<F: Future<Output = Result<Metrics, ConnectError>>>(
     }
 }
 
-fn error_message(error: &ConnectError) -> &str {
+pub(crate) fn error_message(error: &ConnectError) -> &str {
     match error {
         ConnectError::Login { message }
         | ConnectError::Failed { message }
@@ -131,7 +131,7 @@ fn error_message(error: &ConnectError) -> &str {
     }
 }
 
-async fn get(client: &Client, path: &str) -> Result<Value, kube::Error> {
+pub(crate) async fn get(client: &Client, path: &str) -> Result<Value, kube::Error> {
     let request = http::Request::get(path)
         .body(Vec::new())
         .map_err(kube::Error::HttpError)?;

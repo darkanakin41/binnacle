@@ -8,6 +8,7 @@ import { ThemePicker } from "./components/molecules/ThemePicker/ThemePicker";
 import type { Theme } from "./theme/theme";
 import type { Rule } from "./provenance";
 import type { Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
+import type { Detection } from "./metrics";
 import "./Settings.css";
 
 type Props = {
@@ -101,6 +102,9 @@ export function SettingsView({ theme, onTheme, clusters, settings, onChange, con
             layouts={layouts[cluster.context]?.layouts.map(({ name }) => name) ?? []}
             builtInRules={builtInRules}
             onTestProvenance={(target) => invoke<Detail>("resource_detail", { context: cluster.context, ...target }).then((detail) => detail.provenance)}
+            onDetectMetrics={() => invoke<Detection>("detect_metrics", { context: cluster.context })}
+            onTestMetrics={(source, query) => invoke<{ series: number }>("test_metrics_query", { context: cluster.context, source, query })}
+            onSaveMetricsSecret={(secret) => invoke<void>("save_metrics_secret", { context: cluster.context, secret })}
           />
         ) : (
           <>
