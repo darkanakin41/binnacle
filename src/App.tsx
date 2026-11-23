@@ -19,7 +19,7 @@ import { ResourceView, resourceView, viewResource } from "./ResourceView";
 import { PodLogs, logsView, viewLogs, type LogTarget } from "./PodLogs";
 import { PodShell, shellView, viewShell, type ShellTarget } from "./PodShell";
 import { FORWARDS_VIEW, PortForwards, sameForward } from "./PortForwards";
-import { Overview } from "./Overview";
+import { Overview } from "./OverviewView";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
