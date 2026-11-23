@@ -10,12 +10,15 @@ export type SidebarKind = ServedKind & { id: string; label: string };
 
 export type KindGroup = { id: string; title: string; kinds: SidebarKind[] };
 
+/** Not a kind: the cluster overview, listed first in the Cluster group so the sidebar and its kind finder reach it. */
+export const OVERVIEW: ServedKind = { group: "", kind: "Overview", plural: "overview", locked: false };
+
 export const kindId = ({ group, kind }: { group: string; kind: string }) => `${group}/${kind}`;
 
 // The built-in groups and their kinds in sidebar order, keyed "<API group>/<Kind>". Helm releases are not a kind;
 // they come with the Helm phase.
 export const GROUPS: { id: string; title: string; kinds: string[] }[] = [
-  { id: "cluster", title: "Cluster", kinds: ["/Node", "/Namespace", "/Event"] },
+  { id: "cluster", title: "Cluster", kinds: ["/Overview", "/Node", "/Namespace", "/Event"] },
   {
     id: "workloads",
     title: "Workloads",

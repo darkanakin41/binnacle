@@ -19,6 +19,7 @@ import { ResourceView, resourceView, viewResource } from "./ResourceView";
 import { PodLogs, logsView, viewLogs, type LogTarget } from "./PodLogs";
 import { PodShell, shellView, viewShell, type ShellTarget } from "./PodShell";
 import { FORWARDS_VIEW, PortForwards, sameForward } from "./PortForwards";
+import { Overview } from "./Overview";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
@@ -201,6 +202,8 @@ export default function App() {
                     if (logs) return <PodLogs {...logs} settings={clusterSettings?.[logs.context]?.logs} />;
                     const shell = viewShell(view);
                     if (shell) return <PodShell {...shell} />;
+                    if (connected && view === "kind:/Overview")
+                      return <Overview key={connected} context={connected} settings={clusterSettings?.[connected]} onOpen={(resource) => openResource(resource, true)} />;
                     return (
                       connected &&
                       view.startsWith("kind:") && (

@@ -62,6 +62,11 @@ const EXPORTERS: &[Query] = &[
         label: "Pod network out",
         promql: r#"sum(rate(container_network_transmit_bytes_total{namespace="$namespace", pod="$pod"}[$window]))"#,
     },
+    Query {
+        panel: "cluster-cpu-throttling",
+        label: "CPU throttling of every pod",
+        promql: r#"sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{container!=""}[$window])) / sum by (namespace, pod) (rate(container_cpu_cfs_periods_total{container!=""}[$window]))"#,
+    },
     // node-exporter labels its series by scrape address; node_uname_info names the node.
     Query {
         panel: "node-cpu",
