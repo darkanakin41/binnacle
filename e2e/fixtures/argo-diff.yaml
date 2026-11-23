@@ -1,0 +1,17 @@
+# The Application whose diff the Argo CD API e2e test reads: in `argocd`, so the Argo CD controller syncs it, from the
+# chart e2e/fixtures/argo-cd.yaml serves. Each `make e2e` syncs it again, which undoes the change the run made on the
+# cluster; the null status drops the state of the last sync, so the wait that follows sees this one.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: e2e-argo-diff
+  namespace: argocd
+spec:
+  project: default
+  source: { repoURL: http://e2e-charts.argocd.svc.cluster.local, chart: e2e-config, targetRevision: 0.1.0 }
+  destination: { server: https://kubernetes.default.svc, namespace: e2e-argo-diff }
+  syncPolicy: { syncOptions: [CreateNamespace=true] }
+operation:
+  initiatedBy: { username: e2e }
+  sync: {}
+status: null

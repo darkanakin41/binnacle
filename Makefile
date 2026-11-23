@@ -18,6 +18,7 @@ CLUSTER ?= binnacle
 BENCH_CLUSTER ?= binnacle-bench
 E2E_KUBECONFIG := target/e2e/kubeconfig
 E2E_READONLY_KUBECONFIG := target/e2e/kubeconfig-readonly
+E2E_ARGOCD_TOKEN := target/e2e/argocd-token
 IT_KUBECONFIG := target/it/kubeconfig
 # The release version comes from the nearest `v*` tag; CI passes the pushed tag as `VERSION=`.
 VERSION ?= $(patsubst v%,%,$(shell git describe --tags --match 'v[0-9]*' 2>/dev/null || echo v0.0.0))
@@ -59,7 +60,9 @@ it: dev-image cluster eso cert-manager argo-cd promql traefik ## Run the Rust in
 # The kubectl inside the k3d node installs the test CRD, the unhealthy and the crash-looping pods, the pod to delete,
 # the objects of the kind details, the logging pods, the deployment to edit, the pod to open shells in, the service to forward with its Ingress, an object as
 # Helm labels it, the Secret to reveal, the ESO chains, a Secret an ExternalSecret owns and the self-signed Certificate
-# to renew, the Argo CD Applications to list, with the cluster's own admin credentials.
+# to renew, the Argo CD Applications to list, with the cluster's own admin credentials. The Application whose diff the
+# app reads is synced, then its ConfigMap changed; Argo CD gives the token of its admin for it. The app keeps that token
+# in the Secret Service of a GNOME keyring that a D-Bus session of the test run holds.
 # The Job is created from the CronJob, so the CronJob owns it. The read-only user gets a kubeconfig of its own: the
 # e2e one with its token in place of the admin certificate, and its names suffixed with -readonly.
 # Plain cargo builds the app: tauri-cli starts an inotify watcher, which fails on runners whose inotify instances run out.
@@ -95,13 +98,22 @@ e2e: dev-image cluster eso cert-manager argo-cd promql ## Run the end-to-end tes
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/certificate.yaml
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for=condition=Ready certificate/e2e-cert --timeout=120s
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/argo-applications.yaml
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/argo-diff.yaml
+	docker exec k3d-$(CLUSTER)-server-0 kubectl -n argocd wait --for=jsonpath='{.status.operationState.phase}'=Succeeded application/e2e-argo-diff --timeout=180s
+	docker exec k3d-$(CLUSTER)-server-0 kubectl -n e2e-argo-diff patch configmap e2e-config --type merge -p '{"data":{"greeting":"drifted"}}'
+	(umask 077 && docker exec k3d-$(CLUSTER)-server-0 kubectl -n argocd get secret argocd-initial-admin-secret \
+		-o go-template='{"username":"admin","password":"{{.data.password | base64decode}}"}' \
+		| docker exec -i k3d-$(CLUSTER)-server-0 kubectl create --raw /api/v1/namespaces/argocd/services/argocd-server:http/proxy/api/v1/session -f - \
+		| sed -n 's/.*"token":"\([^"]*\)".*/\1/p' > $(E2E_ARGOCD_TOKEN))
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/readonly-user.yaml
 	(umask 077 && token=$$(docker exec k3d-$(CLUSTER)-server-0 kubectl create token binnacle-e2e-readonly --duration=2h) \
 		&& grep -v client-key-data $(E2E_KUBECONFIG) \
 		| sed -e "s#client-certificate-data: .*#token: $$token#" -e 's#k3d-$(CLUSTER)#k3d-$(CLUSTER)-readonly#g' > $(E2E_READONLY_KUBECONFIG))
 	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig \
-		-v $(CURDIR)/$(E2E_READONLY_KUBECONFIG):/kubeconfig-readonly:ro -e E2E_READONLY_KUBECONFIG=/kubeconfig-readonly -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle e2e \
-		sh -c '$(INSTALL) && $(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol && xvfb-run -a node --test --test-concurrency=1 --test-force-exit "e2e/*.e2e.mjs"'
+		-v $(CURDIR)/$(E2E_READONLY_KUBECONFIG):/kubeconfig-readonly:ro -e E2E_READONLY_KUBECONFIG=/kubeconfig-readonly \
+		-v $(CURDIR)/$(E2E_ARGOCD_TOKEN):/argocd-token:ro -e E2E_ARGOCD_TOKEN=/argocd-token -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle e2e \
+		sh -c '$(INSTALL) && $(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol \
+		&& echo "e2e:x:$$(id -u):$$(id -g)::/tmp:/bin/sh" >> /etc/passwd && xvfb-run -a dbus-run-session -- sh -ec "printf e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null; node --test --test-concurrency=1 --test-force-exit \"e2e/*.e2e.mjs\""'
 
 # External Secrets Operator from its release manifest, which installs into `default`: moved to a namespace of its own,
 # so its pods and Secrets stay out of the e2e objects there. Skipped once the cluster runs this version. The webhook

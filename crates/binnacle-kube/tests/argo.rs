@@ -221,7 +221,7 @@ async fn list(client: Client, kubeconfig: Kubeconfig, context: String) {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
-    // No Argo CD controller runs, and the CRD has no status subresource: the status created here stays.
+    // The Argo CD controller reconciles only `argocd`, and the CRD has no status subresource: the status created here stays.
     let apps = Api::<DynamicObject>::namespaced_with(client.clone(), &ns, &argo::application());
     let app = |name: &str, health: &str, sync: &str, automated: Value| {
         serde_json::from_value::<DynamicObject>(json!({

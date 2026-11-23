@@ -1,6 +1,6 @@
 // Not named *.test.mjs, so Vitest leaves it to `make e2e`.
-// Argo CD: `make e2e` installs its CRDs and creates the Applications e2e/fixtures/argo-applications.yaml describes.
-// No Argo CD controller runs: the Sync test plays its part, so it proves that the app writes the sync operation and
+// Argo CD: `make e2e` installs it and creates the Applications e2e/fixtures/argo-applications.yaml describes, in
+// `default`, which its controller leaves alone: the Sync test plays its part, so it proves that the app writes the sync operation and
 // follows the status that answers it, not that Argo CD syncs.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";

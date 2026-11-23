@@ -1,5 +1,5 @@
-# The Applications the Argo CD e2e test lists. `make e2e` installs only the Argo CD CRDs, so no controller overwrites the
-# status written here; the Application CRD has no status subresource, so an apply sets it. web is Degraded, docs out of
+# The Applications the Argo CD e2e test lists. The Argo CD controller `make e2e` installs reconciles only `argocd`, so
+# none overwrites the status written here; the Application CRD has no status subresource, so an apply sets it. web is Degraded, docs out of
 # sync and api healthy: the list puts them in that order, the reverse of their names.
 apiVersion: argoproj.io/v1alpha1
 kind: Application

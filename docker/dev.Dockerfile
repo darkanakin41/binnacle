@@ -8,7 +8,7 @@ ARG TAURI_DRIVER_VERSION=2.1.0
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential \
-        webkit2gtk-driver xvfb xauth x11-utils procps \
+        webkit2gtk-driver xvfb xauth x11-utils procps dbus gnome-keyring \
     && rm -rf /var/lib/apt/lists/*
 RUN rustup component add rustfmt clippy \
     && cargo install tauri-driver --locked --version "${TAURI_DRIVER_VERSION}" \
@@ -33,6 +33,8 @@ RUN : "${PLAYWRIGHT_VERSION:?build through make}" \
 # Dev containers run as the host user so files they write stay editable; named volumes copy these modes on creation.
 RUN mkdir -p /app/node_modules /cargo-target /opt/corepack /usr/local/cargo/registry \
     && chmod -R a+rwX /app /cargo-target /opt/corepack /usr/local/cargo
+# The D-Bus daemon of the e2e keyring needs the host user in /etc/passwd, which `make e2e` adds as the run starts.
+RUN chmod a+w /etc/passwd
 WORKDIR /app
 # The target dir lives outside /app because `make dev` builds into ./target on the host with other system libraries.
 ENV CARGO_TARGET_DIR=/cargo-target HOME=/tmp COREPACK_HOME=/opt/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
