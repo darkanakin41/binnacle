@@ -15,7 +15,7 @@ cluster() {
   k3d cluster list "$CLUSTER" >/dev/null 2>&1 && return
   # The default SQLite store locks under 50,000 writes, and the default client QPS (20) takes minutes for 6,000 pods.
   # etcd without fsync is fine for a throwaway cluster.
-  k3d cluster create "$CLUSTER" --kubeconfig-update-default=false --kubeconfig-switch-context=false --no-lb --wait \
+  k3d cluster create "$CLUSTER" --kubeconfig-update-default=false --kubeconfig-switch-context=false --no-lb --wait --timeout 5m \
     --k3s-arg '--cluster-init@server:0' --k3s-arg '--etcd-arg=unsafe-no-fsync=true@server:0' \
     --k3s-arg '--disable=traefik,servicelb,metrics-server@server:0' \
     --k3s-arg '--kube-controller-manager-arg=kube-api-qps=1000@server:0' \
