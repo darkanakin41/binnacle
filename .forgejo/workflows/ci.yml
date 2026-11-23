@@ -17,7 +17,9 @@ jobs:
       # A cancelled job skips the clean-up below and leaves a dead cluster on the shared daemon, which `make cluster`
       # would reuse.
       - run: make cluster-delete || true
+      # Below the runner's 3h job limit, which cancels the job and skips the clean-up below; a step timeout does not.
       - run: make ci
+        timeout-minutes: 90
       # The runner's daemon outlives the job, but its storage is capped (20Gi emptyDir): a full one gets the
       # runner evicted mid-job. Drop the build volumes and keep the build cache small; the dev image stays cached.
       - if: always()

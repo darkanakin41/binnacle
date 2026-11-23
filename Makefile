@@ -137,8 +137,10 @@ dev-image:
 # The kubelet's default eviction thresholds are percentages, so a large, nearly full Docker disk taints the node with disk
 # pressure and no pod schedules. Absolute floors keep a test cluster usable while a few GiB stay free.
 K3D_EVICTION := --k3s-arg '--kubelet-arg=eviction-hard=imagefs.available<2Gi,nodefs.available<2Gi@server:*'
+# k3d waits forever by default for a k3s server that never gets ready: fail after a bounded wait and show why.
 cluster: ## Create the local k3d cluster if it does not exist
-	k3d cluster list $(CLUSTER) >/dev/null 2>&1 || k3d cluster create $(CLUSTER) --kubeconfig-update-default=false --kubeconfig-switch-context=false $(K3D_EVICTION)
+	k3d cluster list $(CLUSTER) >/dev/null 2>&1 || k3d cluster create $(CLUSTER) --timeout 5m --no-rollback --kubeconfig-update-default=false --kubeconfig-switch-context=false $(K3D_EVICTION) \
+		|| { docker logs --tail 200 k3d-$(CLUSTER)-server-0; k3d cluster delete $(CLUSTER); exit 1; }
 
 # cert-manager for the tests of its integration, from its stored official static manifest.
 # Applied only when the cluster runs another version. The webhook serves only once its CA is injected, after the
