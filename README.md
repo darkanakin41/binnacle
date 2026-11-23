@@ -29,6 +29,8 @@ Binnacle reads the kubeconfig like kubectl (`KUBECONFIG` files merged, else `~/.
 
 The other cluster settings (display name, colour, environment, group, defaults) go in `clusters.json` next to it.
 
+The Helm view runs the `helm` binary found on the `PATH`, or the one set in Settings > Clusters > Helm. The app passes it the kubeconfig files above in `KUBECONFIG`, the context, and the overrides of the context.
+
 ## Licence
 
 Apache-2.0, see [LICENSE](LICENSE). `make licences` fails on a dependency whose licence is not in the allowlist in `deny.toml` (Rust) and `scripts/check-licences.mjs` (npm).
