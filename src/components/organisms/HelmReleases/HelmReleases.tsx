@@ -148,7 +148,9 @@ export function HelmReleases(props: Props) {
                     <th>App version</th>
                     <th>Updated</th>
                     <th>Description</th>
-                    <th aria-label="Actions" />
+                    <th>
+                      <span className="sr">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>

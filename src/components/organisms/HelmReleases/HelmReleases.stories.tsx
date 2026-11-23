@@ -40,7 +40,7 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {
   play: async ({ canvas, args }) => {
     await expect(canvas.getByRole("table", { name: "Releases" })).toHaveTextContent("pending-upgrade");
-    await expect(canvas.getByLabelText("Values")).toHaveTextContent("size: 5Gi");
+    await expect(canvas.getByRole("tabpanel", { name: "Values" })).toHaveTextContent("size: 5Gi");
     await userEvent.click(canvas.getByRole("button", { name: "traefik" }));
     await expect(args.onSelect).toHaveBeenCalledWith(RELEASES[1]);
     await userEvent.click(canvas.getByRole("button", { name: "Upgrade" }));
