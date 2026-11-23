@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev storybook test it e2e eso argo-cd promql vendor-update lint fmt fmt-check licences ci dev-image cluster cert-manager cluster-delete bench bench-check release-linux release-windows
+.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint fmt fmt-check licences ci dev-image cluster cert-manager cluster-delete bench bench-check release-linux release-windows
 
 ifneq ($(OS),Windows_NT)
 export UID := $(shell id -u)
@@ -29,7 +29,11 @@ help: ## List the targets
 
 dev: ## Run the desktop app on the host with hot reload
 	$(INSTALL)
-	$(PNPM) tauri dev
+	$(PNPM) tauri dev --config src-tauri/tauri.dev.conf.json
+
+icons: dev-image ## Render the app icons, and their dev variant, from the SVG masters in src-tauri/icons/source
+	@mkdir -p node_modules
+	$(RUN) sh -c '$(INSTALL) && scripts/icons.sh'
 
 storybook: dev-image ## Run Storybook on http://localhost:6006
 	@mkdir -p node_modules

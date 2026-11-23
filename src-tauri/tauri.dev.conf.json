@@ -1,0 +1,5 @@
+{
+  "bundle": {
+    "icon": ["icons/dev/32x32.png", "icons/dev/icon.icns", "icons/dev/icon.ico"]
+  }
+}
