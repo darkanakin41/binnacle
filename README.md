@@ -2,6 +2,8 @@
 
 A fast desktop IDE for Kubernetes, built with Tauri, Rust and React.
 
+To install a release on Windows or Linux, see [docs/user/install.md](docs/user/install.md).
+
 ## Run
 
 Prerequisites on the host: the [Tauri prerequisites](https://tauri.app/start/prerequisites/) (Rust toolchain and system webview libraries), Node.js 24 with Corepack, and Docker. `make cluster`, `make it`, `make e2e` and `make ci` also need [k3d](https://k3d.io).
