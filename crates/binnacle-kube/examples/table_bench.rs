@@ -2,8 +2,8 @@
 //! KUBECONFIG=<file> cargo run --release --example table_bench -- <collection-path> [--watch-until-idle <seconds> | --grouped]
 //! Lists the collection as Table pages (includeObject=Metadata, or Object for pods, as the app reads their limits), then
 //! optionally watches it, and prints one JSON object with the time to the first rows and to all rows, and the CPU time
-//! and allocations per watch event. A watched pod list then also takes metrics refreshes, as its CPU and Memory columns
-//! do, and reports their CPU time and allocations per pod.
+//! and allocations per watch event, without the batch updates, which it reports per batch. A watched pod list then also
+//! takes metrics refreshes, as its CPU and Memory columns do, and reports their CPU time and allocations per pod.
 //! Rows go through the app's store, and each page and each batch of watch events ends with the update the webview
 //! would get. `--grouped` lists pods as the pod list does by owner, with the completed ones hidden.
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -185,6 +185,8 @@ async fn main() -> anyhow::Result<()> {
             )
         };
         let (before, mut after) = (snapshot(), snapshot());
+        // The batch updates are counted apart: a slower host makes more of them for the same events.
+        let mut flushed = (Duration::ZERO, 0u64, 0u64);
         // The first event waits for the rollout to start; later ones end the watch once it has been quiet.
         let mut wait = Duration::from_secs(120);
         while let Ok(event) = tokio::time::timeout(wait, events.try_next()).await {
@@ -199,20 +201,31 @@ async fn main() -> anyhow::Result<()> {
             if now >= batch_end {
                 batches += 1;
                 batch_end = now + BATCH;
+                let start = snapshot();
                 // What the app sends on the view's channel.
                 if let Some(update) = store.update(&mut sent) {
                     std::hint::black_box(serde_json::to_string(&update)?);
                 }
+                let end = snapshot();
+                flushed.0 += end.0 - start.0;
+                flushed.1 += end.1 - start.1;
+                flushed.2 += end.2 - start.2;
             }
             after = snapshot();
             wait = idle;
         }
         let per_event = |total: u64| total / events_seen.max(1);
+        let per_batch = |total: u64| total / batches.max(1);
         report["events"] = json!(events_seen);
         report["batches"] = json!(batches);
-        report["cpu_us_per_event"] = json!(per_event((after.0 - before.0).as_micros() as u64));
-        report["allocs_per_event"] = json!(per_event(after.1 - before.1));
-        report["alloc_bytes_per_event"] = json!(per_event(after.2 - before.2));
+        report["cpu_us_per_event"] = json!(per_event(
+            (after.0 - before.0 - flushed.0).as_micros() as u64
+        ));
+        report["allocs_per_event"] = json!(per_event(after.1 - before.1 - flushed.1));
+        report["alloc_bytes_per_event"] = json!(per_event(after.2 - before.2 - flushed.2));
+        report["batch_cpu_us_per_batch"] = json!(per_batch(flushed.0.as_micros() as u64));
+        report["batch_allocs_per_batch"] = json!(per_batch(flushed.1));
+        report["batch_alloc_bytes_per_batch"] = json!(per_batch(flushed.2));
         if pods {
             metrics_refreshes(&mut store, &mut sent, &mut report)?;
         }
