@@ -13,6 +13,7 @@ use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 mod access;
+mod argocd;
 pub mod forward;
 mod helm;
 pub mod logs;
@@ -782,6 +783,10 @@ pub fn run() {
             promql::metrics_range,
             promql::cancel_metrics_range,
             promql::save_metrics_secret,
+            argocd::argocd_diff,
+            argocd::argocd_history,
+            argocd::argocd_rollback,
+            argocd::save_argocd_token,
             built_in_provenance_rules,
             delete_resource,
             apply_resource,

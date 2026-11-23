@@ -108,8 +108,12 @@ pub async fn probe_metrics_packs(
 /// Keeps the token or password of the URL source of `context` in the OS keychain; an empty one removes it.
 #[tauri::command]
 pub fn save_metrics_secret(context: String, secret: String) -> Result<(), ConnectError> {
-    let entry = keychain(&context)?;
-    match secret.as_str() {
+    store(keychain(&context)?, &secret)
+}
+
+/// Keeps `secret` in the keychain `entry`; an empty one removes it.
+pub(crate) fn store(entry: keyring::Entry, secret: &str) -> Result<(), ConnectError> {
+    match secret {
         "" => match entry.delete_credential() {
             Err(keyring::Error::NoEntry) => Ok(()),
             deleted => Ok(deleted?),

@@ -162,18 +162,22 @@ cert-manager: cluster
 		sleep 2; \
 	done; echo 'the cert-manager webhook did not answer within 120 s' >&2; exit 1
 
-# Only the CRDs of Argo CD, from its stored official manifests at a release tag: the app reads
-# Applications through the Kubernetes API, and the tests write their status, which a running controller would overwrite.
-# Server-side, as the CRDs are too large for the last-applied annotation. Skipped once the CRDs carry this version.
+# Argo CD from its stored official manifest at a release tag, without Dex, notifications and the ApplicationSet
+# controller, which the tests need not. Its controller reconciles only the Applications in `argocd`, so the e2e
+# Applications elsewhere keep the status the fixtures write. e2e/fixtures/argo-cd.yaml goes first: the settings the
+# pods read at start, and the Helm chart repository the Applications deploy from. Server-side, as the CRDs are too
+# large for the last-applied annotation. The install is skipped once argocd-server runs this version.
 ARGO_CD_VERSION := v3.6.2
+ARGO_CD_SKIPPED := argocd-dex-server,argocd-notifications-controller,argocd-applicationset-controller
 argo-cd: cluster
-	docker exec k3d-$(CLUSTER)-server-0 kubectl get crd applications.argoproj.io -o jsonpath='{.metadata.annotations.binnacle\.dev/argo-cd}' 2>/dev/null \
-		| grep -qx '$(ARGO_CD_VERSION)' \
-	|| { docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply --server-side --force-conflicts -f - \
-		< $(VENDOR)/argo-cd-crds-$(ARGO_CD_VERSION).yaml >/dev/null \
-	&& docker exec k3d-$(CLUSTER)-server-0 kubectl annotate --overwrite crd applications.argoproj.io binnacle.dev/argo-cd=$(ARGO_CD_VERSION); }
-	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established \
-		crd/applications.argoproj.io crd/applicationsets.argoproj.io crd/appprojects.argoproj.io
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply --server-side --force-conflicts -f - < e2e/fixtures/argo-cd.yaml >/dev/null
+	docker exec k3d-$(CLUSTER)-server-0 kubectl -n argocd get deploy argocd-server -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null \
+		| grep -q ':$(ARGO_CD_VERSION)$$' \
+	|| docker exec -i k3d-$(CLUSTER)-server-0 kubectl -n argocd apply --server-side --force-conflicts \
+		-l 'app.kubernetes.io/name notin ($(ARGO_CD_SKIPPED))' -f - < $(VENDOR)/argo-cd-$(ARGO_CD_VERSION).yaml >/dev/null
+	for workload in deploy/argocd-redis deploy/argocd-repo-server deploy/argocd-server statefulset/argocd-application-controller deploy/e2e-charts; do \
+		docker exec k3d-$(CLUSTER)-server-0 kubectl -n argocd rollout status $$workload --timeout=300s || exit 1; \
+	done
 
 # k3s ships Traefik, so no manifest is stored: its CRDs come from a Helm job that may still run on a new cluster.
 traefik: cluster
@@ -207,8 +211,7 @@ vendor-update: ## Download the test manifests of the versions set in the Makefil
 	vendor kwok-stage-fast-$(KWOK_VERSION).yaml https://github.com/kubernetes-sigs/kwok/releases/download/$(KWOK_VERSION)/stage-fast.yaml; \
 	vendor external-secrets-$(ESO_VERSION).yaml https://github.com/external-secrets/external-secrets/releases/download/$(ESO_VERSION)/external-secrets.yaml; \
 	vendor cert-manager-$(CERT_MANAGER_VERSION).yaml https://github.com/cert-manager/cert-manager/releases/download/$(CERT_MANAGER_VERSION)/cert-manager.yaml; \
-	crds=https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGO_CD_VERSION)/manifests/crds; \
-	vendor argo-cd-crds-$(ARGO_CD_VERSION).yaml $$crds/application-crd.yaml $$crds/applicationset-crd.yaml $$crds/appproject-crd.yaml; \
+	vendor argo-cd-$(ARGO_CD_VERSION).yaml https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGO_CD_VERSION)/manifests/install.yaml; \
 	ksm=https://raw.githubusercontent.com/kubernetes/kube-state-metrics/$(KUBE_STATE_METRICS_VERSION)/examples/standard; \
 	vendor kube-state-metrics-$(KUBE_STATE_METRICS_VERSION).yaml $$ksm/service-account.yaml $$ksm/cluster-role.yaml \
 		$$ksm/cluster-role-binding.yaml $$ksm/deployment.yaml $$ksm/service.yaml

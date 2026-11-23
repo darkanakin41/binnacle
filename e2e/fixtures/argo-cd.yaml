@@ -1,0 +1,106 @@
+# What `make argo-cd` sets before it installs Argo CD: its settings, and a Helm chart repository its Applications deploy
+# from, so the tests need no Git server and no internet. argocd-server serves plain HTTP, which the tests reach through a
+# port-forward. The binnacle-viewer account may read but not roll back, as Argo CD's built-in readonly role allows.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argocd
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cmd-params-cm
+  namespace: argocd
+data:
+  server.insecure: "true"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cm
+  namespace: argocd
+data:
+  accounts.binnacle-viewer: apiKey
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-rbac-cm
+  namespace: argocd
+data:
+  policy.csv: g, binnacle-viewer, role:readonly
+---
+# The chart e2e-config in two versions, whose ConfigMap names its version: the sync history then holds two revisions.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: e2e-charts
+  namespace: argocd
+data:
+  Chart.yaml: |
+    apiVersion: v2
+    name: e2e-config
+    version: VERSION
+  configmap.yaml: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: e2e-config
+    data:
+      greeting: hello
+      release: "VERSION"
+  index.yaml: |
+    apiVersion: v1
+    entries:
+      e2e-config:
+        - { apiVersion: v2, name: e2e-config, version: 0.2.0, urls: [e2e-config-0.2.0.tgz] }
+        - { apiVersion: v2, name: e2e-config, version: 0.1.0, urls: [e2e-config-0.1.0.tgz] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-charts
+  namespace: argocd
+spec:
+  selector:
+    matchLabels: { app: e2e-charts }
+  template:
+    metadata:
+      labels: { app: e2e-charts }
+    spec:
+      containers:
+        - name: charts
+          image: busybox:1.37
+          command:
+            - sh
+            - -ec
+            - |
+              mkdir -p /tmp/www
+              for version in 0.1.0 0.2.0; do
+                chart=/tmp/$version/e2e-config
+                mkdir -p $chart/templates
+                sed "s/VERSION/$version/" /chart/Chart.yaml > $chart/Chart.yaml
+                sed "s/VERSION/$version/" /chart/configmap.yaml > $chart/templates/configmap.yaml
+                tar -czf /tmp/www/e2e-config-$version.tgz -C /tmp/$version e2e-config
+              done
+              cp /chart/index.yaml /tmp/www/
+              exec httpd -f -p 8080 -h /tmp/www
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /index.yaml, port: 8080 }
+          volumeMounts:
+            - { name: chart, mountPath: /chart }
+      volumes:
+        - name: chart
+          configMap: { name: e2e-charts }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e-charts
+  namespace: argocd
+spec:
+  selector: { app: e2e-charts }
+  ports:
+    - { port: 80, targetPort: 8080 }
