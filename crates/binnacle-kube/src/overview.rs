@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::ConnectError;
 use crate::health::{Status, evaluate};
+use crate::list_metrics::quantity;
 use crate::metrics::get;
 use crate::snapshot::{CHECKED, pages};
 use crate::store::{Column, nullable};
@@ -468,27 +469,6 @@ fn amount(usage: &Value) -> Option<Amount> {
     })
 }
 
-/// The number a Kubernetes quantity stands for, such as 0.25 for `250m`; None for one it cannot read.
-fn quantity(text: &str) -> Option<f64> {
-    let number = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-    let factor = match &text[number.len()..] {
-        "" => 1.0,
-        "n" => 1e-9,
-        "u" => 1e-6,
-        "m" => 1e-3,
-        "k" => 1e3,
-        "M" => 1e6,
-        "G" => 1e9,
-        "T" => 1e12,
-        "Ki" => 1024.0,
-        "Mi" => 1024f64.powi(2),
-        "Gi" => 1024f64.powi(3),
-        "Ti" => 1024f64.powi(4),
-        _ => return None,
-    };
-    Some(number.parse::<f64>().ok()? * factor)
-}
-
 #[derive(Deserialize)]
 #[serde(bound(deserialize = "T: Deserialize<'de> + Default"))]
 struct List<T> {
@@ -649,12 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_kubernetes_quantities() {
-        assert_eq!(quantity("250m"), Some(0.25));
-        assert_eq!(quantity("1520318n"), Some(0.001520318));
-        assert_eq!(quantity("128Mi"), Some(128.0 * MI));
-        assert_eq!(quantity("2"), Some(2.0));
-        assert_eq!(quantity("1Q"), None);
+    fn writes_bytes_as_the_frontend_does() {
         assert_eq!(bytes(540.0 * MI), "540Mi");
         assert_eq!(bytes(1.94 * 1024.0 * MI), "1.9Gi");
     }
