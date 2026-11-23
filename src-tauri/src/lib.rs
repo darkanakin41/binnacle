@@ -14,6 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 
 mod access;
 pub mod forward;
+mod helm;
 pub mod logs;
 mod promql;
 mod secrets;
@@ -795,6 +796,11 @@ pub fn run() {
             sync_application,
             cordon_node,
             drain_node,
+            helm::helm_releases,
+            helm::helm_values,
+            helm::helm_history,
+            helm::helm_upgrade,
+            helm::helm_rollback,
             save_theme,
             load_layouts,
             save_layouts,

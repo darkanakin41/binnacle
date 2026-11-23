@@ -1,0 +1,5 @@
+# The chart of the Helm tests: a ConfigMap only, so a release needs no image and is ready at once.
+apiVersion: v2
+name: binnacle-test
+version: 0.1.0
+appVersion: "1.0"
