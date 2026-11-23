@@ -1,0 +1,278 @@
+//! The path a request takes through the objects of a namespace: Deployment, ReplicaSet, Pod, Service, then the Ingress
+//! or Traefik IngressRoute that routes to it, from owner references and selectors.
+use futures::future::try_join_all;
+use kube::Client;
+use kube::api::{Api, ListParams};
+use kube::core::{ApiResource, DynamicObject, GroupVersionKind};
+use serde_json::Value;
+
+use crate::ConnectError;
+
+/// The kinds of the path as (group, version, kind, step), owners first; an Ingress and an IngressRoute share a step.
+const KINDS: [(&str, &str, &str, usize); 6] = [
+    ("apps", "v1", "Deployment", 0),
+    ("apps", "v1", "ReplicaSet", 1),
+    ("", "v1", "Pod", 2),
+    ("", "v1", "Service", 3),
+    ("networking.k8s.io", "v1", "Ingress", 4),
+    ("traefik.io", "v1alpha1", "IngressRoute", 4),
+];
+
+/// An object of the path, in the namespace of the object in the detail.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Node {
+    pub group: String,
+    pub kind: String,
+    pub name: String,
+}
+
+/// Whether `kind` of `group` is on the path, so its detail shows the relations.
+pub fn on_path(group: &str, kind: &str) -> bool {
+    KINDS.iter().any(|&(g, _, k, _)| g == group && k == kind)
+}
+
+/// The path through the object `name` of `kind` in `namespace`, one entry per step, owners first. Lists each kind of the
+/// path once in the namespace; a kind the cluster does not serve, such as IngressRoute without Traefik, or the user may
+/// not list, is left out.
+pub async fn read(
+    client: &Client,
+    namespace: &str,
+    group: &str,
+    kind: &str,
+    name: &str,
+) -> Result<Vec<Vec<Node>>, ConnectError> {
+    if !on_path(group, kind) {
+        return Ok(Vec::new());
+    }
+    let lists = KINDS.iter().map(|&(group, version, kind, _)| async move {
+        let resource = ApiResource::from_gvk(&GroupVersionKind::gvk(group, version, kind));
+        let api = Api::<DynamicObject>::namespaced_with(client.clone(), namespace, &resource);
+        match api.list(&ListParams::default()).await {
+            Err(kube::Error::Api(status)) if matches!(status.code, 403 | 404) => Ok(Vec::new()),
+            list => list?
+                .items
+                .into_iter()
+                .map(|object| {
+                    let mut object = serde_json::to_value(object)?;
+                    // The items of a list carry no kind.
+                    object["kind"] = kind.into();
+                    Ok(object)
+                })
+                .collect::<Result<Vec<_>, ConnectError>>(),
+        }
+    });
+    let objects: Vec<Value> = try_join_all(lists).await?.concat();
+    Ok(path(kind, name, &objects))
+}
+
+/// The path through the object `name` of `kind` among `objects`, each with its kind set: from it, owner references and
+/// selectors lead up to the Deployment and down to the Ingress, one step at a time. The steps are owners first, and
+/// only the object itself stands for its own step.
+pub fn path(kind: &str, name: &str, objects: &[Value]) -> Vec<Vec<Node>> {
+    let step = |object: &Value| {
+        KINDS
+            .iter()
+            .find(|&&(_, _, kind, _)| object["kind"] == kind)
+            .map(|&(_, _, _, step)| step)
+    };
+    let Some(focus) = objects
+        .iter()
+        .find(|object| object["kind"] == kind && object["metadata"]["name"] == name)
+    else {
+        return Vec::new();
+    };
+    let at = step(focus).unwrap_or_default();
+    let mut steps: Vec<Vec<&Value>> = vec![Vec::new(); 5];
+    steps[at].push(focus);
+    for upper in (0..at).rev() {
+        steps[upper] = objects
+            .iter()
+            .filter(|object| step(object) == Some(upper))
+            .filter(|object| steps[upper + 1].iter().any(|lower| leads_to(object, lower)))
+            .collect();
+    }
+    for lower in at + 1..steps.len() {
+        steps[lower] = objects
+            .iter()
+            .filter(|object| step(object) == Some(lower))
+            .filter(|object| steps[lower - 1].iter().any(|upper| leads_to(upper, object)))
+            .collect();
+    }
+    steps
+        .into_iter()
+        .filter(|objects| !objects.is_empty())
+        .map(|objects| objects.into_iter().map(node).collect())
+        .collect()
+}
+
+/// Whether `upper` leads to `lower` one step down the path: it owns it, selects it, or routes to it.
+fn leads_to(upper: &Value, lower: &Value) -> bool {
+    let name = &upper["metadata"]["name"];
+    match lower["kind"].as_str() {
+        Some("ReplicaSet" | "Pod") => items(&lower["metadata"]["ownerReferences"])
+            .any(|owner| owner["uid"] == upper["metadata"]["uid"]),
+        // A Service without a selector selects no pod.
+        Some("Service") => lower["spec"]["selector"]
+            .as_object()
+            .is_some_and(|selector| {
+                !selector.is_empty()
+                    && selector
+                        .iter()
+                        .all(|(key, value)| &upper["metadata"]["labels"][key] == value)
+            }),
+        Some("Ingress") => {
+            let spec = &lower["spec"];
+            std::iter::once(&spec["defaultBackend"])
+                .chain(
+                    items(&spec["rules"])
+                        .flat_map(|rule| items(&rule["http"]["paths"]))
+                        .map(|path| &path["backend"]),
+                )
+                .any(|backend| &backend["service"]["name"] == name)
+        }
+        Some("IngressRoute") => items(&lower["spec"]["routes"])
+            .flat_map(|route| items(&route["services"]))
+            .any(|service| {
+                &service["name"] == name
+                    && service["kind"].as_str().unwrap_or("Service") == "Service"
+                    && service["namespace"]
+                        .as_str()
+                        .is_none_or(|namespace| upper["metadata"]["namespace"] == namespace)
+            }),
+        _ => false,
+    }
+}
+
+fn items(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+fn node(object: &Value) -> Node {
+    let (group, _, kind, _) = KINDS
+        .iter()
+        .find(|&&(_, _, kind, _)| object["kind"] == kind)
+        .copied()
+        .unwrap_or_default();
+    Node {
+        group: group.into(),
+        kind: kind.into(),
+        name: object["metadata"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn owned(kind: &str, name: &str, owner: &str, labels: Value) -> Value {
+        json!({ "kind": kind, "metadata": {
+            "name": name, "namespace": "apps", "uid": name, "labels": labels,
+            "ownerReferences": [{ "uid": owner }],
+        } })
+    }
+
+    /// web and its old ReplicaSet, two pods, a Service and an Ingress to them, an IngressRoute to the Service, and
+    /// another app with its own pod and Service.
+    fn objects() -> Vec<Value> {
+        let web = json!({ "app": "web" });
+        vec![
+            owned("Deployment", "web", "", json!({})),
+            owned("ReplicaSet", "web-new", "web", json!({})),
+            owned("ReplicaSet", "web-old", "web", json!({})),
+            owned("Pod", "web-a", "web-new", web.clone()),
+            owned("Pod", "web-b", "web-new", web),
+            owned("Pod", "db-0", "db", json!({ "app": "db" })),
+            json!({ "kind": "Service", "metadata": { "name": "web", "namespace": "apps" }, "spec": { "selector": { "app": "web" } } }),
+            json!({ "kind": "Service", "metadata": { "name": "db", "namespace": "apps" }, "spec": { "selector": { "app": "db" } } }),
+            json!({ "kind": "Service", "metadata": { "name": "external", "namespace": "apps" }, "spec": {} }),
+            json!({ "kind": "Ingress", "metadata": { "name": "web" }, "spec": {
+                "rules": [{ "http": { "paths": [{ "backend": { "service": { "name": "web" } } }] } }],
+            } }),
+            json!({ "kind": "Ingress", "metadata": { "name": "fallback" }, "spec": {
+                "defaultBackend": { "service": { "name": "db" } },
+            } }),
+            json!({ "kind": "IngressRoute", "metadata": { "name": "web-route" }, "spec": {
+                "routes": [{ "services": [{ "name": "web" }, { "name": "web", "kind": "TraefikService" }] }],
+            } }),
+            json!({ "kind": "IngressRoute", "metadata": { "name": "elsewhere" }, "spec": {
+                "routes": [{ "services": [{ "name": "web", "namespace": "other" }] }],
+            } }),
+        ]
+    }
+
+    fn names(path: &[Vec<Node>]) -> Vec<Vec<String>> {
+        path.iter()
+            .map(|step| {
+                step.iter()
+                    .map(|node| format!("{}/{}", node.kind, node.name))
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn follows_a_deployment_down_to_its_ingresses() {
+        assert_eq!(
+            names(&path("Deployment", "web", &objects())),
+            [
+                vec!["Deployment/web"],
+                vec!["ReplicaSet/web-new", "ReplicaSet/web-old"],
+                vec!["Pod/web-a", "Pod/web-b"],
+                vec!["Service/web"],
+                vec!["Ingress/web", "IngressRoute/web-route"],
+            ]
+        );
+    }
+
+    #[test]
+    fn follows_a_service_up_to_its_deployment_and_down_to_its_ingresses() {
+        assert_eq!(
+            names(&path("Service", "web", &objects())),
+            [
+                vec!["Deployment/web"],
+                vec!["ReplicaSet/web-new"],
+                vec!["Pod/web-a", "Pod/web-b"],
+                vec!["Service/web"],
+                vec!["Ingress/web", "IngressRoute/web-route"],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pod_shows_only_itself_at_its_step() {
+        assert_eq!(names(&path("Pod", "web-a", &objects()))[2], ["Pod/web-a"]);
+        let path = path("Pod", "db-0", &objects());
+        // Its owner is not listed, as a StatefulSet is not on the path.
+        assert_eq!(
+            names(&path),
+            [
+                vec!["Pod/db-0"],
+                vec!["Service/db"],
+                vec!["Ingress/fallback"]
+            ]
+        );
+        assert_eq!(
+            path[2][0],
+            Node {
+                group: "networking.k8s.io".into(),
+                kind: "Ingress".into(),
+                name: "fallback".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_service_without_a_selector_or_an_unknown_object_has_no_path() {
+        assert_eq!(
+            names(&path("Service", "external", &objects())),
+            [vec!["Service/external"]]
+        );
+        assert!(path("Service", "gone", &objects()).is_empty());
+        assert!(!on_path("", "ConfigMap"));
+        assert!(on_path("traefik.io", "IngressRoute"));
+    }
+}

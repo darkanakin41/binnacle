@@ -57,7 +57,7 @@ it: dev-image cluster eso cert-manager argo-cd promql ## Run the Rust integratio
 # The app under test gets a kubeconfig with only the k3d cluster, so it never sees the host one. It reaches the API
 # through the Docker host gateway, a name the server certificate lacks, so TLS checks the name localhost instead.
 # The kubectl inside the k3d node installs the test CRD, the unhealthy and the crash-looping pods, the pod to delete,
-# the objects of the kind details, the logging pods, the deployment to edit, the pod to open shells in, the service to forward, an object as
+# the objects of the kind details, the logging pods, the deployment to edit, the pod to open shells in, the service to forward with its Ingress, an object as
 # Helm labels it, the Secret to reveal, the ESO chains, a Secret an ExternalSecret owns and the self-signed Certificate
 # to renew, the Argo CD Applications to list, with the cluster's own admin credentials.
 # The Job is created from the CronJob, so the CronJob owns it. The read-only user gets a kubeconfig of its own: the

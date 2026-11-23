@@ -16,6 +16,7 @@ import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
 import { ResourceMetrics } from "./ResourceMetrics";
+import { onPath, Relations } from "./Relations";
 import type { ShellTarget } from "./PodShell";
 import type { Edit } from "./components/organisms/YamlView/YamlView";
 import { secretTimeouts, type SecretAccess } from "./secrets";
@@ -271,6 +272,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
             <ResourceMetrics context={context} object={object} settings={settings} />
           )
         }
+        relations={onPath(group, kind) && <Relations resource={resource} onOpen={onOpen} />}
         edit={edit}
         secret={secret}
         actions={

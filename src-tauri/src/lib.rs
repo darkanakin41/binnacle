@@ -291,6 +291,20 @@ async fn resource_detail(
     binnacle_kube::detail::read(&client, &served, &namespace, &name, &rules).await
 }
 
+/// The path a request takes through the object `name`, for its Relations tab: one list of objects per step, owners first.
+#[tauri::command]
+async fn resource_relations(
+    watches: State<'_, WatchManager>,
+    context: String,
+    group: String,
+    kind: String,
+    namespace: String,
+    name: String,
+) -> Result<Vec<Vec<binnacle_kube::relations::Node>>, ConnectError> {
+    let client = watches.client(&context).await?;
+    binnacle_kube::relations::read(&client, &namespace, &group, &kind, &name).await
+}
+
 /// The current CPU and memory use of the node `name`, or of the pod `name` in `namespace` on `node`, for its Metrics
 /// tab, which asks again for each sample.
 #[tauri::command]
@@ -757,6 +771,7 @@ pub fn run() {
             access::can_i,
             search_resources,
             resource_detail,
+            resource_relations,
             resource_metrics,
             kubelet_eviction,
             cluster_overview,

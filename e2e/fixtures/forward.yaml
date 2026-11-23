@@ -1,4 +1,5 @@
-# The service the port-forward e2e test forwards; `make e2e` applies it. Its pod answers with a fixed body.
+# The service the port-forward e2e test forwards; `make e2e` applies it. Its pod answers with a fixed body. The
+# relations e2e test follows the path from its Ingress to its pods.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -38,3 +39,20 @@ spec:
   ports:
     - port: 80
       targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: e2e-forward
+  namespace: default
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: e2e-forward
+                port:
+                  number: 80

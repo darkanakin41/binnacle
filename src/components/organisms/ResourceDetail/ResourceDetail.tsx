@@ -53,6 +53,8 @@ type Props = {
   logs?: ReactNode;
   /** The panel of a Metrics tab, for a node, a pod or an HPA. */
   metrics?: ReactNode;
+  /** The panel of a Relations tab, for an object on the path a request takes. */
+  relations?: ReactNode;
   /** Lets the user edit the YAML; absent, it stays read-only. */
   edit?: Edit;
   /** Reads the values of a Secret on reveal or copy; absent, they stay masked. */
@@ -60,7 +62,7 @@ type Props = {
 };
 
 /** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its events. */
-export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs, metrics, edit, secret }: Props) {
+export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs, metrics, relations, edit, secret }: Props) {
   const [view, setView] = useState("overview");
   const object = detail?.object;
   // The list's health shows when the object reports no status of its own, such as an HPA at its maximum, or when it
@@ -96,7 +98,7 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
           {error}
         </p>
       )}
-      {detail && <Views detail={detail} label={`${kind} ${name}`} refs={refs} view={view} onView={setView} onOpen={onOpen} logs={logs} metrics={metrics} edit={edit} secret={secret} />}
+      {detail && <Views detail={detail} label={`${kind} ${name}`} refs={refs} view={view} onView={setView} onOpen={onOpen} logs={logs} metrics={metrics} relations={relations} edit={edit} secret={secret} />}
     </section>
   );
 }
@@ -110,12 +112,13 @@ type ViewsProps = {
   onOpen: (ref: Ref) => void;
   logs?: ReactNode;
   metrics?: ReactNode;
+  relations?: ReactNode;
   edit?: Edit;
   secret?: SecretAccess;
 };
 
 /** The views of a loaded object, one tab each: a new view is one more entry. */
-function Views({ detail, label, refs, view, onView, onOpen, logs, metrics, edit, secret }: ViewsProps) {
+function Views({ detail, label, refs, view, onView, onOpen, logs, metrics, relations, edit, secret }: ViewsProps) {
   const views = [
     { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} secret={secret} /> },
     ...(metrics ? [{ value: "metrics", label: "Metrics", panel: metrics }] : []),
@@ -146,6 +149,7 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, metrics, edit,
     },
     { value: "events", label: "Events", panel: <Events events={detail.events} /> },
     ...(logs ? [{ value: "logs", label: "Logs", panel: logs }] : []),
+    ...(relations ? [{ value: "relations", label: "Relations", panel: relations }] : []),
   ];
   return (
     <Tabs label="Views" tabs={views} value={view} onChange={onView}>

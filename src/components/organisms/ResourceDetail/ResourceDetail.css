@@ -43,6 +43,17 @@
   flex-wrap: wrap;
 }
 
+.chain .arr {
+  color: var(--fg3);
+  font-size: var(--t12);
+}
+
+/* The object of the detail, on the path of its Relations tab. */
+.link.here {
+  border-color: var(--accent);
+  background: var(--soft-accent);
+}
+
 .kv {
   display: grid;
   grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);
