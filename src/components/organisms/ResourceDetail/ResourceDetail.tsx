@@ -25,7 +25,8 @@ export type Child = { namespace: string; name: string; created: string; status: 
  * the pods of a Node, the jobs of a CronJob, the ExternalSecrets of a store, the requests of a Certificate or the
  * Certificates of an Issuer, `nextRun` when a CronJob runs next (RFC 3339), `upstream` the ExternalSecret of a Secret
  * and then its store, or the store of an ExternalSecret, and `certificate` the cert-manager Certificate that issues a
- * Secret. `argoApplication` is null unless Argo CD deployed the object and the user can read its Application.
+ * Secret. `argoApplication` is null unless Argo CD deployed the object and the user can read its Application. `routes`
+ * holds the hosts and paths of each route of a Traefik IngressRoute, null for a rule they do not read.
  */
 export type Detail = {
   object: KubeObject;
@@ -37,6 +38,7 @@ export type Detail = {
   argoApplication: ArgoApplication | null;
   upstream: KubeObject[];
   certificate: KubeObject | null;
+  routes: ({ hosts: string[]; paths: string[] } | null)[];
 };
 
 type Props = {

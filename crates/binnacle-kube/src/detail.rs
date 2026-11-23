@@ -10,7 +10,7 @@ use crate::provenance::{self, Confidence, Metadata, Provenance, Rule};
 use crate::secrets::{is_secret, masked};
 use crate::store::Column;
 use crate::watch::table_request;
-use crate::{ConnectError, Kind, argo, certmanager, eso, schedule};
+use crate::{ConnectError, Kind, argo, certmanager, eso, schedule, traefik};
 
 #[derive(Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +38,9 @@ pub struct Detail {
     /// The cert-manager Certificate that issues a Secret, as its annotation names it; None for other objects, or when
     /// it is gone or RBAC denies reading it.
     pub certificate: Option<Value>,
+    /// The hosts and paths of each route of a Traefik IngressRoute, in order, None for a rule they do not read; empty
+    /// for other objects.
+    pub routes: Vec<Option<traefik::Matched>>,
 }
 
 /// An Argo CD Application and its sync policy, which says whether Argo CD reverts a change made on the cluster.
@@ -226,6 +229,11 @@ pub async fn read(
         }
         _ => None,
     };
+    let routes = if traefik::is_ingress_route(&kind.resource) {
+        traefik::routes(&object)
+    } else {
+        Vec::new()
+    };
     Ok(Detail {
         object,
         health,
@@ -236,6 +244,7 @@ pub async fn read(
         argo_application,
         upstream,
         certificate,
+        routes,
     })
 }
 

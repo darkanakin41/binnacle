@@ -21,6 +21,7 @@ pub mod secrets;
 pub mod shell;
 pub mod snapshot;
 pub mod store;
+pub mod traefik;
 mod watch;
 
 pub use client::{ConnectError, ConnectionOverride, client};

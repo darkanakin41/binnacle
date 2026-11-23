@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint fmt fmt-check licences ci dev-image cluster cert-manager cluster-delete bench bench-check release-linux release-windows
+.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint fmt fmt-check licences ci dev-image cluster cert-manager traefik cluster-delete bench bench-check release-linux release-windows
 
 ifneq ($(OS),Windows_NT)
 export UID := $(shell id -u)
@@ -47,7 +47,7 @@ test: dev-image ## Run the Rust and frontend tests, and the Storybook interactio
 # The tests get a kubeconfig with only the k3d cluster, at 127.0.0.1: the API port k3d publishes on the Docker host,
 # local or docker-in-docker, where k3d may name another host. Add more with `#[ignore]` tests in crates/binnacle-kube/tests.
 # The kwok controller runs the fake pods of the log stream cap test, on a node the test adds.
-it: dev-image cluster eso cert-manager argo-cd promql ## Run the Rust integration tests against the k3d cluster
+it: dev-image cluster eso cert-manager argo-cd promql traefik ## Run the Rust integration tests against the k3d cluster
 	@mkdir -p $(dir $(IT_KUBECONFIG))
 	CLUSTER=$(CLUSTER) scripts/bench/run.sh kwok_controller
 	(umask 077 && k3d kubeconfig get $(CLUSTER) | sed 's#server: https://[^:]*:#server: https://127.0.0.1:#' > $(IT_KUBECONFIG))
@@ -174,6 +174,14 @@ argo-cd: cluster
 	&& docker exec k3d-$(CLUSTER)-server-0 kubectl annotate --overwrite crd applications.argoproj.io binnacle.dev/argo-cd=$(ARGO_CD_VERSION); }
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established \
 		crd/applications.argoproj.io crd/applicationsets.argoproj.io crd/appprojects.argoproj.io
+
+# k3s ships Traefik, so no manifest is stored: its CRDs come from a Helm job that may still run on a new cluster.
+traefik: cluster
+	for attempt in $$(seq 90); do \
+		docker exec k3d-$(CLUSTER)-server-0 kubectl get crd ingressroutes.traefik.io >/dev/null 2>&1 && break; \
+		sleep 2; \
+	done
+	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established crd/ingressroutes.traefik.io --timeout=60s
 
 # A Prometheus and a VictoriaMetrics single for the tests of the PromQL source detection, queries and query packs,
 # with the exporters they scrape. kube-state-metrics comes from its stored example manifest, moved to `monitoring`.

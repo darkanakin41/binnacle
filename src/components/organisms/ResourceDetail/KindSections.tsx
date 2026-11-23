@@ -52,12 +52,22 @@ type Application = {
   operation?: object;
 };
 
+type TraefikRef = { name: string; namespace?: string };
+type IngressRoute = {
+  metadata: { namespace?: string };
+  spec: {
+    entryPoints?: string[];
+    routes?: { match: string; middlewares?: TraefikRef[]; services?: (TraefikRef & { kind?: string; port?: number | string })[] }[];
+    tls?: { secretName?: string; certResolver?: string; options?: TraefikRef };
+  };
+};
+
 // The object is JSON as the API server sends it; each kind reads only the fields it shows.
 const as = <T,>(object: KubeObject) => object as unknown as T;
 
 /**
  * The sections the Overview of an HPA, a Node, a Job, a CronJob, a Secret, an External Secrets Operator kind, a
- * cert-manager Certificate or issuer, or an Argo CD Application shows before the generic ones; none for other kinds.
+ * cert-manager Certificate or issuer, an Argo CD Application or a Traefik IngressRoute shows before the generic ones; none for other kinds.
  */
 export function KindSections({ detail, onOpen, secret }: Props) {
   const { object } = detail;
@@ -96,6 +106,8 @@ export function KindSections({ detail, onOpen, secret }: Props) {
       );
     case "argoproj.io/Application":
       return <ApplicationSections application={as<Application>(object)} onOpen={onOpen} />;
+    case "traefik.io/IngressRoute":
+      return <IngressRouteSections ingressRoute={as<IngressRoute>(object)} routes={detail.routes} onOpen={onOpen} />;
     case "cert-manager.io/Issuer":
     case "cert-manager.io/ClusterIssuer":
       return (
@@ -505,6 +517,132 @@ function ApplicationSections({ application: { metadata, status, operation }, onO
         <p>Connect the Argo CD API to see what differs from Git, the sync history, and to roll back.</p>
         <p className="faint">Binnacle reads Applications through the Kubernetes API: it knows which resources are out of sync, not what Git wants them to be. The Argo CD API connection comes in a later version.</p>
       </Section>
+    </>
+  );
+}
+
+const TRAEFIK = "traefik.io";
+
+/** A link to the object a Traefik reference names; plain text for one of another provider, as `api@internal`. */
+function TraefikLink({ target, onOpen, label }: { target: Ref; onOpen: (ref: Ref) => void; label?: string }) {
+  const text = (
+    <>
+      <span className="k">{target.kind}</span> {target.name}
+      {label && <span className="faint"> {label}</span>}
+    </>
+  );
+  if (target.name.includes("@")) return <span>{text}</span>;
+  return (
+    <button type="button" className="link" onClick={() => onOpen(target)}>
+      {text}
+    </button>
+  );
+}
+
+/**
+ * Where an IngressRoute sends a request: per route, its rule, the hosts and paths read from it, its middlewares and its
+ * backend services, each a link; then its TLS. A rule the parser does not read shows raw only.
+ */
+function IngressRouteSections({ ingressRoute: { metadata, spec }, routes, onOpen }: { ingressRoute: IngressRoute; routes: Detail["routes"]; onOpen: (ref: Ref) => void }) {
+  const namespace = metadata.namespace ?? "";
+  const tls = spec.tls;
+  return (
+    <>
+      <Section title="Routes">
+        {(spec.routes ?? []).length === 0 && <p className="faint">None.</p>}
+        {spec.routes?.map((route, i) => {
+          const matched = routes[i];
+          return (
+            <dl key={i} className="kv">
+              <div className="kv-row">
+                <dt>Rule</dt>
+                <dd>
+                  <code>{route.match}</code>
+                </dd>
+              </div>
+              {matched && matched.hosts.length > 0 && (
+                <div className="kv-row">
+                  <dt>Hosts</dt>
+                  <dd>{matched.hosts.join(", ")}</dd>
+                </div>
+              )}
+              {matched && matched.paths.length > 0 && (
+                <div className="kv-row">
+                  <dt>Paths</dt>
+                  <dd>{matched.paths.join(", ")}</dd>
+                </div>
+              )}
+              {route.middlewares && route.middlewares.length > 0 && (
+                <div className="kv-row">
+                  <dt>Middlewares</dt>
+                  <dd className="chain">
+                    {route.middlewares.map((middleware) => (
+                      <TraefikLink key={`${middleware.namespace}/${middleware.name}`} target={{ group: TRAEFIK, kind: "Middleware", namespace: middleware.namespace ?? namespace, name: middleware.name }} onOpen={onOpen} />
+                    ))}
+                  </dd>
+                </div>
+              )}
+              <div className="kv-row">
+                <dt>Services</dt>
+                <dd className="chain">
+                  {route.services?.map((service) => {
+                    const kind = service.kind ?? "Service";
+                    const group = kind === "TraefikService" ? TRAEFIK : "";
+                    return (
+                      <TraefikLink
+                        key={`${kind}/${service.namespace}/${service.name}`}
+                        target={{ group, kind, namespace: service.namespace ?? namespace, name: service.name }} onOpen={onOpen}
+                        label={service.port === undefined ? undefined : `:${service.port}`}
+                      />
+                    );
+                  }) ?? <span className="faint">None</span>}
+                </dd>
+              </div>
+            </dl>
+          );
+        })}
+      </Section>
+      <Section title="TLS">
+        {tls ? (
+          <dl className="kv">
+            {tls.secretName && (
+              <div className="kv-row">
+                <dt>Secret</dt>
+                <dd className="chain">
+                  <TraefikLink target={{ group: "", kind: "Secret", namespace, name: tls.secretName }} onOpen={onOpen} />
+                </dd>
+              </div>
+            )}
+            {tls.certResolver && (
+              <div className="kv-row">
+                <dt>Resolver</dt>
+                <dd>{tls.certResolver}</dd>
+              </div>
+            )}
+            {tls.options && (
+              <div className="kv-row">
+                <dt>Options</dt>
+                <dd className="chain">
+                  <TraefikLink target={{ group: TRAEFIK, kind: "TLSOption", namespace: tls.options.namespace ?? namespace, name: tls.options.name }} onOpen={onOpen} />
+                </dd>
+              </div>
+            )}
+            {!tls.secretName && !tls.certResolver && (
+              <div className="kv-row">
+                <dt>Certificate</dt>
+                <dd>Traefik's default</dd>
+              </div>
+            )}
+          </dl>
+        ) : (
+          <p className="faint">None.</p>
+        )}
+      </Section>
+      {spec.entryPoints && (
+        <Section title="Entry points">
+          <p>{spec.entryPoints.join(", ")}</p>
+        </Section>
+      )}
     </>
   );
 }

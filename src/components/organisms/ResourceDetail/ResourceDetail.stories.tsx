@@ -8,7 +8,7 @@ import { ResourceDetail, type Detail } from "./ResourceDetail";
 // error states, and no hover of its own.
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const OK = { status: "ok", problem: false } as const;
-const EXTRA = { health: OK, children: [], nextRun: null, argoApplication: null, upstream: [], certificate: null, provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
+const EXTRA = { health: OK, children: [], nextRun: null, argoApplication: null, upstream: [], certificate: null, routes: [], provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
 
 const POD: Detail = {
   object: {
@@ -595,5 +595,53 @@ export const Application: Story = {
     await expect(outOfSync).toHaveTextContent("ConfigMap open-webui-env");
     await expect(outOfSync).not.toHaveTextContent("Deployment");
     await expect(canvas.getByRole("region", { name: "Diff, history and rollback" })).toHaveTextContent("Connect the Argo CD API");
+  },
+};
+
+/**
+ * A Traefik IngressRoute: per route, its rule with the hosts and paths read from it, its middlewares and backend
+ * services as links; a rule the parser does not read shows raw only. Then its TLS and entry points.
+ */
+export const IngressRoute: Story = {
+  args: {
+    kind: "IngressRoute",
+    name: "open-webui",
+    detail: {
+      object: {
+        apiVersion: "traefik.io/v1alpha1",
+        kind: "IngressRoute",
+        metadata: { name: "open-webui", namespace: "apps", uid: "r1", creationTimestamp: ago(40 * 1440) },
+        spec: {
+          entryPoints: ["websecure"],
+          routes: [
+            {
+              match: "Host(`chat.home.arpa`) && PathPrefix(`/api`)",
+              middlewares: [{ name: "strip-api" }, { name: "auth", namespace: "traefik" }],
+              services: [{ name: "open-webui", port: 8080 }],
+            },
+            { match: "Host(`chat.home.arpa`) && Header(`X-Debug`, `1`)", services: [{ name: "api@internal", kind: "TraefikService" }] },
+          ],
+          tls: { secretName: "open-webui-tls" },
+        },
+      } as Detail["object"],
+      ...EXTRA,
+      routes: [{ hosts: ["chat.home.arpa"], paths: ["/api*"] }, null],
+      events: [],
+    },
+  },
+  play: async ({ canvas, args }) => {
+    const routes = canvas.getByRole("region", { name: "Routes" });
+    await expect(routes).toHaveTextContent("Hostschat.home.arpa");
+    await expect(routes).toHaveTextContent("Paths/api*");
+    await expect(routes).toHaveTextContent("RuleHost(`chat.home.arpa`) && Header(`X-Debug`, `1`)");
+    await expect(routes).toHaveTextContent("TraefikService api@internal");
+    await expect(canvas.queryByRole("button", { name: "TraefikService api@internal" })).toBeNull();
+    await userEvent.click(canvas.getByRole("button", { name: "Service open-webui :8080" }));
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "", kind: "Service", namespace: "apps", name: "open-webui" });
+    await userEvent.click(canvas.getByRole("button", { name: "Middleware auth" }));
+    await expect(args.onOpen).toHaveBeenLastCalledWith({ group: "traefik.io", kind: "Middleware", namespace: "traefik", name: "auth" });
+    await userEvent.click(canvas.getByRole("button", { name: "Secret open-webui-tls" }));
+    await expect(args.onOpen).toHaveBeenLastCalledWith({ group: "", kind: "Secret", namespace: "apps", name: "open-webui-tls" });
+    await expect(canvas.getByRole("region", { name: "Entry points" })).toHaveTextContent("websecure");
   },
 };

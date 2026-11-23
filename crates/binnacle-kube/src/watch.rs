@@ -256,6 +256,8 @@ impl WatchManager {
                 Some(crate::certmanager::add_validity)
             } else if crate::argo::is_application(resource) {
                 Some(crate::argo::set_columns)
+            } else if crate::traefik::is_ingress_route(resource) {
+                Some(crate::traefik::add_routing)
             } else if resource.group.is_empty() && matches!(resource.kind.as_str(), "Pod" | "Node")
             {
                 Some(crate::list_metrics::keep_limits)
