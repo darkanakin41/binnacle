@@ -156,7 +156,11 @@ impl Helm {
         }
         if let Some(Impersonation { user, groups }) = &self.impersonation {
             helm.arg(format!("--kube-as-user={user}"));
-            helm.args(groups.iter().map(|group| format!("--kube-as-group={group}")));
+            helm.args(
+                groups
+                    .iter()
+                    .map(|group| format!("--kube-as-group={group}")),
+            );
         }
         if let Some(proxy) = &self.overrides.proxy_url {
             helm.env("HTTPS_PROXY", proxy).env("HTTP_PROXY", proxy);

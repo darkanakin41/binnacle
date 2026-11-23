@@ -123,7 +123,8 @@ pub async fn client_as(
     }
     if let Some(Impersonation { user, groups }) = impersonation {
         config.auth_info.impersonate = Some(user.clone());
-        config.auth_info.impersonate_groups = Some(groups.clone()).filter(|groups| !groups.is_empty());
+        config.auth_info.impersonate_groups =
+            Some(groups.clone()).filter(|groups| !groups.is_empty());
     }
     // A desktop app has no terminal for the plugin; a non-interactive plugin also gets its stderr captured, which is
     // what the user reads when the login has expired.

@@ -14,8 +14,8 @@ use kube::{Client, Error};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 
-use crate::store::event_last_seen;
 use crate::identity::{Identity, review};
+use crate::store::event_last_seen;
 use crate::{ConnectError, ConnectionOverride, Impersonation, client_as};
 
 const ACCEPT_TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1,application/json";
@@ -772,12 +772,18 @@ users:
 
     #[tokio::test]
     async fn counts_the_watches_of_one_context_with_their_rows_and_outages() {
-        let manager = WatchManager::new(Kubeconfig::default(), HashMap::new(), WatchSettings::default());
+        let manager = WatchManager::new(
+            Kubeconfig::default(),
+            HashMap::new(),
+            WatchSettings::default(),
+        );
         let watch = |context: &str, kind: &str, uids: &[&str], down: bool| {
             let mut rows = Rows::default();
             rows.upsert(&mut json!({ "rows": uids.iter().map(|uid| json!({ "object": { "metadata": { "uid": uid } } })).collect::<Vec<_>>() }));
             rows.outage = down.then(|| Outage {
-                error: ConnectError::Failed { message: "refused".into() },
+                error: ConnectError::Failed {
+                    message: "refused".into(),
+                },
                 attempt: 1,
                 since: 0,
                 retry_at: 0,
@@ -801,7 +807,11 @@ users:
 
         assert_eq!(
             manager.counts("lab"),
-            WatchCounts { watches: 2, objects: 4, down: 1 }
+            WatchCounts {
+                watches: 2,
+                objects: 4,
+                down: 1
+            }
         );
         assert_eq!(manager.counts("none"), WatchCounts::default());
     }

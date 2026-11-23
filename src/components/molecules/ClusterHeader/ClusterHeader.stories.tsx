@@ -22,7 +22,7 @@ export const Default: Story = {
 export const NoVersion: Story = {
   args: { distribution: undefined, version: undefined },
   play: async ({ canvasElement }) => {
-    await expect(canvasElement.querySelector(".cluster-header")).toHaveTextContent(/^Cluster homelab $/);
+    await expect(canvasElement.querySelector(".cluster-header")).toHaveTextContent(/^Cluster homelab$/);
   },
 };
 

@@ -1,7 +1,7 @@
 //! The Helm releases of a context, through the `helm` binary set in Settings > Clusters > Helm.
+use binnacle_kube::helm::{Helm, Release, Revision};
 use binnacle_kube::{ConnectError, WatchManager};
 use tauri::Manager;
-use binnacle_kube::helm::{Helm, Release, Revision};
 
 /// The helm of `context`: its binary from `clusters.json`, else `helm` on the PATH, with the kubeconfig files and the
 /// connection overrides and the impersonation the app uses.

@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use binnacle_kube::identity::Identity;
 use binnacle_kube::provenance::Rule;
 use binnacle_kube::snapshot::{Probe, Snapshot};
-use binnacle_kube::identity::Identity;
 use binnacle_kube::{
     ClusterEntry, ConnectError, ConnectionOverride, Impersonation, Kubeconfig, WatchCounts,
     WatchManager, cluster_entries, kubeconfig_sources, merged,

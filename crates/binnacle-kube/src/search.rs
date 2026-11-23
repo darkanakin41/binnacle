@@ -10,7 +10,11 @@ use crate::{ConnectError, Kind, access};
 pub async fn namespaces(client: &Client) -> Result<Vec<String>, ConnectError> {
     let api: Api<DynamicObject> = Api::all_with(
         client.clone(),
-        &kube::core::ApiResource::from_gvk(&kube::core::GroupVersionKind::gvk("", "v1", "Namespace")),
+        &kube::core::ApiResource::from_gvk(&kube::core::GroupVersionKind::gvk(
+            "",
+            "v1",
+            "Namespace",
+        )),
     );
     let mut names: Vec<String> = api
         .list_metadata(&ListParams::default())

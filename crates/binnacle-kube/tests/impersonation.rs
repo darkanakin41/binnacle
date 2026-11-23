@@ -132,7 +132,10 @@ async fn an_impersonated_service_account_is_refused_the_secrets_it_may_not_list(
         )
         .await
         .unwrap();
-    assert_eq!((identity.user.as_str(), identity.impersonated), (user.as_str(), true));
+    assert_eq!(
+        (identity.user.as_str(), identity.impersonated),
+        (user.as_str(), true)
+    );
     assert!(
         identity
             .groups
@@ -180,7 +183,13 @@ async fn a_refused_impersonation_keeps_the_context_identity() {
         .status
         .unwrap()
         .token;
-    let user = kubeconfig.contexts[0].context.as_ref().unwrap().user.clone().unwrap();
+    let user = kubeconfig.contexts[0]
+        .context
+        .as_ref()
+        .unwrap()
+        .user
+        .clone()
+        .unwrap();
     kubeconfig
         .auth_infos
         .iter_mut()
