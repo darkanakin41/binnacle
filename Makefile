@@ -56,8 +56,8 @@ it: dev-image cluster eso cert-manager argo-cd promql ## Run the Rust integratio
 
 # The app under test gets a kubeconfig with only the k3d cluster, so it never sees the host one. It reaches the API
 # through the Docker host gateway, a name the server certificate lacks, so TLS checks the name localhost instead.
-# The kubectl inside the k3d node installs the test CRD, the unhealthy pod, the pod to delete, the objects of the kind
-# details, the logging pods, the deployment to edit, the pod to open shells in, the service to forward, an object as
+# The kubectl inside the k3d node installs the test CRD, the unhealthy and the crash-looping pods, the pod to delete,
+# the objects of the kind details, the logging pods, the deployment to edit, the pod to open shells in, the service to forward, an object as
 # Helm labels it, the Secret to reveal, the ESO chains, a Secret an ExternalSecret owns and the self-signed Certificate
 # to renew, the Argo CD Applications to list, with the cluster's own admin credentials.
 # The Job is created from the CronJob, so the CronJob owns it. The read-only user gets a kubeconfig of its own: the
@@ -71,6 +71,7 @@ e2e: dev-image cluster eso cert-manager argo-cd promql ## Run the end-to-end tes
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established crd/widgets.e2e.binnacle.dev
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/unhealthy-pod.yaml
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for=jsonpath='{.status.containerStatuses[0].state.waiting.reason}'=InvalidImageName pod/e2e-unhealthy
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/crashloop-pod.yaml
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/delete-pod.yaml
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/kind-details.yaml
 	docker exec k3d-$(CLUSTER)-server-0 kubectl create job e2e-cron-manual --from=cronjob/e2e-cron --dry-run=client -o yaml \

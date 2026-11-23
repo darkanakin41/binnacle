@@ -1,0 +1,13 @@
+# A pod whose container exits at once, so the kubelet restarts it with a back-off, for the overview e2e test; `make e2e`
+# creates it.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-crashloop
+  namespace: default
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: main
+      image: busybox:1.37
+      command: ["sh", "-c", "echo starting; exit 1"]

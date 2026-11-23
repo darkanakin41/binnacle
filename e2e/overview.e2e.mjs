@@ -1,0 +1,64 @@
+// Not named *.test.mjs, so Vitest leaves it to `make e2e`.
+// `make e2e` creates the pod e2e/fixtures/crashloop-pod.yaml describes, whose container exits at once.
+import { after, before, test } from "node:test";
+import { By, until } from "selenium-webdriver";
+import { startApp, stopApp } from "./support/app.mjs";
+
+let driver;
+
+before(async () => {
+  driver = await startApp();
+});
+
+after(async () => {
+  // A failed test skips its own cleanup; the next files expect Home, and a failed reset must still stop the app.
+  try {
+    await resetLayout();
+  } finally {
+    await stopApp(driver);
+  }
+});
+
+const NAV = '//nav[@aria-label="Resources"]';
+const ATTENTION = 'ul[aria-label="Needs attention"]';
+
+async function resetLayout() {
+  await driver.findElement(By.css('button[popovertarget="ws-layouts"]')).click();
+  await driver.findElement(By.xpath('//button[normalize-space()="Reset to default"]')).click();
+  await driver.wait(async () => (await driver.findElements(By.css(".dv-groupview"))).length === 1, 10_000, "one pane after the reset");
+}
+
+test("a crash-looping pod appears in the attention list and opens from it", async () => {
+  const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 10_000);
+  await connect.click();
+  await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
+  await resetLayout();
+  const head = await driver.wait(until.elementLocated(By.xpath(`${NAV}//button[@aria-expanded][span[@class="tl" and .="Cluster"]]`)), 30_000);
+  if ((await head.getAttribute("aria-expanded")) === "false") await head.click();
+  const item = await driver.wait(until.elementLocated(By.xpath(`${NAV}//button[.//span[@class="tl" and .="Overview"]]`)), 10_000);
+  await driver.executeScript("arguments[0].scrollIntoView({block: 'center'})", item);
+  await item.click();
+
+  // The pod may be between two runs when the overview reads it; Refresh reads it again until it shows the back-off.
+  const crashLooping = () =>
+    driver.executeScript(`
+      return [...document.querySelectorAll('${ATTENTION} > li')].some((row) =>
+        row.textContent.includes('Pod CrashLoopBackOff') && row.textContent.includes('default / e2e-crashloop'))`);
+  await driver.wait(until.elementLocated(By.css(ATTENTION)), 60_000);
+  await driver.wait(
+    async () => {
+      if (await crashLooping()) return true;
+      const refresh = await driver.findElements(By.xpath('//div[contains(@class, "overview")]//button[.="Refresh" and not(@disabled)]'));
+      if (refresh.length > 0) await refresh[0].click();
+      await driver.sleep(2_000);
+      return false;
+    },
+    120_000,
+    "the crash-looping pod is in the attention list",
+  );
+
+  const open = await driver.findElement(By.css(`${ATTENTION} button[aria-label="Open Pod e2e-crashloop"]`));
+  await driver.executeScript("arguments[0].scrollIntoView({block: 'center'})", open);
+  await open.click();
+  await driver.wait(until.elementLocated(By.css('section.detail[aria-label="Pod e2e-crashloop"]')), 30_000);
+});
