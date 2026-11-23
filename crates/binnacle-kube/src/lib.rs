@@ -10,6 +10,7 @@ pub mod health;
 pub mod list_metrics;
 pub mod logs;
 pub mod metrics;
+pub mod overview;
 pub mod packs;
 pub mod promql;
 pub mod provenance;

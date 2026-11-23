@@ -11,7 +11,7 @@ use crate::store::Table;
 use crate::watch::table_request;
 
 /// The kinds Home and the sidebar badges check, by sidebar id (`<API group>/<Kind>`), with their list path.
-const CHECKED: [(&str, &str); 7] = [
+pub(crate) const CHECKED: [(&str, &str); 7] = [
     ("/Pod", "/api/v1/pods"),
     ("/Node", "/api/v1/nodes"),
     ("/PersistentVolumeClaim", "/api/v1/persistentvolumeclaims"),
@@ -146,22 +146,7 @@ async fn problems_of(
     path: &str,
 ) -> Result<Option<Problems>, ConnectError> {
     let (mut unhealthy, mut limits) = (Vec::new(), 0);
-    let mut next = String::new();
-    loop {
-        // A Certificate's expiry is in its status, which only its object holds.
-        let certificates = kind == "Certificate";
-        let include = if certificates { "Object" } else { "None" };
-        let uri = format!("{path}?limit={PAGE_SIZE}&includeObject={include}&continue={next}");
-        let mut page: Value = match client.request(table_request(&uri)).await {
-            Err(kube::Error::Api(status)) if status.is_not_found() || status.is_forbidden() => {
-                return Ok(None);
-            }
-            page => page?,
-        };
-        if certificates {
-            crate::certmanager::add_validity(&mut page);
-        }
-        let page: Table = serde_json::from_value(page)?;
+    pages(client, kind, path, "None", |page| {
         for health in page.health(kind) {
             if health.problem {
                 unhealthy.push(health.status);
@@ -169,12 +154,42 @@ async fn problems_of(
                 limits += 1;
             }
         }
+    })
+    .await?;
+    Ok(badge(&unhealthy, limits))
+}
+
+/// Gives each page of the `kind` Table at `path` in every namespace to `each`, with its object as `include` says;
+/// nothing when the cluster does not serve the kind or the user may not list it.
+pub(crate) async fn pages(
+    client: &Client,
+    kind: &str,
+    path: &str,
+    include: &str,
+    mut each: impl FnMut(&Table),
+) -> Result<(), ConnectError> {
+    let mut next = String::new();
+    loop {
+        // A Certificate's expiry is in its status, which only its object holds.
+        let certificates = kind == "Certificate";
+        let include = if certificates { "Object" } else { include };
+        let uri = format!("{path}?limit={PAGE_SIZE}&includeObject={include}&continue={next}");
+        let mut page: Value = match client.request(table_request(&uri)).await {
+            Err(kube::Error::Api(status)) if status.is_not_found() || status.is_forbidden() => {
+                return Ok(());
+            }
+            page => page?,
+        };
+        if certificates {
+            crate::certmanager::add_validity(&mut page);
+        }
+        let page: Table = serde_json::from_value(page)?;
+        each(&page);
         next = page.metadata.next;
         if next.is_empty() {
-            break;
+            return Ok(());
         }
     }
-    Ok(badge(&unhealthy, limits))
 }
 
 fn badge(unhealthy: &[Status], limits: u64) -> Option<Problems> {

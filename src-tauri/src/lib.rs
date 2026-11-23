@@ -321,6 +321,16 @@ async fn kubelet_eviction(
     binnacle_kube::metrics::eviction(&client, &node).await
 }
 
+/// What is broken in the cluster right now, its use against capacity and the heaviest namespaces and workloads.
+#[tauri::command]
+async fn cluster_overview(
+    watches: State<'_, WatchManager>,
+    context: String,
+) -> Result<binnacle_kube::overview::Overview, ConnectError> {
+    let client = watches.client(&context).await?;
+    binnacle_kube::overview::overview(&client).await
+}
+
 /// The built-in provenance rules, in the order they run after the custom ones, for Settings > Clusters.
 #[tauri::command]
 fn built_in_provenance_rules() -> Vec<Rule> {
@@ -749,6 +759,7 @@ pub fn run() {
             resource_detail,
             resource_metrics,
             kubelet_eviction,
+            cluster_overview,
             promql::detect_metrics,
             promql::test_metrics_query,
             promql::probe_metrics_packs,

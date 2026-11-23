@@ -1,0 +1,795 @@
+//! The cluster overview, health first: what is broken right now, with its cause and the next step, then the use
+//! against capacity, the nodes and the heaviest namespaces and workloads. The use comes from the metrics API; without
+//! it the overview still lists the unhealthy objects, the node pressure and the requests.
+use std::collections::BTreeMap;
+
+use kube::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::ConnectError;
+use crate::health::{Status, evaluate};
+use crate::metrics::get;
+use crate::snapshot::{CHECKED, pages};
+use crate::store::{Column, nullable};
+
+/// Memory use at which a container or a node is close to its limit.
+const NEAR: f64 = 0.9;
+/// How many namespaces and workloads the heaviest lists keep.
+const HEAVIEST: usize = 5;
+const PAGE_SIZE: u32 = 500;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+    /// The unhealthy objects and the metric warnings, the worst first.
+    pub concerns: Vec<Concern>,
+    /// The objects of the checked kinds that are healthy.
+    pub healthy: u64,
+    /// Whether the metrics API answered; without it no `used` is set and the heaviest lists are empty.
+    pub metrics: bool,
+    pub cpu: Capacity,
+    pub memory: Capacity,
+    pub nodes: Vec<NodeUse>,
+    pub namespaces: Vec<Heavy>,
+    pub workloads: Vec<Heavy>,
+}
+
+/// Something that needs attention: what is wrong, on which object, why, and what to do next.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Concern {
+    pub status: Status,
+    pub title: String,
+    pub group: String,
+    pub kind: String,
+    /// Empty for a cluster-scoped object.
+    pub namespace: String,
+    pub name: String,
+    pub cause: String,
+    pub next: String,
+    /// A warning read from the use, not from the object's status.
+    pub from_metrics: bool,
+}
+
+/// CPU in cores, memory in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct Capacity {
+    pub used: Option<f64>,
+    pub requested: f64,
+    pub allocatable: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeUse {
+    pub name: String,
+    pub control_plane: bool,
+    pub ready: bool,
+    pub cpu: Capacity,
+    pub memory: Capacity,
+}
+
+/// A namespace or a workload, such as `deploy/web`, with its use: CPU in cores, memory in bytes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Heavy {
+    pub name: String,
+    pub cpu: f64,
+    pub memory: f64,
+}
+
+pub async fn overview(client: &Client) -> Result<Overview, ConnectError> {
+    let (mut concerns, mut healthy) = (Vec::new(), 0);
+    for (id, path) in CHECKED {
+        let (group, kind) = id.rsplit_once('/').unwrap_or(("", id));
+        pages(client, kind, path, "Metadata", |page| {
+            for (namespace, name, cells) in page.rows() {
+                let health = evaluate(kind, page.columns(), cells);
+                if !health.problem {
+                    healthy += 1;
+                    continue;
+                }
+                let reason = reason(page.columns(), cells);
+                concerns.push(Concern {
+                    status: health.status,
+                    title: format!("{kind} {reason}"),
+                    group: group.into(),
+                    kind: kind.into(),
+                    namespace: namespace.into(),
+                    name: name.into(),
+                    cause: cause(page.columns(), cells),
+                    next: next_step(kind, &reason).into(),
+                    from_metrics: false,
+                });
+            }
+        })
+        .await?;
+    }
+    let nodes: Vec<NodeItem> = list(client, "/api/v1/nodes").await?;
+    let pods: Vec<PodItem> = list(
+        client,
+        "/api/v1/pods?fieldSelector=status.phase!%3DSucceeded,status.phase!%3DFailed",
+    )
+    .await?;
+    let node_metrics = served(get(client, "/apis/metrics.k8s.io/v1beta1/nodes").await)?;
+    let pod_metrics = served(get(client, "/apis/metrics.k8s.io/v1beta1/pods").await)?;
+    let mut overview = summarize(&nodes, &pods, node_metrics.as_ref(), pod_metrics.as_ref());
+    concerns.append(&mut overview.concerns);
+    // Stable, so each kind keeps the order of its list within a status.
+    concerns.sort_by_key(|concern| std::cmp::Reverse(concern.status));
+    overview.concerns = concerns;
+    overview.healthy = healthy;
+    Ok(overview)
+}
+
+/// The metrics API list, or None when the cluster does not serve it or the user may not read it.
+fn served(list: Result<Value, kube::Error>) -> Result<Option<Value>, ConnectError> {
+    match list {
+        Err(kube::Error::Api(status))
+            if status.is_not_found() || status.is_forbidden() || status.code == 503 =>
+        {
+            Ok(None)
+        }
+        list => Ok(Some(list?)),
+    }
+}
+
+/// Every item of a list, a page at a time, keeping only the fields `T` reads.
+async fn list<T: for<'de> Deserialize<'de> + Default>(
+    client: &Client,
+    path: &str,
+) -> Result<Vec<T>, ConnectError> {
+    let separator = if path.contains('?') { '&' } else { '?' };
+    let (mut items, mut next) = (Vec::new(), String::new());
+    loop {
+        let page = get(
+            client,
+            &format!("{path}{separator}limit={PAGE_SIZE}&continue={next}"),
+        )
+        .await?;
+        let page: List<T> = serde_json::from_value(page)?;
+        items.extend(page.items);
+        next = page.metadata.next;
+        if next.is_empty() {
+            return Ok(items);
+        }
+    }
+}
+
+/// The use, the capacity and the metric warnings from the nodes, the pods and the metrics API lists, when served.
+fn summarize(
+    nodes: &[NodeItem],
+    pods: &[PodItem],
+    node_metrics: Option<&Value>,
+    pod_metrics: Option<&Value>,
+) -> Overview {
+    let mut concerns = Vec::new();
+    let node_use: BTreeMap<&str, Amount> = node_metrics
+        .and_then(|list| list["items"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|item| Some((item["metadata"]["name"].as_str()?, amount(&item["usage"])?)))
+        .collect();
+    // By namespace, pod and container.
+    let container_use: BTreeMap<(&str, &str, &str), Amount> = pod_metrics
+        .and_then(|list| list["items"].as_array())
+        .into_iter()
+        .flatten()
+        .flat_map(|item| {
+            let (namespace, pod) = (&item["metadata"]["namespace"], &item["metadata"]["name"]);
+            item["containers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(move |container| {
+                    let key = (
+                        namespace.as_str()?,
+                        pod.as_str()?,
+                        container["name"].as_str()?,
+                    );
+                    Some((key, amount(&container["usage"])?))
+                })
+        })
+        .collect();
+
+    let mut requested: BTreeMap<&str, Amount> = BTreeMap::new();
+    let (mut namespaces, mut workloads) = (BTreeMap::new(), BTreeMap::new());
+    for pod in pods {
+        let meta = &pod.metadata;
+        let mut used = Amount::default();
+        for container in &pod.spec.containers {
+            let resources = &container.resources;
+            if !pod.spec.node_name.is_empty() {
+                let sum = requested.entry(&pod.spec.node_name).or_default();
+                sum.cpu += resources.requests.cpu();
+                sum.memory += resources.requests.memory();
+            }
+            let Some(use_) = container_use.get(&(&*meta.namespace, &*meta.name, &*container.name))
+            else {
+                continue;
+            };
+            used.cpu += use_.cpu;
+            used.memory += use_.memory;
+            let limit = resources.limits.memory();
+            if limit > 0.0 && use_.memory >= NEAR * limit {
+                concerns.push(Concern {
+                    status: Status::Pending,
+                    title: "Close to its memory limit".into(),
+                    group: String::new(),
+                    kind: "Pod".into(),
+                    namespace: meta.namespace.clone(),
+                    name: meta.name.clone(),
+                    cause: format!(
+                        "Container {} uses {} of its {} limit ({}%).",
+                        container.name,
+                        bytes(use_.memory),
+                        bytes(limit),
+                        percent(use_.memory, limit)
+                    ),
+                    next: "Raise its memory limit, or find what keeps growing: at the limit it is OOM killed.".into(),
+                    from_metrics: true,
+                });
+            }
+        }
+        for (heavy, name) in [
+            (&mut namespaces, meta.namespace.clone()),
+            (
+                &mut workloads,
+                format!("{}/{}", meta.namespace, workload(meta)),
+            ),
+        ] {
+            let sum: &mut Amount = heavy.entry(name).or_default();
+            sum.cpu += used.cpu;
+            sum.memory += used.memory;
+        }
+    }
+
+    let mut node_list = Vec::new();
+    for node in nodes {
+        let name = node.metadata.name.as_str();
+        let allocatable = &node.status.allocatable;
+        let used = node_use.get(name);
+        let asked = requested.get(name).copied().unwrap_or_default();
+        let condition = |kind: &str| node.status.conditions.iter().find(|c| c.kind == kind);
+        for (kind, what) in [
+            ("MemoryPressure", "memory"),
+            ("DiskPressure", "disk"),
+            ("PIDPressure", "PID"),
+        ] {
+            if let Some(pressure) = condition(kind).filter(|c| c.status == "True") {
+                concerns.push(node_concern(
+                    name,
+                    Status::Failing,
+                    format!("Node under {what} pressure"),
+                    pressure.message.clone(),
+                    "The kubelet evicts pods to recover: move or stop the heaviest pods on it.",
+                    false,
+                ));
+            }
+        }
+        let memory = allocatable.memory();
+        if let Some(used) = used.filter(|used| memory > 0.0 && used.memory >= NEAR * memory)
+            && condition("MemoryPressure").is_none_or(|c| c.status != "True")
+        {
+            concerns.push(node_concern(
+                name,
+                Status::Pending,
+                "Node close to memory pressure".into(),
+                format!(
+                    "{}% of its {} allocatable memory used, {} left.",
+                    percent(used.memory, memory),
+                    bytes(memory),
+                    bytes((memory - used.memory).max(0.0))
+                ),
+                "Move pods off it or give it more memory before the kubelet evicts pods.",
+                true,
+            ));
+        }
+        node_list.push(NodeUse {
+            name: name.into(),
+            control_plane: node.metadata.labels.keys().any(|label| {
+                label == "node-role.kubernetes.io/control-plane"
+                    || label == "node-role.kubernetes.io/master"
+            }),
+            ready: condition("Ready").is_some_and(|c| c.status == "True"),
+            cpu: Capacity {
+                used: used.map(|used| used.cpu),
+                requested: asked.cpu,
+                allocatable: allocatable.cpu(),
+            },
+            memory: Capacity {
+                used: used.map(|used| used.memory),
+                requested: asked.memory,
+                allocatable: memory,
+            },
+        });
+    }
+
+    let metrics = node_metrics.is_some();
+    let total = |pick: fn(&NodeUse) -> &Capacity| Capacity {
+        used: metrics.then(|| node_list.iter().filter_map(|node| pick(node).used).sum()),
+        requested: node_list.iter().map(|node| pick(node).requested).sum(),
+        allocatable: node_list.iter().map(|node| pick(node).allocatable).sum(),
+    };
+    let heaviest = |all: BTreeMap<String, Amount>| -> Vec<Heavy> {
+        if pod_metrics.is_none() {
+            return Vec::new();
+        }
+        let mut all: Vec<Heavy> = all
+            .into_iter()
+            .map(|(name, sum)| Heavy {
+                name,
+                cpu: sum.cpu,
+                memory: sum.memory,
+            })
+            .collect();
+        all.sort_by(|a, b| b.memory.total_cmp(&a.memory));
+        all.truncate(HEAVIEST);
+        all
+    };
+    Overview {
+        concerns,
+        healthy: 0,
+        metrics,
+        cpu: total(|node| &node.cpu),
+        memory: total(|node| &node.memory),
+        namespaces: heaviest(namespaces),
+        workloads: heaviest(workloads),
+        nodes: node_list,
+    }
+}
+
+fn node_concern(
+    name: &str,
+    status: Status,
+    title: String,
+    cause: String,
+    next: &str,
+    from_metrics: bool,
+) -> Concern {
+    Concern {
+        status,
+        title,
+        group: String::new(),
+        kind: "Node".into(),
+        namespace: String::new(),
+        name: name.into(),
+        cause,
+        next: next.into(),
+        from_metrics,
+    }
+}
+
+/// What a row says is wrong: its Status (or Argo CD Health Status) cell, else its Ready condition.
+fn reason(columns: &[Column], cells: &[Value]) -> String {
+    let text = |name: &str| cell(columns, cells, name);
+    text("Status")
+        .or_else(|| text("Health Status"))
+        .map(|status| status.split(',').next().unwrap_or_default().to_owned())
+        .or_else(|| {
+            text("Ready").map(|ready| {
+                if ready == "False" {
+                    "not ready".into()
+                } else {
+                    format!("ready {ready}")
+                }
+            })
+        })
+        .unwrap_or_else(|| "unhealthy".into())
+}
+
+/// The other cells that tell why, such as `Ready 0/1, Restarts 4 (20s ago), Age 6m`.
+fn cause(columns: &[Column], cells: &[Value]) -> String {
+    ["Ready", "Restarts", "Sync Status", "Completions", "Age"]
+        .into_iter()
+        .filter_map(|name| Some(format!("{name} {}", cell(columns, cells, name)?)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn cell(columns: &[Column], cells: &[Value], name: &str) -> Option<String> {
+    let index = columns
+        .iter()
+        .position(|column| column.name == name && column.priority == 0)?;
+    match cells.get(index)? {
+        Value::String(text) if !text.is_empty() => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+/// What to do first about an unhealthy object, from the reason its status gives.
+fn next_step(kind: &str, reason: &str) -> &'static str {
+    match (kind, reason) {
+        ("Pod", "CrashLoopBackOff" | "Error" | "OOMKilled") => {
+            "Open it and read the logs of the last run, then its events."
+        }
+        ("Pod", "ImagePullBackOff" | "ErrImagePull" | "InvalidImageName") => {
+            "Check the image name and tag, and the pull secret of the pod."
+        }
+        (_, "Pending") => "Open it and read its events to see what it waits for.",
+        ("Node", _) => "Check the kubelet and the network of the node.",
+        ("Application", _) => {
+            "Open it and read which resources Argo CD reports as degraded or missing."
+        }
+        ("Certificate", _) => {
+            "Open it and read the status of its CertificateRequest and challenges."
+        }
+        _ => "Open it and read its conditions and events.",
+    }
+}
+
+/// The workload a pod belongs to, such as `deploy/web` for a pod of a ReplicaSet with a pod template hash.
+fn workload(meta: &Meta) -> String {
+    let Some(owner) = meta.owner_references.iter().find(|owner| owner.controller) else {
+        return format!("pod/{}", meta.name);
+    };
+    let hash = meta
+        .labels
+        .get("pod-template-hash")
+        .map(|hash| format!("-{hash}"));
+    match owner.kind.as_str() {
+        "ReplicaSet" => match hash.and_then(|hash| owner.name.strip_suffix(&hash)) {
+            Some(deployment) => format!("deploy/{deployment}"),
+            None => format!("rs/{}", owner.name),
+        },
+        "StatefulSet" => format!("sts/{}", owner.name),
+        "DaemonSet" => format!("ds/{}", owner.name),
+        "Job" => format!("job/{}", owner.name),
+        kind => format!("{}/{}", kind.to_lowercase(), owner.name),
+    }
+}
+
+fn percent(part: f64, whole: f64) -> u64 {
+    (part / whole * 100.0).round() as u64
+}
+
+/// Bytes as src/metrics.ts formatMemory writes them, such as `540Mi` or `1.9Gi`.
+fn bytes(value: f64) -> String {
+    let (unit, size) = [("Gi", 30), ("Mi", 20), ("Ki", 10)]
+        .into_iter()
+        .map(|(unit, shift)| (unit, (1u64 << shift) as f64))
+        .find(|(_, size)| value >= *size)
+        .unwrap_or(("", 1.0));
+    let scaled = (value / size * 10.0).round() / 10.0;
+    format!("{scaled}{unit}")
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Amount {
+    cpu: f64,
+    memory: f64,
+}
+
+fn amount(usage: &Value) -> Option<Amount> {
+    Some(Amount {
+        cpu: quantity(usage["cpu"].as_str()?)?,
+        memory: quantity(usage["memory"].as_str()?)?,
+    })
+}
+
+/// The number a Kubernetes quantity stands for, such as 0.25 for `250m`; None for one it cannot read.
+fn quantity(text: &str) -> Option<f64> {
+    let number = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let factor = match &text[number.len()..] {
+        "" => 1.0,
+        "n" => 1e-9,
+        "u" => 1e-6,
+        "m" => 1e-3,
+        "k" => 1e3,
+        "M" => 1e6,
+        "G" => 1e9,
+        "T" => 1e12,
+        "Ki" => 1024.0,
+        "Mi" => 1024f64.powi(2),
+        "Gi" => 1024f64.powi(3),
+        "Ti" => 1024f64.powi(4),
+        _ => return None,
+    };
+    Some(number.parse::<f64>().ok()? * factor)
+}
+
+#[derive(Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de> + Default"))]
+struct List<T> {
+    #[serde(default)]
+    metadata: ListMeta,
+    #[serde(default, deserialize_with = "nullable")]
+    items: Vec<T>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ListMeta {
+    #[serde(rename = "continue")]
+    next: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Meta {
+    namespace: String,
+    name: String,
+    #[serde(deserialize_with = "nullable")]
+    labels: BTreeMap<String, String>,
+    #[serde(deserialize_with = "nullable")]
+    owner_references: Vec<Owner>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Owner {
+    kind: String,
+    name: String,
+    controller: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PodItem {
+    metadata: Meta,
+    spec: PodSpec,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct PodSpec {
+    node_name: String,
+    #[serde(deserialize_with = "nullable")]
+    containers: Vec<Container>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Container {
+    name: String,
+    resources: Resources,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Resources {
+    requests: Quantities,
+    limits: Quantities,
+}
+
+/// The CPU and memory of a requests, limits or allocatable map; 0 for one that is not set.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Quantities {
+    cpu: Option<String>,
+    memory: Option<String>,
+}
+
+impl Quantities {
+    fn cpu(&self) -> f64 {
+        self.cpu.as_deref().and_then(quantity).unwrap_or_default()
+    }
+
+    fn memory(&self) -> f64 {
+        self.memory
+            .as_deref()
+            .and_then(quantity)
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct NodeItem {
+    metadata: Meta,
+    status: NodeStatus,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct NodeStatus {
+    allocatable: Quantities,
+    #[serde(deserialize_with = "nullable")]
+    conditions: Vec<Condition>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Condition {
+    #[serde(rename = "type")]
+    kind: String,
+    status: String,
+    message: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const MI: f64 = 1024.0 * 1024.0;
+
+    fn node(name: &str, conditions: Value) -> NodeItem {
+        serde_json::from_value(json!({
+            "metadata": { "name": name, "labels": { "node-role.kubernetes.io/control-plane": "true" } },
+            "status": { "allocatable": { "cpu": "4", "memory": "1000Mi", "pods": "110" }, "conditions": conditions },
+        }))
+        .unwrap()
+    }
+
+    fn pod(namespace: &str, name: &str, owner: Value, containers: Value) -> PodItem {
+        serde_json::from_value(json!({
+            "metadata": { "namespace": namespace, "name": name, "labels": { "pod-template-hash": "7d9f" }, "ownerReferences": owner },
+            "spec": { "nodeName": "n1", "containers": containers },
+        }))
+        .unwrap()
+    }
+
+    fn pods() -> Vec<PodItem> {
+        vec![
+            pod(
+                "apps",
+                "web-7d9f-x",
+                json!([{ "kind": "ReplicaSet", "name": "web-7d9f", "controller": true }]),
+                json!([{ "name": "web", "resources": { "requests": { "cpu": "250m", "memory": "100Mi" }, "limits": { "memory": "200Mi" } } }]),
+            ),
+            pod(
+                "db",
+                "pg-0",
+                json!([{ "kind": "StatefulSet", "name": "pg", "controller": true }]),
+                json!([{ "name": "pg", "resources": { "requests": { "cpu": "1", "memory": "500Mi" } } }]),
+            ),
+        ]
+    }
+
+    fn metrics() -> (Value, Value) {
+        (
+            json!({ "items": [{ "metadata": { "name": "n1" }, "usage": { "cpu": "1500m", "memory": "950Mi" } }] }),
+            json!({ "items": [
+                { "metadata": { "namespace": "apps", "name": "web-7d9f-x" }, "containers": [{ "name": "web", "usage": { "cpu": "100m", "memory": "190Mi" } }] },
+                { "metadata": { "namespace": "db", "name": "pg-0" }, "containers": [{ "name": "pg", "usage": { "cpu": "1200m", "memory": "400Mi" } }] },
+            ] }),
+        )
+    }
+
+    #[test]
+    fn reads_kubernetes_quantities() {
+        assert_eq!(quantity("250m"), Some(0.25));
+        assert_eq!(quantity("1520318n"), Some(0.001520318));
+        assert_eq!(quantity("128Mi"), Some(128.0 * MI));
+        assert_eq!(quantity("2"), Some(2.0));
+        assert_eq!(quantity("1Q"), None);
+        assert_eq!(bytes(540.0 * MI), "540Mi");
+        assert_eq!(bytes(1.94 * 1024.0 * MI), "1.9Gi");
+    }
+
+    #[test]
+    fn compares_use_and_requests_to_the_allocatable() {
+        let (nodes, pods) = (metrics().0, metrics().1);
+        let overview = summarize(
+            &[node("n1", json!([{ "type": "Ready", "status": "True" }]))],
+            &self::pods(),
+            Some(&nodes),
+            Some(&pods),
+        );
+        assert!(overview.metrics);
+        assert_eq!(
+            overview.cpu,
+            Capacity {
+                used: Some(1.5),
+                requested: 1.25,
+                allocatable: 4.0
+            }
+        );
+        assert_eq!(overview.memory.requested, 600.0 * MI);
+        let node = &overview.nodes[0];
+        assert!(node.ready && node.control_plane);
+        assert_eq!(node.memory.used, Some(950.0 * MI));
+    }
+
+    #[test]
+    fn ranks_namespaces_and_workloads_by_memory() {
+        let (nodes, pods) = (metrics().0, metrics().1);
+        let overview = summarize(&[], &self::pods(), Some(&nodes), Some(&pods));
+        let names = |heavy: &[Heavy]| {
+            heavy
+                .iter()
+                .map(|heavy| heavy.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&overview.namespaces), ["db", "apps"]);
+        assert_eq!(names(&overview.workloads), ["db/sts/pg", "apps/deploy/web"]);
+        assert_eq!(overview.workloads[1].cpu, 0.1);
+    }
+
+    #[test]
+    fn warns_of_a_container_near_its_memory_limit_and_a_node_near_pressure() {
+        let (nodes, pods) = (metrics().0, metrics().1);
+        let overview = summarize(
+            &[node("n1", json!([]))],
+            &self::pods(),
+            Some(&nodes),
+            Some(&pods),
+        );
+        let titles: Vec<_> = overview
+            .concerns
+            .iter()
+            .map(|concern| (concern.title.as_str(), concern.name.as_str()))
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                ("Close to its memory limit", "web-7d9f-x"),
+                ("Node close to memory pressure", "n1")
+            ]
+        );
+        assert_eq!(
+            overview.concerns[0].cause,
+            "Container web uses 190Mi of its 200Mi limit (95%)."
+        );
+        assert_eq!(
+            overview.concerns[1].cause,
+            "95% of its 1000Mi allocatable memory used, 50Mi left."
+        );
+        assert!(overview.concerns.iter().all(|concern| concern.from_metrics));
+    }
+
+    #[test]
+    fn without_metrics_keeps_the_requests_and_the_node_pressure() {
+        let pressure = json!([{ "type": "MemoryPressure", "status": "True", "message": "kubelet has insufficient memory available" }]);
+        let overview = summarize(&[node("n1", pressure)], &pods(), None, None);
+        assert!(!overview.metrics);
+        assert_eq!(overview.memory.used, None);
+        assert_eq!(overview.memory.requested, 600.0 * MI);
+        assert!(overview.namespaces.is_empty() && overview.workloads.is_empty());
+        let concern = &overview.concerns[0];
+        assert_eq!(
+            (concern.title.as_str(), concern.status, concern.from_metrics),
+            ("Node under memory pressure", Status::Failing, false)
+        );
+    }
+
+    #[test]
+    fn names_the_workload_of_a_pod() {
+        let meta = |owner: Value, hash: &str| -> Meta {
+            serde_json::from_value(json!({ "name": "p", "labels": { "pod-template-hash": hash }, "ownerReferences": owner })).unwrap()
+        };
+        let owner =
+            |kind: &str, name: &str| json!([{ "kind": kind, "name": name, "controller": true }]);
+        assert_eq!(
+            workload(&meta(owner("ReplicaSet", "web-5c6b"), "5c6b")),
+            "deploy/web"
+        );
+        assert_eq!(
+            workload(&meta(owner("ReplicaSet", "web-5c6b"), "other")),
+            "rs/web-5c6b"
+        );
+        assert_eq!(workload(&meta(owner("DaemonSet", "agent"), "")), "ds/agent");
+        assert_eq!(workload(&meta(json!([]), "")), "pod/p");
+    }
+
+    #[test]
+    fn a_crash_looping_pod_reads_its_reason_cause_and_next_step() {
+        let columns: Vec<Column> = serde_json::from_value(json!([
+            { "name": "Name", "type": "string" },
+            { "name": "Ready", "type": "string" },
+            { "name": "Status", "type": "string" },
+            { "name": "Restarts", "type": "string" },
+            { "name": "Age", "type": "string" },
+        ]))
+        .unwrap();
+        let cells = [
+            json!("crash"),
+            json!("0/1"),
+            json!("CrashLoopBackOff"),
+            json!("4 (20s ago)"),
+            json!("3m"),
+        ];
+        let reason = reason(&columns, &cells);
+        assert_eq!(reason, "CrashLoopBackOff");
+        assert_eq!(
+            cause(&columns, &cells),
+            "Ready 0/1, Restarts 4 (20s ago), Age 3m"
+        );
+        assert_eq!(
+            next_step("Pod", &reason),
+            "Open it and read the logs of the last run, then its events."
+        );
+    }
+}

@@ -338,6 +338,18 @@ impl Table {
             .iter()
             .map(move |row| evaluate(kind, &self.column_definitions, &row.cells))
     }
+
+    pub fn columns(&self) -> &[Column] {
+        &self.column_definitions
+    }
+
+    /// The namespace, name and cells of each row; the names are empty for rows listed with `includeObject=None`.
+    pub fn rows(&self) -> impl Iterator<Item = (&str, &str, &[Value])> {
+        self.rows.iter().map(|row| {
+            let meta = &row.object.metadata;
+            (meta.namespace.as_str(), meta.name.as_str(), &row.cells[..])
+        })
+    }
 }
 
 impl TableStore {
