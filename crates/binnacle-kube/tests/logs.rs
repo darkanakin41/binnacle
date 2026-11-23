@@ -217,7 +217,21 @@ async fn follows_new_lines_until_the_view_closes() {
             ..Default::default()
         },
     );
-    wait_until(Duration::from_secs(120), "10 lines", async || {
+    // A busy node may take minutes to pull the image and start the container; once it runs, the stream retries within
+    // its longest delay, 30 s.
+    let pods = Api::<Pod>::namespaced(client.clone(), &namespace);
+    wait_until(Duration::from_secs(300), "the container runs", async || {
+        let pod = pods.get("counter").await.unwrap();
+        let statuses = pod.status.and_then(|status| status.container_statuses);
+        statuses.is_some_and(|statuses| {
+            statuses[0]
+                .state
+                .as_ref()
+                .is_some_and(|state| state.running.is_some())
+        })
+    })
+    .await;
+    wait_until(Duration::from_secs(60), "10 lines", async || {
         streams.store.lock().unwrap().window(None, 100, "").total >= 10
     })
     .await;
