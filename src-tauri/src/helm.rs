@@ -1,9 +1,10 @@
 //! The Helm releases of a context, through the `helm` binary set in Settings > Clusters > Helm.
-use binnacle_kube::ConnectError;
+use binnacle_kube::{ConnectError, WatchManager};
+use tauri::Manager;
 use binnacle_kube::helm::{Helm, Release, Revision};
 
 /// The helm of `context`: its binary from `clusters.json`, else `helm` on the PATH, with the kubeconfig files and the
-/// connection overrides the app uses.
+/// connection overrides and the impersonation the app uses.
 fn helm(app: &tauri::AppHandle, context: &str) -> Result<Helm, ConnectError> {
     let failed = |message| ConnectError::Failed { message };
     let settings = crate::load_config(app, crate::CLUSTERS_FILE).map_err(failed)?;
@@ -13,6 +14,7 @@ fn helm(app: &tauri::AppHandle, context: &str) -> Result<Helm, ConnectError> {
         kubeconfig: binnacle_kube::helm::kubeconfig_env(&added),
         context: context.to_string(),
         overrides: crate::connection_override(app, context)?,
+        impersonation: app.state::<WatchManager>().impersonation(context),
     })
 }
 

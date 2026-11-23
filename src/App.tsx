@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button } from "./components/atoms/Button/Button";
 import { ClusterSidebar } from "./ClusterSidebar";
 import { SettingsView } from "./Settings";
-import { displayName, environmentOf, readOnlyWhileDown, type AllClusterSettings, type ClusterSettings, type SavedForward } from "./clusters";
+import { allowedNamespaces, displayName, environmentOf, readOnlyWhileDown, type AllClusterSettings, type ClusterSettings, type SavedForward } from "./clusters";
 import type { Outage } from "./table";
 import { useHome } from "./useHome";
 import { KindList } from "./KindList";
@@ -12,6 +12,10 @@ import { Workspace, type SavedLayouts } from "./components/organisms/Workspace/W
 import { KeyboardMap } from "./components/organisms/KeyboardMap/KeyboardMap";
 import { StatusBar } from "./components/organisms/StatusBar/StatusBar";
 import { ClusterTabs } from "./components/organisms/ClusterTabs/ClusterTabs";
+import { ContextBar, type ClusterStatus } from "./components/organisms/ContextBar/ContextBar";
+import { ClusterHeader } from "./components/molecules/ClusterHeader/ClusterHeader";
+import { NamespacePicker } from "./components/molecules/NamespacePicker/NamespacePicker";
+import { IdentityPicker, type Identity, type Impersonation } from "./components/molecules/IdentityPicker/IdentityPicker";
 import { ANYWHERE, editable, KEYMAP, PALETTE_HINTS, REGION_HINTS } from "./keyboard/keys";
 import { useFocusRegions } from "./keyboard/useFocusRegions";
 import { Palette, type Command, type Resource } from "./Palette";
@@ -51,6 +55,53 @@ export default function App() {
   // shortcut: only an open kind list detects an outage, and the last list to report wins; track it per context in Rust if an object view alone must turn read-only.
   const [outages, setOutages] = useState<Record<string, Outage | undefined>>({});
   const reportOutage = useCallback((context: string, outage?: Outage) => setOutages((all) => ({ ...all, [context]: outage })), []);
+  // Per context, for this run only: the namespace picked in the context bar (null for all), who the context acts as,
+  // and how many times its identity changed, which remounts its views so they ask again as the new identity.
+  const [picked, setPicked] = useState<Record<string, string | null>>({});
+  const [identities, setIdentities] = useState<Record<string, Identity>>({});
+  const [epochs, setEpochs] = useState<Record<string, number>>({});
+  const [namespaces, setNamespaces] = useState<Record<string, { names: string[]; error?: string }>>({});
+  const [status, setStatus] = useState<ClusterStatus | { error: string }>();
+  const [layoutSlot, setLayoutSlot] = useState<HTMLElement | null>(null);
+  const namespaceOf = (context: string) => {
+    const chosen = picked[context];
+    return chosen === undefined ? clusterSettings?.[context]?.namespace : (chosen ?? undefined);
+  };
+  // A view of a context, remounted when the identity of the context changes.
+  const asIdentity = (context: string, view: ReactNode) => <Fragment key={epochs[context] ?? 0}>{view}</Fragment>;
+
+  useEffect(() => {
+    if (!connected) return;
+    let current = true;
+    const ask = () =>
+      invoke<ClusterStatus>("cluster_status", { context: connected }).then(
+        (next) => current && setStatus(next),
+        (error: ConnectError) => current && setStatus({ error: error.message }),
+      );
+    setStatus(undefined);
+    ask();
+    const every = setInterval(ask, 3000);
+    invoke<Identity>("cluster_identity", { context: connected }).then(
+      (identity) => current && setIdentities((all) => (all[connected] ? all : { ...all, [connected]: identity })),
+      () => {},
+    );
+    return () => {
+      current = false;
+      clearInterval(every);
+    };
+  }, [connected]);
+
+  const listNamespaces = (context: string) =>
+    invoke<string[]>("list_namespaces", { context }).then(
+      (names) => setNamespaces((all) => ({ ...all, [context]: { names } })),
+      (error: ConnectError) => setNamespaces((all) => ({ ...all, [context]: { names: all[context]?.names ?? [], error: error.message } })),
+    );
+
+  const impersonate = (context: string, impersonation: Impersonation | null) =>
+    invoke<Identity>("impersonate", { context, impersonation }).then((identity) => {
+      setIdentities((all) => ({ ...all, [context]: identity }));
+      setEpochs((all) => ({ ...all, [context]: (all[context] ?? 0) + 1 }));
+    });
 
   useEffect(() => followSystem(theme), [theme]);
 
@@ -138,14 +189,39 @@ export default function App() {
   return (
     <div className={`app env-frame ${connected ? environmentOf(connected, clusterSettings?.[connected]) : "none"}`}>
       {contexts.length > 0 && <ClusterTabs contexts={contexts} settings={clusterSettings} current={connected} onSelect={setConnected} />}
+      {connected && (
+        <ContextBar
+          namespace={
+            <NamespacePicker
+              namespace={namespaceOf(connected)}
+              namespaces={allowedNamespaces(namespaces[connected]?.names ?? [], clusterSettings?.[connected]?.safety?.namespaces)}
+              all={!clusterSettings?.[connected]?.safety?.namespaces?.allow?.length}
+              error={namespaces[connected]?.error}
+              onOpen={() => listNamespaces(connected)}
+              onChange={(namespace) => setPicked((all) => ({ ...all, [connected]: namespace ?? null }))}
+            />
+          }
+          identity={<IdentityPicker identity={identities[connected]} onImpersonate={(impersonation) => impersonate(connected, impersonation)} />}
+          layout={<span ref={setLayoutSlot} className="ctx-layout" />}
+          status={status}
+        />
+      )}
       <div className="app-body">
         {connected && (
-          <ClusterSidebar
-            key={connected}
-            context={connected}
-            settings={clusterSettings?.[connected]}
-            onOpen={(kind) => setShow({ view: `kind:${kind.id}`, title: kind.label })}
-          />
+          <div className="cluster-side">
+            <ClusterHeader
+              name={displayName(connected, clusterSettings?.[connected])}
+              distribution={home.clusters.find(({ context }) => context === connected)?.snapshot?.distribution}
+              version={home.clusters.find(({ context }) => context === connected)?.snapshot?.version}
+            />
+            <ClusterSidebar
+              key={`${connected} ${epochs[connected] ?? 0}`}
+              context={connected}
+              settings={clusterSettings?.[connected]}
+              namespace={namespaceOf(connected)}
+              onOpen={(kind) => setShow({ view: `kind:${kind.id}`, title: kind.label })}
+            />
+          </div>
         )}
         <main>
           <Button size="sm" className="settings-toggle" onClick={() => setSettings(!settings)}>
@@ -184,11 +260,13 @@ export default function App() {
                     },
                   }}
                   show={show}
+                  pickerIn={connected ? layoutSlot : undefined}
                   // A kind's list, `kind:<API group>/<Kind>`, needs the cluster the layout belongs to; an object names its own.
                   render={(view, title) => {
                     const resource = viewResource(view);
                     if (resource)
-                      return (
+                      return asIdentity(
+                        resource.context,
                         <ResourceView
                           resource={resource}
                           settings={readOnlyWhileDown(clusterSettings?.[resource.context], !!outages[resource.context])}
@@ -196,28 +274,34 @@ export default function App() {
                           onLogs={openLogs}
                           onShell={openShell}
                           onForwarded={forwarded}
-                        />
+                        />,
                       );
                     if (view === FORWARDS_VIEW) return <PortForwards settings={clusterSettings ?? {}} onStopped={stopped} />;
                     const logs = viewLogs(view);
-                    if (logs) return <PodLogs {...logs} settings={clusterSettings?.[logs.context]?.logs} />;
+                    if (logs) return asIdentity(logs.context, <PodLogs {...logs} settings={clusterSettings?.[logs.context]?.logs} />);
                     const shell = viewShell(view);
-                    if (shell) return <PodShell {...shell} />;
-                    if (connected && view === "kind:/Overview")
-                      return <Overview key={connected} context={connected} settings={clusterSettings?.[connected]} onOpen={(resource) => openResource(resource, true)} />;
-                    if (connected && view === HELM_VIEW) return <HelmView key={connected} context={connected} settings={clusterSettings?.[connected]} />;
+                    if (shell) return asIdentity(shell.context, <PodShell {...shell} />);
+                    if (!connected) return null;
+                    if (view === "kind:/Overview")
+                      return asIdentity(
+                        connected,
+                        <Overview key={connected} context={connected} settings={clusterSettings?.[connected]} onOpen={(resource) => openResource(resource, true)} />,
+                      );
+                    if (view === HELM_VIEW) return asIdentity(connected, <HelmView key={connected} context={connected} settings={clusterSettings?.[connected]} />);
                     return (
-                      connected &&
-                      view.startsWith("kind:") && (
+                      view.startsWith("kind:") &&
+                      asIdentity(
+                        connected,
                         <KindList
                           key={`${connected} ${view}`}
                           context={connected}
                           cluster={displayName(connected, clusterSettings?.[connected])}
                           kind={view.slice(5)}
                           label={title}
+                          namespace={namespaceOf(connected)}
                           onOpen={(resource) => openResource(resource, true)}
                           onOutage={reportOutage}
-                        />
+                        />,
                       )
                     );
                   }}

@@ -9,6 +9,7 @@ mod eso;
 pub mod forward;
 pub mod health;
 pub mod helm;
+pub mod identity;
 pub mod list_metrics;
 pub mod logs;
 pub mod metrics;
@@ -26,9 +27,9 @@ pub mod store;
 pub mod traefik;
 mod watch;
 
-pub use client::{ConnectError, ConnectionOverride, client};
+pub use client::{ConnectError, ConnectionOverride, Impersonation, client, client_as};
 pub use kube::config::{Kubeconfig, KubeconfigError};
-pub use watch::{Kind, Outage, Subscription, Update, WatchManager, WatchSettings};
+pub use watch::{Kind, Outage, Subscription, Update, WatchCounts, WatchManager, WatchSettings};
 
 /// A kubeconfig context, as listed on Home.
 #[derive(Debug, PartialEq, serde::Serialize)]

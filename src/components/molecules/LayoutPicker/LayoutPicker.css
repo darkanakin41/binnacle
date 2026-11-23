@@ -1,0 +1,29 @@
+.lthumb {
+  display: flex;
+  flex: none;
+  width: 20px;
+  height: 14px;
+  padding: 1px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+
+.lthumb span {
+  display: flex;
+  gap: 1px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lthumb > span,
+.lthumb > i {
+  flex: 1 !important;
+}
+
+.lthumb i {
+  min-width: 0;
+  min-height: 0;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.45;
+}

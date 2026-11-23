@@ -72,6 +72,16 @@ const RULES: [string, Environment][] = [
 export const readOnlyWhileDown = (settings: ClusterSettings | undefined, down: boolean): ClusterSettings | undefined =>
   down ? { ...settings, safety: { ...settings?.safety, readOnly: true } } : settings;
 
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const matches = (patterns: string[], name: string) =>
+  patterns.some((pattern) => new RegExp(`^${pattern.trim().split("*").map(escape).join(".*")}$`).test(name));
+
+/** The namespaces the namespace picker offers: in the allow list when there is one, and not in the deny list. */
+export function allowedNamespaces(namespaces: string[], lists: { allow?: string[]; deny?: string[] } = {}): string[] {
+  const { allow = [], deny = [] } = lists;
+  return namespaces.filter((name) => (allow.length === 0 || matches(allow, name)) && !matches(deny, name));
+}
+
 /** The environment set by hand, else the first context-name rule that matches. */
 export const environmentOf = (context: string, settings?: ClusterSettings): Environment =>
   settings?.environment ?? RULES.find(([part]) => context.toLowerCase().includes(part))?.[1] ?? "none";

@@ -22,10 +22,13 @@ function stored(key: string, open: string[]): Layout {
 export function ClusterSidebar({
   context,
   settings,
+  namespace,
   onOpen,
 }: {
   context: string;
   settings?: ClusterSettings;
+  /** The namespace of the context bar, where the kinds the user may not list get locked; undefined for all. */
+  namespace?: string;
   onOpen: (kind: SidebarKind) => void;
 }) {
   const key = `binnacle.sidebar.${context}`;
@@ -35,8 +38,8 @@ export function ClusterSidebar({
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    invoke<ServedKind[]>("sidebar_kinds", { context }).then((served) => setKinds([OVERVIEW, HELM_RELEASES, ...served]), (error: ConnectError) => setError(error.message));
-  }, [context]);
+    invoke<ServedKind[]>("sidebar_kinds", { context, namespace }).then((served) => setKinds([OVERVIEW, HELM_RELEASES, ...served]), (error: ConnectError) => setError(error.message));
+  }, [context, namespace]);
   useEffect(() => localStorage.setItem(key, JSON.stringify(layout)), [key, layout]);
 
   return (

@@ -17,6 +17,8 @@ type Props = {
   cluster: string;
   kind: string;
   label: string;
+  /** The namespace of the context bar for a namespaced kind; undefined for all. */
+  namespace?: string;
   onOpen: (resource: Resource) => void;
   /** Tells whether the watch of the list is down, and that it no longer is when the list closes. */
   onOutage: (context: string, outage?: Outage) => void;
@@ -26,7 +28,7 @@ type Props = {
  * The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust; for a kind
  * the sidebar locks, why the user may not list it. While its watch is down, it keeps the rows and says why.
  */
-export function KindList({ context, cluster, kind: id, label, onOpen, onOutage }: Props) {
+export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onOutage }: Props) {
   const slash = id.lastIndexOf("/");
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
@@ -61,7 +63,7 @@ export function KindList({ context, cluster, kind: id, label, onOpen, onOutage }
     let current = true;
     // The sidebar asked the same, so Rust answers from its cache of the review. A failed review opens the list, whose
     // own error then says what is wrong.
-    invoke<ServedKind[]>("sidebar_kinds", { context }).then(
+    invoke<ServedKind[]>("sidebar_kinds", { context, namespace: picked }).then(
       (kinds) => {
         const served = kinds.find((served) => served.group === group && served.kind === kind);
         if (!current) return;
@@ -77,14 +79,14 @@ export function KindList({ context, cluster, kind: id, label, onOpen, onOutage }
     return () => {
       current = false;
     };
-  }, [context, group, kind, label]);
+  }, [context, group, kind, label, picked]);
 
   const listable = locked === null;
   useEffect(() => {
     if (!listable) return;
     let closed = false;
     let opened: number | undefined;
-    openTable(context, group, kind, (update) => {
+    openTable(context, group, kind, picked, (update) => {
       if ("outage" in update) return setOutage(update.outage);
       if ("live" in update) return setOutage(undefined);
       if ("error" in update) return setError(update.error.message);
@@ -103,7 +105,7 @@ export function KindList({ context, cluster, kind: id, label, onOpen, onOutage }
       closed = true;
       if (opened !== undefined) closeTable(opened);
     };
-  }, [context, group, kind, listable]);
+  }, [context, group, kind, listable, picked]);
 
   useEffect(() => {
     if (view === undefined || range.limit === 0) return;

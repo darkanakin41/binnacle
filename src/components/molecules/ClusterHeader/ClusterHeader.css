@@ -1,0 +1,20 @@
+/* As wide as the sidebar under it, whatever the length of the name. */
+.cluster-header {
+  width: 0;
+  min-width: 100%;
+  height: 32px;
+  padding: 0 var(--s3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 32px;
+  color: var(--fg2);
+  background: var(--bg0);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.cluster-header b {
+  color: var(--fg);
+  font-weight: 500;
+}

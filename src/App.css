@@ -49,3 +49,15 @@ h1 {
 .lead {
   color: var(--fg2);
 }
+
+/* The cluster header above the sidebar. */
+.cluster-side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cluster-side > .sidebar {
+  flex: 1;
+}

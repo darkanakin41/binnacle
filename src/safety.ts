@@ -13,6 +13,8 @@ export type Safety = {
   readOnly?: boolean;
   /** Outside production; absent means the default of the action. */
   checks?: Partial<Record<Action, Check>>;
+  /** The namespaces the namespace picker offers: names or `*` patterns. An allow list also hides All namespaces. */
+  namespaces?: { allow?: string[]; deny?: string[] };
 };
 
 /** The actions Settings > Clusters > Safety lists, with what each lands on. */

@@ -1,0 +1,103 @@
+.ctx {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  height: 34px;
+  padding: 0 var(--s3);
+  overflow: hidden;
+  white-space: nowrap;
+  background: var(--bg1);
+  border-bottom: 1px solid var(--line);
+}
+
+.ctx .sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+}
+
+.ctx .spacer {
+  flex: 1;
+}
+
+.ctx .chip .faint {
+  font-size: var(--t11);
+}
+
+.ctx .chip.impersonated,
+.ctx .chip.impersonated b {
+  color: var(--pend);
+}
+
+.ctx .chip.impersonated {
+  border: 1px solid var(--pend);
+  background: var(--soft-pend);
+}
+
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--fg2);
+}
+
+.live .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.live.reconnecting .dot {
+  background: var(--pend);
+}
+
+.live.down .dot {
+  background: var(--fail);
+}
+
+.ctx-list {
+  max-height: 60vh;
+  overflow: auto;
+}
+
+.ctx-form {
+  width: 340px;
+}
+
+.menu .mrow {
+  padding: var(--s1) var(--s3);
+}
+
+.menu .mrow .input {
+  width: 100%;
+}
+
+.menu .mrow.two {
+  display: flex;
+  gap: var(--s2);
+}
+
+.menu .mrow.acts {
+  display: flex;
+  gap: var(--s2);
+}
+
+.menu .mnote {
+  margin: 0;
+  padding: var(--s1) var(--s3);
+  white-space: normal;
+}
+
+@media (max-width: 1366px) {
+  .ctx .chip .faint {
+    display: none;
+  }
+}
+
+/* The slot the workspace puts its layout picker in. */
+.ctx-layout {
+  display: contents;
+}

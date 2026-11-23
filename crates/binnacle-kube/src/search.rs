@@ -6,6 +6,22 @@ use kube::core::DynamicObject;
 
 use crate::{ConnectError, Kind, access};
 
+/// The names of the namespaces of the cluster, sorted, for the namespace picker. Lists metadata only.
+pub async fn namespaces(client: &Client) -> Result<Vec<String>, ConnectError> {
+    let api: Api<DynamicObject> = Api::all_with(
+        client.clone(),
+        &kube::core::ApiResource::from_gvk(&kube::core::GroupVersionKind::gvk("", "v1", "Namespace")),
+    );
+    let mut names: Vec<String> = api
+        .list_metadata(&ListParams::default())
+        .await?
+        .into_iter()
+        .filter_map(|namespace| namespace.metadata.name)
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
 /// An object whose name matched, as the palette lists it.
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub struct Found {

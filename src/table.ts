@@ -77,11 +77,18 @@ export type Outage = { error: ConnectError; attempt: number; since: number; retr
 /** An outage of the watch, which retries; its end; or an update the view could not read. */
 export type Notice = { outage: Outage } | { live: true } | { error: ConnectError };
 
-/** Every `group`/`kind` object of `context`, in all namespaces. Rejects with a ConnectError. */
-export function openTable(context: string, group: string, kind: string, onUpdate: (update: Window | Notice) => void): Promise<number> {
+/** Every `group`/`kind` object of `context`, in `namespace` for a namespaced kind, else in all namespaces. Rejects with a
+ * ConnectError. */
+export function openTable(
+  context: string,
+  group: string,
+  kind: string,
+  namespace: string | undefined,
+  onUpdate: (update: Window | Notice) => void,
+): Promise<number> {
   const updates = new Channel<Window | Notice>();
   updates.onmessage = onUpdate;
-  return invoke("open_table", { context, group, kind, updates });
+  return invoke("open_table", { context, group, kind, namespace, updates });
 }
 
 // `limit` is the visible rows plus overscan.

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { environmentOf, readOnlyWhileDown } from "./clusters";
+import { allowedNamespaces, environmentOf, readOnlyWhileDown } from "./clusters";
 
 test("marks the environment by the context name, ignoring case", () => {
   expect(environmentOf("eks-PROD-eu")).toBe("production");
@@ -26,4 +26,13 @@ test("lets the environment set by hand win over the name", () => {
   expect(environmentOf("homelab", { environment: "production" })).toBe("production");
   expect(environmentOf("work-prod", { environment: "none" })).toBe("none");
   expect(environmentOf("work-prod", { name: "renamed" })).toBe("production");
+});
+
+test("offers the namespaces of the allow list that the deny list leaves", () => {
+  const all = ["default", "kube-system", "kube-public", "apps", "apps.v2"];
+  expect(allowedNamespaces(all)).toEqual(all);
+  expect(allowedNamespaces(all, { deny: ["kube-*"] })).toEqual(["default", "apps", "apps.v2"]);
+  expect(allowedNamespaces(all, { allow: ["apps*", "default"], deny: ["apps.v2"] })).toEqual(["default", "apps"]);
+  expect(allowedNamespaces(all, { allow: ["apps.v2"] })).toEqual(["apps.v2"]);
+  expect(allowedNamespaces(["appsxv2"], { allow: ["apps.v2"] })).toEqual([]);
 });

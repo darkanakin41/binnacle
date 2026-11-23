@@ -3,9 +3,10 @@ use std::sync::Mutex;
 
 use binnacle_kube::provenance::Rule;
 use binnacle_kube::snapshot::{Probe, Snapshot};
+use binnacle_kube::identity::Identity;
 use binnacle_kube::{
-    ClusterEntry, ConnectError, ConnectionOverride, Kubeconfig, WatchManager, cluster_entries,
-    kubeconfig_sources, merged,
+    ClusterEntry, ConnectError, ConnectionOverride, Impersonation, Kubeconfig, WatchCounts,
+    WatchManager, cluster_entries, kubeconfig_sources, merged,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -213,8 +214,8 @@ fn save_favourites(app: tauri::AppHandle, favourites: Vec<String>) -> Result<(),
 }
 
 /// The kinds of a context the sidebar shows: the ones it serves with list and watch, each locked when RBAC denies the
-/// user a list in the namespace of the context, which a namespaced kind names, with the badge of its snapshot, so the
-/// sidebar and Home agree.
+/// user a list in `namespace`, else the namespace of the context, which a namespaced kind names, with the badge of its
+/// snapshot, so the sidebar and Home agree.
 /// shortcut: the badges are as of the last connection; make them live when a cluster watch of the checked kinds is
 /// affordable.
 #[tauri::command]
@@ -223,12 +224,16 @@ async fn sidebar_kinds(
     snapshots: State<'_, Snapshots>,
     reviews: State<'_, access::Reviews>,
     context: String,
+    namespace: Option<String>,
 ) -> Result<Vec<serde_json::Value>, ConnectError> {
-    let namespace = watches
-        .client(&context)
-        .await?
-        .default_namespace()
-        .to_string();
+    let namespace = match namespace {
+        Some(namespace) => namespace,
+        None => watches
+            .client(&context)
+            .await?
+            .default_namespace()
+            .to_string(),
+    };
     let kinds = watches.kinds(&context).await?;
     let rules = reviews.rules(&watches, &context, &namespace).await?;
     let problems = snapshots
@@ -252,6 +257,64 @@ async fn sidebar_kinds(
             })
         })
         .collect())
+}
+
+/// Who a context acts as now, for the As picker of the context bar.
+#[tauri::command]
+async fn cluster_identity(
+    watches: State<'_, WatchManager>,
+    context: String,
+) -> Result<Identity, ConnectError> {
+    watches.identity(&context).await
+}
+
+/// Has every request, watch and access review of a context act as `impersonation`, or as the kubeconfig user for none.
+/// Never saved. When the cluster refuses the impersonation, the context keeps its identity and this says why.
+#[tauri::command]
+async fn impersonate(
+    watches: State<'_, WatchManager>,
+    reviews: State<'_, access::Reviews>,
+    context: String,
+    impersonation: Option<Impersonation>,
+) -> Result<Identity, ConnectError> {
+    let identity = watches.impersonate(&context, impersonation).await?;
+    reviews.forget(&context);
+    Ok(identity)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClusterStatus {
+    #[serde(flatten)]
+    counts: WatchCounts,
+    /// None when the API server did not answer.
+    latency_ms: Option<u64>,
+}
+
+/// The watches of a context open now and the rows they hold, and how long the API server takes to answer, for the
+/// context bar.
+#[tauri::command]
+async fn cluster_status(
+    watches: State<'_, WatchManager>,
+    context: String,
+) -> Result<ClusterStatus, ConnectError> {
+    let counts = watches.counts(&context);
+    let client = watches.client(&context).await?;
+    let start = std::time::Instant::now();
+    let reached = client.apiserver_version().await.is_ok();
+    Ok(ClusterStatus {
+        counts,
+        latency_ms: reached.then(|| start.elapsed().as_millis() as u64),
+    })
+}
+
+/// The namespaces of a context, for the namespace picker.
+#[tauri::command]
+async fn list_namespaces(
+    watches: State<'_, WatchManager>,
+    context: String,
+) -> Result<Vec<String>, ConnectError> {
+    binnacle_kube::search::namespaces(&watches.client(&context).await?).await
 }
 
 /// The objects of a context whose name contains `text`, for the command palette. `kinds` are "<API group>/<Kind>"
@@ -770,6 +833,10 @@ pub fn run() {
             load_favourites,
             save_favourites,
             sidebar_kinds,
+            cluster_identity,
+            impersonate,
+            cluster_status,
+            list_namespaces,
             access::can_i,
             search_resources,
             resource_detail,

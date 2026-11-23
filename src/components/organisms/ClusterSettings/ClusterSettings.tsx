@@ -223,6 +223,22 @@ export function ClusterSettings(props: Props) {
               Read-only
             </label>
           </Row>
+          {(["allow", "deny"] as const).map((list) => (
+            <Row
+              key={list}
+              label={list === "allow" ? "Namespaces shown" : "Namespaces hidden"}
+              hint={list === "allow" ? "In the namespace picker; * matches any text. Empty shows all" : "From the namespace picker; * matches any text"}
+              htmlFor={`${id}-namespaces-${list}`}
+            >
+              <Input
+                id={`${id}-namespaces-${list}`}
+                className="wide"
+                value={safety.namespaces?.[list]?.join(",") ?? ""}
+                placeholder={list === "allow" ? "apps, team-*" : "kube-*"}
+                onChange={(e) => set({ safety: { ...safety, namespaces: { ...safety.namespaces, [list]: text(e.target.value)?.split(",") } } })}
+              />
+            </Row>
+          ))}
           {ACTIONS.map(({ action, label, scope }) => (
             <Row key={action} label={label}>
               {production ? (

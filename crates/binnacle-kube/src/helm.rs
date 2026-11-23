@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
-use crate::{ConnectError, ConnectionOverride};
+use crate::{ConnectError, ConnectionOverride, Impersonation};
 
 /// An upgrade may pull its chart from a repository first.
 const TIMEOUT: Duration = Duration::from_secs(300);
@@ -48,6 +48,8 @@ pub struct Helm {
     pub kubeconfig: OsString,
     pub context: String,
     pub overrides: ConnectionOverride,
+    /// Who the open cluster impersonates, passed as `--kube-as-user` and `--kube-as-group`.
+    pub impersonation: Option<Impersonation>,
 }
 
 /// The kubeconfig files the app reads, as a `KUBECONFIG` value: `KUBECONFIG` or `~/.kube/config`, then the `added`
@@ -152,6 +154,10 @@ impl Helm {
         if let Some(server_name) = &self.overrides.tls_server_name {
             helm.arg(format!("--kube-tls-server-name={server_name}"));
         }
+        if let Some(Impersonation { user, groups }) = &self.impersonation {
+            helm.arg(format!("--kube-as-user={user}"));
+            helm.args(groups.iter().map(|group| format!("--kube-as-group={group}")));
+        }
         if let Some(proxy) = &self.overrides.proxy_url {
             helm.env("HTTPS_PROXY", proxy).env("HTTP_PROXY", proxy);
         }
@@ -242,6 +248,7 @@ mod tests {
             kubeconfig: OsString::new(),
             context: "lab".into(),
             overrides: ConnectionOverride::default(),
+            impersonation: None,
         };
         let Err(ConnectError::Failed { message }) = helm.list().await else {
             panic!("listed without helm");

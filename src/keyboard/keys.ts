@@ -25,6 +25,10 @@ export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
     { keys: ["Left", "Right"], label: "Switch cluster" },
     { keys: ["Ctrl", "1-9"], label: "Cluster tab" },
   ],
+  context: [
+    { keys: ["Left", "Right"], label: "Move between pickers" },
+    { keys: ["Enter"], label: "Open" },
+  ],
   sidebar: [
     { keys: [":"], label: "Go to kind" },
     { keys: ["Ctrl", "B"], label: "Collapse" },
@@ -58,6 +62,15 @@ export const KEYMAP: ShortcutGroup[] = [
       { keys: ["Esc"], label: "Back to the list" },
       { keys: [":"], label: "Go to kind" },
       { keys: ["?"], label: "Show or hide all keys" },
+    ],
+  },
+  {
+    title: "Context bar",
+    shortcuts: [
+      { keys: ["Ctrl", "Shift", "N"], label: "Choose the namespace of every list" },
+      { keys: ["Ctrl", "Shift", "A"], label: "Choose who the cluster acts as" },
+      { keys: ["Ctrl", "Shift", "L"], label: "Switch or save a layout" },
+      { keys: ["Left", "Right"], label: "Move between the pickers" },
     ],
   },
   {

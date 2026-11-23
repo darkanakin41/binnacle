@@ -19,6 +19,16 @@ pub struct ConnectionOverride {
     pub connect_timeout_seconds: Option<u64>,
 }
 
+/// Who the requests of a context act as, as `--as` and `--as-group` set it. The default acts as the kubeconfig user.
+#[derive(Debug, Default, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Impersonation {
+    /// A user, or a service account as `system:serviceaccount:<namespace>:<name>`.
+    pub user: String,
+    #[serde(default)]
+    pub groups: Vec<String>,
+}
+
 /// Why the app could not reach a context.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -71,6 +81,16 @@ pub async fn client(
     context: &str,
     overrides: &ConnectionOverride,
 ) -> Result<Client, ConnectError> {
+    client_as(kubeconfig, context, overrides, None).await
+}
+
+/// `client`, acting as `impersonation` when given.
+pub async fn client_as(
+    kubeconfig: &Kubeconfig,
+    context: &str,
+    overrides: &ConnectionOverride,
+    impersonation: Option<&Impersonation>,
+) -> Result<Client, ConnectError> {
     let mut kubeconfig = kubeconfig.clone();
     let cluster_name = kubeconfig
         .contexts
@@ -100,6 +120,10 @@ pub async fn client(
     let mut config = Config::from_custom_kubeconfig(kubeconfig, &options).await?;
     if let Some(seconds) = overrides.connect_timeout_seconds {
         config.connect_timeout = Some(std::time::Duration::from_secs(seconds));
+    }
+    if let Some(Impersonation { user, groups }) = impersonation {
+        config.auth_info.impersonate = Some(user.clone());
+        config.auth_info.impersonate_groups = Some(groups.clone()).filter(|groups| !groups.is_empty());
     }
     // A desktop app has no terminal for the plugin; a non-interactive plugin also gets its stderr captured, which is
     // what the user reads when the login has expired.

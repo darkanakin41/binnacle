@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 
 use crate::store::event_last_seen;
-use crate::{ConnectError, ConnectionOverride, client};
+use crate::identity::{Identity, review};
+use crate::{ConnectError, ConnectionOverride, Impersonation, client_as};
 
 const ACCEPT_TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1,application/json";
 // The server ends the watch then and the manager resumes it, like the kube-rs watcher does.
@@ -81,6 +82,13 @@ pub struct Outage {
     pub retry_at: u64,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct WatchCounts {
+    pub watches: usize,
+    pub objects: usize,
+    pub down: usize,
+}
+
 /// A view's handle on a shared watch. Dropping it leaves the watch, which stops `linger` after the last view leaves;
 /// drop it inside the Tokio runtime.
 pub struct Subscription {
@@ -100,6 +108,8 @@ type Discovered = (Instant, Arc<Vec<Kind>>);
 struct Inner {
     kubeconfig: Mutex<Kubeconfig>,
     overrides: Mutex<HashMap<String, ConnectionOverride>>,
+    /// Never saved: it lasts until the user changes it or the app stops.
+    impersonations: Mutex<HashMap<String, Impersonation>>,
     settings: WatchSettings,
     clients: Mutex<HashMap<String, Client>>,
     kinds: Mutex<HashMap<String, Discovered>>,
@@ -149,6 +159,7 @@ impl WatchManager {
             inner: Arc::new(Inner {
                 kubeconfig: Mutex::new(kubeconfig),
                 overrides: Mutex::new(overrides),
+                impersonations: Default::default(),
                 settings,
                 clients: Default::default(),
                 kinds: Default::default(),
@@ -170,22 +181,94 @@ impl WatchManager {
         if let Some(client) = self.inner.clients.lock().unwrap().get(context) {
             return Ok(client.clone());
         }
-        let overrides = self
-            .inner
+        let overrides = self.overrides(context);
+        let impersonation = self.impersonation(context);
+        let kubeconfig = self.inner.kubeconfig.lock().unwrap().clone();
+        let client = client_as(&kubeconfig, context, &overrides, impersonation.as_ref()).await?;
+        let mut clients = self.inner.clients.lock().unwrap();
+        // A client built while the identity changed acts as the old one, so only the current identity's is kept.
+        if self.impersonation(context) == impersonation {
+            clients.insert(context.into(), client.clone());
+        }
+        Ok(client)
+    }
+
+    /// Who `context` impersonates now, if anyone.
+    pub fn impersonation(&self, context: &str) -> Option<Impersonation> {
+        self.inner
+            .impersonations
+            .lock()
+            .unwrap()
+            .get(context)
+            .cloned()
+    }
+
+    /// Has every request of `context` act as `impersonation`, or as the kubeconfig user for None, and stops its watches
+    /// so the views open them again as that identity. When the cluster refuses the impersonation, nothing changes.
+    pub async fn impersonate(
+        &self,
+        context: &str,
+        impersonation: Option<Impersonation>,
+    ) -> Result<Identity, ConnectError> {
+        if let Some(wanted) = &impersonation {
+            let overrides = self.overrides(context);
+            let kubeconfig = self.inner.kubeconfig.lock().unwrap().clone();
+            let client = client_as(&kubeconfig, context, &overrides, Some(wanted)).await?;
+            // The API server checks the impersonate right on any request; this one also names the identity.
+            review(&client).await?;
+        }
+        {
+            let mut all = self.inner.impersonations.lock().unwrap();
+            match impersonation {
+                Some(wanted) => all.insert(context.into(), wanted),
+                None => all.remove(context),
+            };
+        }
+        self.inner.clients.lock().unwrap().remove(context);
+        self.inner.watches.lock().unwrap().retain(|key, watch| {
+            let kept = key.context != context;
+            if !kept {
+                watch.task.abort();
+            }
+            kept
+        });
+        self.identity(context).await
+    }
+
+    /// Who `context` acts as: the API server's answer, else the impersonated user or the kubeconfig user name.
+    pub async fn identity(&self, context: &str) -> Result<Identity, ConnectError> {
+        let impersonation = self.impersonation(context);
+        let reviewed = review(&self.client(context).await?).await;
+        let (user, groups) = match (reviewed, &impersonation) {
+            (Ok(Some(found)), _) => found,
+            (_, Some(Impersonation { user, groups })) => (user.clone(), groups.clone()),
+            _ => (self.kubeconfig_user(context), Vec::new()),
+        };
+        Ok(Identity {
+            user,
+            groups,
+            impersonated: impersonation.is_some(),
+        })
+    }
+
+    fn kubeconfig_user(&self, context: &str) -> String {
+        let kubeconfig = self.inner.kubeconfig.lock().unwrap();
+        kubeconfig
+            .contexts
+            .iter()
+            .find(|named| named.name == context)
+            .and_then(|named| named.context.as_ref()?.user.clone())
+            .unwrap_or_default()
+    }
+
+    fn overrides(&self, context: &str) -> ConnectionOverride {
+        self.inner
             .overrides
             .lock()
             .unwrap()
             .get(context)
             .cloned()
-            .unwrap_or_default();
-        let kubeconfig = self.inner.kubeconfig.lock().unwrap().clone();
-        let client = client(&kubeconfig, context, &overrides).await?;
-        self.inner
-            .clients
-            .lock()
-            .unwrap()
-            .insert(context.into(), client.clone());
-        Ok(client)
+            .unwrap_or_default()
     }
 
     /// Replaces the overrides of `context`: the views opened after it connect with them, the open watches keep their
@@ -328,6 +411,23 @@ impl WatchManager {
     /// The watches open now, including the ones lingering after their last view left.
     pub fn open_watches(&self) -> usize {
         self.inner.watches.lock().unwrap().len()
+    }
+
+    /// The watches of `context` open now, the rows they hold, and how many of them are down.
+    pub fn counts(&self, context: &str) -> WatchCounts {
+        let watches = self.inner.watches.lock().unwrap();
+        let mut counts = WatchCounts::default();
+        for watch in watches
+            .iter()
+            .filter(|(key, _)| key.context == context)
+            .map(|(_, watch)| watch)
+        {
+            let rows = watch.rows.lock().unwrap();
+            counts.watches += 1;
+            counts.objects += rows.rows.len();
+            counts.down += usize::from(rows.outage.is_some());
+        }
+        counts
     }
 }
 
@@ -668,6 +768,42 @@ users:
         );
 
         assert!(manager.client("lab").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn counts_the_watches_of_one_context_with_their_rows_and_outages() {
+        let manager = WatchManager::new(Kubeconfig::default(), HashMap::new(), WatchSettings::default());
+        let watch = |context: &str, kind: &str, uids: &[&str], down: bool| {
+            let mut rows = Rows::default();
+            rows.upsert(&mut json!({ "rows": uids.iter().map(|uid| json!({ "object": { "metadata": { "uid": uid } } })).collect::<Vec<_>>() }));
+            rows.outage = down.then(|| Outage {
+                error: ConnectError::Failed { message: "refused".into() },
+                attempt: 1,
+                since: 0,
+                retry_at: 0,
+            });
+            let key = Key {
+                context: context.into(),
+                resource: ApiResource::erase::<k8s_openapi::api::core::v1::Pod>(&()),
+                namespace: Some(kind.into()),
+            };
+            let watch = Watch {
+                views: 1,
+                leaves: 0,
+                rows: Arc::new(Mutex::new(rows)),
+                task: tokio::spawn(async {}).abort_handle(),
+            };
+            manager.inner.watches.lock().unwrap().insert(key, watch);
+        };
+        watch("lab", "a", &["1", "2", "3"], false);
+        watch("lab", "b", &["4"], true);
+        watch("prod", "a", &["5", "6"], false);
+
+        assert_eq!(
+            manager.counts("lab"),
+            WatchCounts { watches: 2, objects: 4, down: 1 }
+        );
+        assert_eq!(manager.counts("none"), WatchCounts::default());
     }
 
     #[test]

@@ -19,6 +19,7 @@ fn helm(binary: &str) -> Helm {
         kubeconfig: path.into(),
         context,
         overrides: ConnectionOverride::default(),
+        impersonation: None,
     }
 }
 

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   DockviewReact,
   type DockviewApi,
@@ -9,14 +10,12 @@ import {
   type SerializedDockview,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
-import { Button } from "../../atoms/Button/Button";
-import { Input } from "../../atoms/Input/Input";
+import { LayoutPicker, type NamedLayout } from "../../molecules/LayoutPicker/LayoutPicker";
 import { ErrorBoundary } from "../../molecules/ErrorBoundary/ErrorBoundary";
 import "./Workspace.css";
 
 export type View = { title: string; content: ReactNode };
-/** `layout` is null until the layout first changes; it then opens the first view. */
-export type NamedLayout = { name: string; layout: SerializedDockview | null };
+export type { NamedLayout };
 export type ClusterLayouts = { active: number; layouts: NamedLayout[] };
 /** Keyed by cluster. */
 export type SavedLayouts = Record<string, ClusterLayouts>;
@@ -34,6 +33,8 @@ type Props = {
   show?: { view: string; title?: string; beside?: boolean };
   /** Renders the views that are not in `views`, such as the ones `show` opens, with the title they opened with. */
   render?: (view: string, title: string) => ReactNode;
+  /** Where the layout picker goes, such as the context bar; above the panes when absent. */
+  pickerIn?: HTMLElement | null;
 };
 
 type ViewParams = { view: string; title?: string };
@@ -106,15 +107,13 @@ function SplitRight({ containerApi, activePanel, group }: IDockviewHeaderActions
   );
 }
 
-export function Workspace({ cluster, views, saved, onSave, show, render }: Props) {
+export function Workspace({ cluster, views, saved, onSave, show, render, pickerIn }: Props) {
   const [api, setApi] = useState<DockviewApi>();
   const [all, setAll] = useState(saved);
-  const [naming, setNaming] = useState(false);
   // The dockview listener outlives renders, so it reads these instead of the props.
   const live = useRef({ all, cluster, views, onSave });
   live.current.views = views;
   live.current.onSave = onSave;
-  const menu = useRef<HTMLDivElement>(null);
   const beside = useRef<string>(undefined);
   const current = all[cluster] ?? FIRST_LAYOUT;
 
@@ -142,7 +141,6 @@ export function Workspace({ cluster, views, saved, onSave, show, render }: Props
     if (!api || !layouts[index]) return;
     commit({ ...live.current.all, [cluster]: { active: index, layouts } });
     apply(api, layouts[index].layout);
-    menu.current?.hidePopover();
   };
 
   useEffect(() => {
@@ -190,62 +188,16 @@ export function Workspace({ cluster, views, saved, onSave, show, render }: Props
 
   const saveAs = (name: string) => {
     if (!api) return;
-    setNaming(false);
     select(current.layouts.length, [...current.layouts, { name, layout: api.toJSON() }]);
   };
 
+  const picker = (
+    <LayoutPicker layouts={current.layouts} active={current.active} onSelect={select} onSaveAs={saveAs} onReset={() => api && apply(api, null)} />
+  );
+
   return (
     <div className="ws">
-      <div className="ws-bar">
-        <button
-          type="button"
-          className="chip"
-          popoverTarget="ws-layouts"
-          onClick={(e) => {
-            const { bottom, left } = e.currentTarget.getBoundingClientRect();
-            menu.current?.style.setProperty("top", `${bottom + 4}px`);
-            menu.current?.style.setProperty("left", `${left}px`);
-          }}
-        >
-          Layout <b>{current.layouts[current.active].name}</b>
-        </button>
-        <div ref={menu} id="ws-layouts" className="menu" popover="auto">
-          {current.layouts.map(({ name }, i) => (
-            <button key={i} type="button" className="mi" aria-current={i === current.active} onClick={() => select(i)}>
-              <span className="t">{name}</span>
-              {i < 9 && <span className="faint">Alt {i + 1}</span>}
-            </button>
-          ))}
-          <hr />
-          {naming ? (
-            <form
-              className="mi"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const name = new FormData(e.currentTarget).get("name")?.toString().trim();
-                if (name) saveAs(name);
-              }}
-            >
-              <Input name="name" aria-label="Layout name" placeholder="Layout name" autoFocus />
-              <Button size="sm" type="submit">Save</Button>
-            </form>
-          ) : (
-            <button type="button" className="mi" onClick={() => setNaming(true)}>
-              <span className="t">Save current layout as...</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="mi"
-            onClick={() => {
-              if (api) apply(api, null);
-              menu.current?.hidePopover();
-            }}
-          >
-            <span className="t">Reset to default</span>
-          </button>
-        </div>
-      </div>
+      {pickerIn ? createPortal(picker, pickerIn) : <div className="ws-bar">{picker}</div>}
       <ViewsContext.Provider value={{ views, render }}>
         <DockviewReact
           className="ws-dock"

@@ -109,8 +109,8 @@ pub fn flush_every_batch(app: AppHandle) {
     });
 }
 
-/// Opens a view of every `group`/`kind` object of `context`, in all namespaces, fed by the shared watch of the kind.
-/// Its changes go to `updates`.
+/// Opens a view of every `group`/`kind` object of `context`, in `namespace` for a namespaced kind, else in all
+/// namespaces, fed by the shared watch of the kind there. Its changes go to `updates`.
 #[tauri::command]
 pub async fn open_table(
     app: AppHandle,
@@ -118,6 +118,7 @@ pub async fn open_table(
     context: String,
     group: String,
     kind: String,
+    namespace: Option<String>,
     updates: Channel<InvokeResponseBody>,
 ) -> Result<u32, ConnectError> {
     let kinds = watches.kinds(&context).await?;
@@ -135,7 +136,10 @@ pub async fn open_table(
     } else {
         None
     };
-    let mut watch = watches.subscribe(&context, &served.resource, None).await?;
+    let namespace = namespace.filter(|_| served.namespaced);
+    let mut watch = watches
+        .subscribe(&context, &served.resource, namespace.as_deref())
+        .await?;
     let views = app.state::<TableViews>();
     let id = views.open(&kind, rules, updates);
     let feeder = app.clone();
