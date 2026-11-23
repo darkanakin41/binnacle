@@ -22,7 +22,7 @@ async fn admin() -> Client {
 async fn listed(client: &Client, nodes: bool, key: &str) -> Usage {
     let mut last = None;
     for _ in 0..120 {
-        match list_metrics::list(client, nodes).await {
+        match list_metrics::list(client, nodes, None).await {
             Ok(usage) if usage.contains_key(key) => return usage,
             other => last = Some(other),
         }
@@ -33,7 +33,7 @@ async fn listed(client: &Client, nodes: bool, key: &str) -> Usage {
 
 #[tokio::test]
 #[ignore = "needs the k3d cluster; run make it"]
-async fn one_list_gives_the_use_of_every_pod_and_of_every_node() {
+async fn one_list_gives_the_use_of_every_pod_of_a_namespace_or_of_the_cluster_and_of_every_node() {
     let client = admin().await;
     let pod = Api::<Pod>::namespaced(client.clone(), "kube-system")
         .list(&ListParams::default().labels("k8s-app=kube-dns"))
@@ -45,6 +45,11 @@ async fn one_list_gives_the_use_of_every_pod_and_of_every_node() {
 
     let pods = listed(&client, false, &format!("kube-system/{}", pod.name_any())).await;
     assert!(pods[&format!("kube-system/{}", pod.name_any())].memory > 0.0);
+    let namespaced = list_metrics::list(&client, false, Some("kube-system"))
+        .await
+        .unwrap();
+    assert!(namespaced.contains_key(&format!("kube-system/{}", pod.name_any())));
+    assert!(namespaced.keys().all(|key| key.starts_with("kube-system/")));
     let nodes = listed(&client, true, &format!("/{node}")).await;
     assert!(nodes[&format!("/{node}")].cpu > 0.0);
 }

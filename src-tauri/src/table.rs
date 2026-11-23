@@ -148,8 +148,15 @@ pub async fn open_table(
     });
     views.add_feed(id, feed);
     if let Some(client) = metrics {
-        let feeder = app.clone();
-        let usage = list_metrics::follow(client, kind == "Node", move |usage| {
+        let (reader, feeder) = (app.clone(), app.clone());
+        let scope = move || {
+            let mut scope = None;
+            reader
+                .state::<TableViews>()
+                .with_store(id, |store| scope = Some(store.metrics_scope()));
+            scope
+        };
+        let usage = list_metrics::follow(client, kind == "Node", scope, move |usage| {
             feeder
                 .state::<TableViews>()
                 .with_store(id, |store| store.set_usage(usage))

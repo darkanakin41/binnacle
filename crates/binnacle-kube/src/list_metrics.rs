@@ -1,5 +1,5 @@
-//! The CPU and memory columns of the pod and node lists: the use of every pod or every node from one metrics API list,
-//! never one request per row, and the limits each row compares its use to.
+//! The CPU and memory columns of the pod and node lists: the use of the pods or nodes from one metrics API list per
+//! namespace at most, never one request per row, and the limits each row compares its use to.
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -68,12 +68,18 @@ struct ContainerUsage {
     usage: Quantities,
 }
 
-/// The use of every pod, or of every node, in one list request.
-pub async fn list(client: &Client, nodes: bool) -> Result<Usage, kube::Error> {
-    let path = if nodes {
-        "/apis/metrics.k8s.io/v1beta1/nodes"
-    } else {
-        "/apis/metrics.k8s.io/v1beta1/pods"
+/// The use of every node, or of the pods of `namespace`, or of every pod without one, in one list request.
+pub async fn list(
+    client: &Client,
+    nodes: bool,
+    namespace: Option<&str>,
+) -> Result<Usage, kube::Error> {
+    let path = match (nodes, namespace) {
+        (true, _) => "/apis/metrics.k8s.io/v1beta1/nodes".to_string(),
+        (false, Some(namespace)) => {
+            format!("/apis/metrics.k8s.io/v1beta1/namespaces/{namespace}/pods")
+        }
+        (false, None) => "/apis/metrics.k8s.io/v1beta1/pods".to_string(),
     };
     let request = http::Request::get(path)
         .body(Vec::new())
@@ -86,14 +92,70 @@ pub fn read(list: &str) -> serde_json::Result<Usage> {
     Ok(usage(serde_json::from_str(list)?))
 }
 
-/// Reads the use every INTERVAL, the first time at once, and gives it to `apply` until it returns false. A failed
-/// read, such as on a cluster without the metrics API, gives no use.
-pub async fn follow(client: Client, nodes: bool, mut apply: impl FnMut(Usage) -> bool) {
+/// Which pods a pod list needs the use of.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Scope {
+    /// The namespaces the list shows; empty for every namespace.
+    pub namespaces: Vec<String>,
+    /// The namespaces of its rows.
+    pub visible: Vec<String>,
+}
+
+/// The use of the pods of `scope`, with one list per namespace it shows, or one list of every pod when it shows every
+/// namespace. A user who may not list them across the cluster gets one list per visible namespace instead. A namespace
+/// whose list fails has no use.
+async fn pods<F, Fut>(list: F, scope: &Scope) -> Result<Usage, kube::Error>
+where
+    F: Fn(Option<String>) -> Fut,
+    Fut: Future<Output = Result<Usage, kube::Error>>,
+{
+    let namespaces = if scope.namespaces.is_empty() {
+        match list(None).await {
+            Err(kube::Error::Api(status)) if status.is_forbidden() => &scope.visible,
+            all => return all,
+        }
+    } else {
+        &scope.namespaces
+    };
+    let lists = futures::future::join_all(
+        namespaces
+            .iter()
+            .map(|namespace| list(Some(namespace.clone()))),
+    )
+    .await;
+    Ok(lists
+        .into_iter()
+        .flat_map(Result::unwrap_or_default)
+        .collect())
+}
+
+/// Reads the use every INTERVAL, the first time at once, of every node or of the pods of the `scope` it gets then, and
+/// gives it to `apply` until either returns None or false. A failed read, such as on a cluster without the metrics API,
+/// gives no use.
+pub async fn follow(
+    client: Client,
+    nodes: bool,
+    mut scope: impl FnMut() -> Option<Scope>,
+    mut apply: impl FnMut(Usage) -> bool,
+) {
     let mut tick = tokio::time::interval(INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        if !apply(list(&client, nodes).await.unwrap_or_default()) {
+        let usage = if nodes {
+            list(&client, true, None).await
+        } else {
+            let Some(scope) = scope() else { return };
+            pods(
+                |namespace| {
+                    let client = client.clone();
+                    async move { list(&client, false, namespace.as_deref()).await }
+                },
+                &scope,
+            )
+            .await
+        };
+        if !apply(usage.unwrap_or_default()) {
             return;
         }
     }
@@ -206,6 +268,60 @@ pub(crate) fn keep_limits(table: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Lists as `pods` asks, as a user who may list the pod metrics of `allowed` only, and records the requests.
+    async fn scoped(scope: Scope, allowed: &[&str]) -> (Usage, Vec<Option<String>>) {
+        let asked = Mutex::new(Vec::new());
+        let usage = pods(
+            |namespace: Option<String>| {
+                asked.lock().unwrap().push(namespace.clone());
+                let allowed = namespace
+                    .as_deref()
+                    .is_some_and(|namespace| allowed.contains(&namespace));
+                async move {
+                    match namespace {
+                        Some(namespace) if allowed => Ok(Usage::from([(
+                            format!("{namespace}/web"),
+                            Amount::default(),
+                        )])),
+                        _ => Err(kube::Error::Api(Box::new(kube::core::Status::failure(
+                            "forbidden",
+                            "Forbidden",
+                        )))),
+                    }
+                }
+            },
+            &scope,
+        )
+        .await
+        .unwrap();
+        (usage, asked.into_inner().unwrap())
+    }
+
+    fn scope(namespaces: &[&str], visible: &[&str]) -> Scope {
+        Scope {
+            namespaces: namespaces.iter().map(|&n| n.into()).collect(),
+            visible: visible.iter().map(|&n| n.into()).collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn lists_the_namespaces_a_list_shows_one_by_one() {
+        let (usage, asked) = scoped(scope(&["apps"], &["apps", "db"]), &["apps", "db"]).await;
+        assert_eq!(asked, [Some("apps".to_string())]);
+        assert_eq!(usage.keys().collect::<Vec<_>>(), ["apps/web"]);
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_one_list_per_visible_namespace_when_the_cluster_list_is_forbidden() {
+        let (usage, asked) = scoped(scope(&[], &["apps", "db"]), &["apps"]).await;
+        assert_eq!(
+            asked,
+            [None, Some("apps".to_string()), Some("db".to_string())]
+        );
+        assert_eq!(usage.keys().collect::<Vec<_>>(), ["apps/web"]);
+    }
 
     #[test]
     fn reads_quantities() {

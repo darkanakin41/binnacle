@@ -1,7 +1,7 @@
 //! Rows of one list view, kept in Rust so the webview only receives the window it shows.
 //! Input is Table JSON as the API server sends it (`as=Table`, `includeObject=Metadata`, or `Object` for events).
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use kube::core::WatchEvent;
@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::health::{Health, Status, evaluate};
-use crate::list_metrics::{Amount, Limits, Quantities, Usage};
+use crate::list_metrics::{Amount, Limits, Quantities, Scope, Usage};
 use crate::provenance::{self, Facts, OwnerRef, Rule};
 use crate::{ConnectError, Update};
 
@@ -428,6 +428,21 @@ impl TableStore {
         self.filter = filter;
         self.rebuild();
         Ok(())
+    }
+
+    /// Where the metrics of the rows come from: the namespaces the filter shows, empty for every namespace, and the
+    /// namespaces of the rows.
+    pub fn metrics_scope(&self) -> Scope {
+        let visible: BTreeSet<&str> = self
+            .rows
+            .iter()
+            .flatten()
+            .map(|row| row.namespace.as_str())
+            .collect();
+        Scope {
+            namespaces: self.filter.namespaces.clone(),
+            visible: visible.into_iter().map(Into::into).collect(),
+        }
     }
 
     /// Sets the use of each row from `usage`; a row it leaves out has none.
