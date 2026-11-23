@@ -76,7 +76,12 @@ test("opens the detail of a pod beside the list, which stays visible and selecte
   const row = await cell.findElement(By.xpath("./.."));
   assert.equal(await row.getAttribute("aria-selected"), "true");
   assert.ok(await cell.isDisplayed(), "the list stays visible");
-  const [list, pane] = await Promise.all([GRID, `section.detail[aria-label="Pod ${name}"]`].map((css) => driver.findElement(By.css(css)).getRect()));
+  // The grid may be wider than its pane and scroll sideways, so this measures the pane that scrolls it.
+  const [list, pane] = await driver.executeScript(
+    "return [document.querySelector(arguments[0]).parentElement, document.querySelector(arguments[1])].map((e) => e.getBoundingClientRect().toJSON())",
+    GRID,
+    `section.detail[aria-label="Pod ${name}"]`,
+  );
   assert.ok(pane.x >= list.x + list.width, "the detail sits right of the list");
 });
 
