@@ -154,7 +154,10 @@ pub async fn call(
         .method(method)
         .uri(path)
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(body.map(|body| body.to_string().into_bytes()).unwrap_or_default())
+        .body(
+            body.map(|body| body.to_string().into_bytes())
+                .unwrap_or_default(),
+        )
         .map_err(kube::Error::HttpError)?;
     server.request(request).await.map_err(|error| match error {
         // Argo CD answers an error as `{"error", "code", "message"}`, which reads as a Kubernetes Status.
@@ -196,10 +199,7 @@ mod tests {
             refusal("argocd.example.com"),
             "The Argo CD API URL must start with https://."
         );
-        assert_eq!(
-            refusal("/api/v1"),
-            "The Argo CD API URL names no host."
-        );
+        assert_eq!(refusal("/api/v1"), "The Argo CD API URL names no host.");
         assert_eq!(
             refusal("ftp://argocd.example.com"),
             "The Argo CD API URL must start with https://."

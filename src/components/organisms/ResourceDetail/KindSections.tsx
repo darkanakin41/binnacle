@@ -514,8 +514,8 @@ function ApplicationSections({ application: { metadata, status, operation }, onO
         )}
       </Section>
       <Section title="Diff, history and rollback">
-        <p>Connect the Argo CD API to see what differs from Git, the sync history, and to roll back.</p>
-        <p className="faint">Binnacle reads Applications through the Kubernetes API: it knows which resources are out of sync, not what Git wants them to be. The Argo CD API connection comes in a later version.</p>
+        <p>The Diff and History tabs show what differs from Git and the syncs to roll back to, once the Argo CD API is set in Settings &gt; Clusters.</p>
+        <p className="faint">They go through the Argo CD API, so Argo CD projects and roles apply there. Through the Kubernetes API, Binnacle knows which resources are out of sync, not what Git wants them to be.</p>
       </Section>
     </>
   );

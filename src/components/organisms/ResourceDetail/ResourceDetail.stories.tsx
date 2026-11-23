@@ -594,7 +594,7 @@ export const Application: Story = {
     const outOfSync = canvas.getByRole("region", { name: "Out of sync" });
     await expect(outOfSync).toHaveTextContent("ConfigMap open-webui-env");
     await expect(outOfSync).not.toHaveTextContent("Deployment");
-    await expect(canvas.getByRole("region", { name: "Diff, history and rollback" })).toHaveTextContent("Connect the Argo CD API");
+    await expect(canvas.getByRole("region", { name: "Diff, history and rollback" })).toHaveTextContent("once the Argo CD API is set in Settings > Clusters");
   },
 };
 

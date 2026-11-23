@@ -36,6 +36,8 @@ export type ClusterSettings = {
   metrics?: { history?: HistorySource; pack?: string; queries?: Record<string, string> };
   /** Rust runs `binary`, a path, else `helm` on the PATH. */
   helm?: { binary?: string };
+  /** Rust reads the URL of the Argo CD API, whose token stays in the OS keychain. */
+  argocd?: { url?: string };
 };
 
 /** A port-forward to restore on launch: `port` of the pod or the Service, on 127.0.0.1:`localPort`. */

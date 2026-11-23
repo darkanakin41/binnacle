@@ -10,6 +10,7 @@ import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
 import type { Denial } from "../../../access";
 import { changedKeys, editedValue, maskedSecret, useRevealed, type SecretAccess, type SecretObject } from "../../../secrets";
 import { yamlEditor } from "./editor";
+import { diffSide } from "./YamlDiff";
 import { problems, type OpenApi } from "./schema";
 
 /** How the YAML view reaches the cluster. Both functions reject with the reason the app or the API server gave. */
@@ -35,15 +36,6 @@ type Review = { text: string; object: unknown; live: string; edited: string; cha
 
 type Refusal = { kind: string; message: string };
 type Check = { state: "running" | "passed" } | { state: "refused"; refusal: Refusal };
-
-// The merge view's own colours are fixed; these follow the theme.
-const diffTheme = EditorView.theme({
-  "&.cm-merge-a .cm-changedLine, .cm-deletedChunk": { backgroundColor: "var(--soft-fail)" },
-  "&.cm-merge-b .cm-changedLine": { backgroundColor: "var(--soft-ok)" },
-  "&.cm-merge-a .cm-changedText": { background: "linear-gradient(var(--fail), var(--fail)) bottom / 100% 2px no-repeat" },
-  "&.cm-merge-b .cm-changedText": { background: "linear-gradient(var(--ok), var(--ok)) bottom / 100% 2px no-repeat" },
-  ".cm-collapsedLines": { color: "var(--fg2)", background: "var(--bg2)" },
-});
 
 type Props = { text: string; label: string; edit: Edit; onClose: () => void };
 
@@ -81,12 +73,7 @@ export function YamlEdit({ text, label, edit, onClose }: Props) {
 
   useEffect(() => {
     if (review) {
-      const side = (name: string) => [
-        EditorState.readOnly.of(true),
-        EditorView.contentAttributes.of({ "aria-label": `${label}, ${name}`, "aria-readonly": "true", tabindex: "0" }),
-        yamlEditor(defaultKeymap),
-        diffTheme,
-      ];
+      const side = (name: string) => diffSide(`${label}, ${name}`);
       const merge = new MergeView({
         parent: parent.current!,
         a: { doc: review.live, extensions: side("on the cluster") },

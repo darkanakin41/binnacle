@@ -55,6 +55,7 @@ const meta = {
       { id: "gke", name: "Google Cloud Managed Service for Prometheus", found: 0, total: 9, queries: [] },
     ]),
     onSaveMetricsSecret: fn(async () => {}),
+    onSaveArgoCdToken: fn(async () => {}),
   },
   render: function Render(args) {
     const [settings, setSettings] = useState(args.settings);
@@ -243,6 +244,20 @@ export const Metrics: Story = {
 
     await userEvent.click(within(canvas.getByRole("radiogroup", { name: "History source" })).getByRole("radio", { name: "None" }));
     await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ metrics: undefined }));
+  },
+};
+
+/** The Argo CD API URL goes to the settings, its token only to the OS keychain. */
+export const ArgoCd: Story = {
+  play: async ({ canvas, args }) => {
+    const section = within(canvas.getByRole("region", { name: "Argo CD API" }));
+    await userEvent.type(section.getByLabelText("API URL"), "https://argocd.example.com");
+    await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ argocd: { url: "https://argocd.example.com" } }));
+    await userEvent.type(section.getByLabelText("Argo CD token"), "s3cret");
+    await userEvent.click(section.getByRole("button", { name: "Save" }));
+    await expect(args.onSaveArgoCdToken).toHaveBeenCalledWith("s3cret");
+    await expect(await section.findByText("Saved in the OS keychain")).toBeVisible();
+    await expect(section.getByLabelText("Argo CD token")).toHaveValue("");
   },
 };
 

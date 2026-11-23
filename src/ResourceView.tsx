@@ -17,6 +17,7 @@ import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
 import { ResourceMetrics } from "./ResourceMetrics";
 import { onPath, Relations } from "./Relations";
+import { ArgoDiff, ArgoHistory } from "./ArgoCd";
 import type { ShellTarget } from "./PodShell";
 import type { Edit } from "./components/organisms/YamlView/YamlView";
 import { secretTimeouts, type SecretAccess } from "./secrets";
@@ -273,6 +274,11 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
           )
         }
         relations={onPath(group, kind) && <Relations resource={resource} onOpen={onOpen} />}
+        argoCd={
+          group === "argoproj.io" && kind === "Application" && settings?.argocd?.url
+            ? { diff: <ArgoDiff resource={resource} />, history: <ArgoHistory resource={resource} settings={settings} /> }
+            : undefined
+        }
         edit={edit}
         secret={secret}
         actions={

@@ -6,7 +6,10 @@ use binnacle_kube::argocd::{self, Difference};
 use crate::{CLUSTERS_FILE, load_config, promql, refuse_read_only};
 
 fn keychain(context: &str) -> Result<keyring::Entry, ConnectError> {
-    Ok(keyring::Entry::new("binnacle", &format!("argocd/{context}"))?)
+    Ok(keyring::Entry::new(
+        "binnacle",
+        &format!("argocd/{context}"),
+    )?)
 }
 
 /// The Argo CD API URL of `context` and its token.

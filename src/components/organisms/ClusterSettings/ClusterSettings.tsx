@@ -19,6 +19,7 @@ import { GROUPS } from "../Sidebar/kinds";
 import type { Provenance, Rule } from "../../../provenance";
 import { ProvenanceRules, type TestTarget } from "./ProvenanceRules";
 import { MetricsSource } from "./MetricsSource";
+import { ArgoCdApi } from "./ArgoCdApi";
 import { QueryPacks } from "./QueryPacks";
 import { Row } from "./Row";
 import type { Answer, Detection, HistorySource, Probe, Variables } from "../../../metrics";
@@ -89,11 +90,12 @@ type Props = {
   onTestMetrics: (source: HistorySource, query: string, variables?: Variables) => Promise<Answer>;
   onProbeMetrics: (source: HistorySource) => Promise<Probe[]>;
   onSaveMetricsSecret: (secret: string) => Promise<void>;
+  onSaveArgoCdToken: (token: string) => Promise<void>;
 };
 
 /** Settings > Clusters for one context. Every change is reported at once; the app saves as the user goes. */
 export function ClusterSettings(props: Props) {
-  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, onTestProvenance, onDetectMetrics, onTestMetrics, onProbeMetrics, onSaveMetricsSecret } = props;
+  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, onTestProvenance, onDetectMetrics, onTestMetrics, onProbeMetrics, onSaveMetricsSecret, onSaveArgoCdToken } = props;
   const id = useId();
   const set = (change: Partial<Settings>) => onChange({ ...settings, ...change });
   const setMetrics = (change: Partial<NonNullable<Settings["metrics"]>>) => {
@@ -352,6 +354,8 @@ export function ClusterSettings(props: Props) {
           onTest={(query, variables) => onTestMetrics(history, query, variables)}
         />
       )}
+
+      <ArgoCdApi url={settings.argocd?.url} onChange={(url) => set({ argocd: url ? { url } : undefined })} onSaveToken={onSaveArgoCdToken} />
 
       <ProvenanceRules
         rules={settings.provenance?.rules ?? []}
