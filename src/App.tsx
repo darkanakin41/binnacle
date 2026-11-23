@@ -20,6 +20,7 @@ import { PodLogs, logsView, viewLogs, type LogTarget } from "./PodLogs";
 import { PodShell, shellView, viewShell, type ShellTarget } from "./PodShell";
 import { FORWARDS_VIEW, PortForwards, sameForward } from "./PortForwards";
 import { Overview } from "./OverviewView";
+import { HELM_VIEW, HelmView } from "./HelmView";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
@@ -204,6 +205,7 @@ export default function App() {
                     if (shell) return <PodShell {...shell} />;
                     if (connected && view === "kind:/Overview")
                       return <Overview key={connected} context={connected} settings={clusterSettings?.[connected]} onOpen={(resource) => openResource(resource, true)} />;
+                    if (connected && view === HELM_VIEW) return <HelmView key={connected} context={connected} settings={clusterSettings?.[connected]} />;
                     return (
                       connected &&
                       view.startsWith("kind:") && (

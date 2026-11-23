@@ -360,6 +360,22 @@ export function ClusterSettings(props: Props) {
         onTest={onTestProvenance}
       />
 
+      <section className="csec" aria-labelledby={`${id}-helm`}>
+        <h3 id={`${id}-helm`}>Helm</h3>
+        <div className="fcard">
+          <Row label="Helm binary" hint="Its path; empty runs helm from the PATH" htmlFor={`${id}-helm-binary`}>
+            <Input
+              id={`${id}-helm-binary`}
+              className="wide"
+              value={settings.helm?.binary ?? ""}
+              placeholder="helm"
+              spellCheck={false}
+              onChange={(e) => set({ helm: text(e.target.value) === undefined ? undefined : { binary: e.target.value } })}
+            />
+          </Row>
+        </div>
+      </section>
+
       <details className="csec">
         <summary>
           <h3>Advanced</h3>

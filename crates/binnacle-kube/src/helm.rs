@@ -79,11 +79,16 @@ impl Helm {
         )
     }
 
-    /// The values the user gave the release, as YAML.
+    /// The values the user gave the release, as YAML; empty for none, which helm prints as `null`.
     pub async fn values(&self, namespace: &str, name: &str) -> Result<String, ConnectError> {
         let flags = [format!("--namespace={namespace}"), "--output=yaml".into()];
         let output = self.run(&["get", "values"], &flags, &[name], None).await?;
-        Ok(String::from_utf8_lossy(&output).into_owned())
+        let values = String::from_utf8_lossy(&output);
+        Ok(if values.trim() == "null" {
+            String::new()
+        } else {
+            values.into_owned()
+        })
     }
 
     /// The revisions of the release, oldest first.

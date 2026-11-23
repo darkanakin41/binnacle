@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { Sidebar } from "./components/organisms/Sidebar/Sidebar";
-import { groupKinds, kindId, OVERVIEW, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
+import { groupKinds, HELM_RELEASES, kindId, OVERVIEW, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
 import type { ConnectError } from "./App";
 import { DEFAULT_OPEN, DEFAULT_PINNED, type ClusterSettings } from "./clusters";
 
@@ -35,7 +35,7 @@ export function ClusterSidebar({
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    invoke<ServedKind[]>("sidebar_kinds", { context }).then((served) => setKinds([OVERVIEW, ...served]), (error: ConnectError) => setError(error.message));
+    invoke<ServedKind[]>("sidebar_kinds", { context }).then((served) => setKinds([OVERVIEW, HELM_RELEASES, ...served]), (error: ConnectError) => setError(error.message));
   }, [context]);
   useEffect(() => localStorage.setItem(key, JSON.stringify(layout)), [key, layout]);
 

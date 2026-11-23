@@ -1,7 +1,7 @@
 import type { Environment } from "./clusters";
 
 /** The destructive actions. Apply without a diff is no settings choice: production refuses it. */
-export type Action = "delete" | "scale-to-zero" | "restart" | "force-sync" | "apply-managed" | "apply-without-diff" | "drain" | "delete-namespace";
+export type Action = "delete" | "scale-to-zero" | "restart" | "force-sync" | "helm" | "apply-managed" | "apply-without-diff" | "drain" | "delete-namespace";
 /** What an action lands on: one object, or the whole cluster. */
 export type Scope = "object" | "cluster";
 /** Outside production: a plain confirm, or typing the name. */
@@ -21,6 +21,7 @@ export const ACTIONS: { action: Action; label: string; scope: Scope }[] = [
   { action: "scale-to-zero", label: "Scale to 0", scope: "object" },
   { action: "restart", label: "Restart a workload", scope: "object" },
   { action: "force-sync", label: "Force sync, renew or Argo CD sync", scope: "object" },
+  { action: "helm", label: "Upgrade or roll back a Helm release", scope: "object" },
   { action: "apply-managed", label: "Apply over a managed resource", scope: "object" },
   { action: "drain", label: "Cordon or drain a node", scope: "cluster" },
   { action: "delete-namespace", label: "Delete a namespace", scope: "cluster" },

@@ -13,10 +13,12 @@ export type KindGroup = { id: string; title: string; kinds: SidebarKind[] };
 /** Not a kind: the cluster overview, listed first in the Cluster group so the sidebar and its kind finder reach it. */
 export const OVERVIEW: ServedKind = { group: "", kind: "Overview", plural: "overview", locked: false };
 
+/** Not a kind either: the Helm releases, which the helm binary lists. */
+export const HELM_RELEASES: ServedKind = { group: "", kind: "HelmRelease", plural: "helmreleases", locked: false };
+
 export const kindId = ({ group, kind }: { group: string; kind: string }) => `${group}/${kind}`;
 
-// The built-in groups and their kinds in sidebar order, keyed "<API group>/<Kind>". Helm releases are not a kind;
-// they come with the Helm phase.
+// The built-in groups and their kinds in sidebar order, keyed "<API group>/<Kind>".
 export const GROUPS: { id: string; title: string; kinds: string[] }[] = [
   { id: "cluster", title: "Cluster", kinds: ["/Overview", "/Node", "/Namespace", "/Event"] },
   {
@@ -69,7 +71,7 @@ export const GROUPS: { id: string; title: string; kinds: string[] }[] = [
       "rbac.authorization.k8s.io/ClusterRoleBinding",
     ],
   },
-  { id: "helm", title: "Helm", kinds: [] },
+  { id: "helm", title: "Helm", kinds: ["/HelmRelease"] },
   { id: "argo", title: "Argo CD", kinds: ["argoproj.io/Application", "argoproj.io/ApplicationSet", "argoproj.io/AppProject"] },
 ];
 
@@ -81,6 +83,7 @@ const SHORT: Record<string, string> = {
   "admissionregistration.k8s.io/ValidatingWebhookConfiguration": "Validating webhooks",
   "/PersistentVolumeClaim": "PVCs",
   "/PersistentVolume": "PVs",
+  "/HelmRelease": "Releases",
 };
 
 /** The plural in the case of the kind: NetworkPolicy and networkpolicies give NetworkPolicies. */

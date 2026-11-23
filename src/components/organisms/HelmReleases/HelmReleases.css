@@ -1,0 +1,82 @@
+.helm {
+  height: 100%;
+  overflow: auto;
+  font-size: var(--t12);
+}
+
+.helm-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+}
+
+.helm-head h1,
+.helm-head h2 {
+  margin: 0 auto 0 0;
+  font-size: var(--t16);
+  font-weight: 600;
+}
+
+.helm-head h2 {
+  font-size: var(--t13);
+}
+
+.helm-head .faint {
+  font-size: var(--t13);
+  font-weight: 400;
+}
+
+.helm-pad {
+  padding: 0 var(--s4);
+}
+
+.helm-table {
+  border-collapse: collapse;
+  margin: 0 var(--s4);
+}
+
+.helm-table th,
+.helm-table td {
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.helm-table th {
+  color: var(--fg2);
+  font-weight: 500;
+}
+
+.helm-table tr.sel {
+  background: var(--bg2);
+}
+
+.helm-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.helm-name:hover {
+  text-decoration: underline;
+}
+
+.helm-detail {
+  margin-top: var(--s4);
+  border-top: 1px solid var(--line);
+}
+
+.helm-detail > :not(.helm-head) {
+  margin-inline: var(--s4);
+}
+
+.helm-values {
+  margin: var(--s3) 0;
+  font-family: var(--mono);
+  white-space: pre-wrap;
+}
