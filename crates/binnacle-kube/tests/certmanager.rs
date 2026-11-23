@@ -117,10 +117,12 @@ async fn chain_then_renew(client: Client, kubeconfig: Kubeconfig, context: Strin
     let certificates =
         Api::<DynamicObject>::namespaced_with(client.clone(), &ns, &certificate.resource);
     let status = async || certificates.get("web").await.unwrap().data["status"].clone();
-    eventually("the certificate is Ready", async || {
-        status().await["conditions"]
-            .as_array()
-            .is_some_and(|conditions| {
+    // The Certificate turns Ready before cert-manager ends the issuance by setting the revision and removing the
+    // Issuing condition; a renewal in between is lost.
+    eventually("the certificate is Ready at revision 1", async || {
+        let status = status().await;
+        status["revision"] == 1
+            && status["conditions"].as_array().is_some_and(|conditions| {
                 conditions
                     .iter()
                     .any(|condition| condition["type"] == "Ready" && condition["status"] == "True")
