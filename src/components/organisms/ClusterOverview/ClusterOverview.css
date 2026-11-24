@@ -5,6 +5,10 @@
   overflow: auto;
 }
 
+.overview:has(> .cstrip) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
 .overview ul {
   list-style: none;
   margin: 0;

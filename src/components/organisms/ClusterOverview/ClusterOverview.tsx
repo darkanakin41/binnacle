@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { formatCpu, formatMemory } from "../../../metrics";
 import { concernActions, type Capacity, type Concern, type ConcernView, type Heavy, type Overview } from "../../../overview";
 import { STATUS } from "../../../theme/status";
@@ -9,6 +10,8 @@ import "./ClusterOverview.css";
 type Props = {
   /** The cluster's display name. */
   cluster: string;
+  /** Every connected cluster at a glance, above the overview of this one. */
+  strip?: ReactNode;
   overview: Overview;
   /** Why some warnings could not be read, such as the CPU throttling without a PromQL source. */
   notes?: string[];
@@ -21,12 +24,13 @@ type Props = {
 const CHECKED = "pods, nodes, PVCs, jobs, HPAs, certificates and Argo CD apps";
 
 /** The overview of a cluster, health first: what needs attention and why, then the use against capacity. */
-export function ClusterOverview({ cluster, overview, notes = [], refreshing, onRefresh, onOpen }: Props) {
+export function ClusterOverview({ cluster, strip, overview, notes = [], refreshing, onRefresh, onOpen }: Props) {
   const { concerns, healthy } = overview;
   const warnings = concerns.filter(({ fromMetrics }) => fromMetrics).length;
   const unhealthy = concerns.length - warnings;
   return (
     <div className="overview" data-region="list" tabIndex={0}>
+      {strip}
       <div className="ov-head">
         <h1>
           Overview <span className="faint">{cluster}</span>

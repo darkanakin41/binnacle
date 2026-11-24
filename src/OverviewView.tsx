@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ConnectError } from "./App";
 import { displayName, type ClusterSettings } from "./clusters";
 import { ClusterOverview } from "./components/organisms/ClusterOverview/ClusterOverview";
@@ -8,7 +8,15 @@ import { THROTTLING_PANEL, THROTTLING_WINDOW, throttled, type Concern, type Conc
 import type { Resource } from "./Palette";
 import type { Status } from "./theme/status";
 
-type Props = { context: string; settings?: ClusterSettings; onOpen: (resource: Resource, view: ConcernView) => void };
+type Props = {
+  context: string;
+  settings?: ClusterSettings;
+  onOpen: (resource: Resource, view: ConcernView) => void;
+  /** Runs on Refresh too, such as to probe the other connected clusters again. */
+  onRefresh?: () => void;
+  /** Every connected cluster at a glance, above the overview. */
+  strip?: ReactNode;
+};
 
 // From the least to the most severe, as crates/binnacle-kube/src/health.rs orders them.
 const RANK: Status[] = ["ok", "limit", "unk", "pend", "term", "fail"];
@@ -30,7 +38,7 @@ async function throttling(context: string, cluster: string, metrics: ClusterSett
 }
 
 /** The overview of a connected cluster, read when it opens and on Refresh. */
-export function Overview({ context, settings, onOpen }: Props) {
+export function Overview({ context, settings, onOpen, onRefresh, strip }: Props) {
   const cluster = displayName(context, settings);
   const [overview, setOverview] = useState<Data>();
   const [notes, setNotes] = useState<string[]>([]);
@@ -71,10 +79,14 @@ export function Overview({ context, settings, onOpen }: Props) {
       {error && <p role="alert">The last refresh failed: {error}</p>}
       <ClusterOverview
         cluster={cluster}
+        strip={strip}
         overview={overview}
         notes={notes}
         refreshing={refreshing}
-        onRefresh={refresh}
+        onRefresh={() => {
+          refresh();
+          onRefresh?.();
+        }}
         onOpen={({ group, kind, namespace, name }, view) => onOpen({ context, group, kind, namespace, name }, view)}
       />
     </>

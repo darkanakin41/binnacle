@@ -16,7 +16,7 @@ function saveFavourites(favourites: string[]) {
 /**
  * The data of Home: the clusters, their snapshots and live probes, and the pinned ones. `home` is Home itself, `open`
  * connects a cluster, `connected` lists the contexts connected since the app started, and `connections` is how
- * Settings > Clusters shows each one.
+ * Settings > Clusters shows each one. `reach` is what the last probe of each said, and `probe` asks again.
  */
 export function useHome(onConnected: (context: string) => void, settings: AllClusterSettings) {
   const [clusters, setClusters] = useState<HomeCluster[]>();
@@ -115,5 +115,5 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
       return [context, { connecting: opening === context, version, error }];
     }),
   );
-  return { home, clusters: clusters ?? [], connected, connections, open };
+  return { home, clusters: clusters ?? [], connected, connections, open, reach, probe };
 }

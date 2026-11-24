@@ -14,6 +14,7 @@ import { StatusBar } from "./components/organisms/StatusBar/StatusBar";
 import { ClusterTabs } from "./components/organisms/ClusterTabs/ClusterTabs";
 import { ContextBar, type ClusterStatus } from "./components/organisms/ContextBar/ContextBar";
 import { ClusterHeader } from "./components/molecules/ClusterHeader/ClusterHeader";
+import { ClusterStrip } from "./components/molecules/ClusterStrip/ClusterStrip";
 import { NamespacePicker } from "./components/molecules/NamespacePicker/NamespacePicker";
 import { IdentityPicker, type Identity, type Impersonation } from "./components/molecules/IdentityPicker/IdentityPicker";
 import { ANYWHERE, editable, KEYMAP, PALETTE_HINTS, REGION_HINTS } from "./keyboard/keys";
@@ -301,7 +302,24 @@ export default function App() {
                     if (view === "kind:/Overview")
                       return asIdentity(
                         connected,
-                        <Overview key={connected} context={connected} settings={clusterSettings?.[connected]} onOpen={(resource, tab) => openResource(resource, true, tab)} />,
+                        <Overview
+                          key={connected}
+                          context={connected}
+                          settings={clusterSettings?.[connected]}
+                          onOpen={(resource, tab) => openResource(resource, true, tab)}
+                          onRefresh={() => contexts.forEach(home.probe)}
+                          strip={
+                            contexts.length > 1 && (
+                              <ClusterStrip
+                                clusters={home.clusters.filter(({ context }) => contexts.includes(context))}
+                                settings={clusterSettings}
+                                reach={home.reach}
+                                current={connected}
+                                onSelect={setConnected}
+                              />
+                            )
+                          }
+                        />,
                       );
                     if (view === HELM_VIEW) return asIdentity(connected, <HelmView key={connected} context={connected} settings={clusterSettings?.[connected]} />);
                     return (
