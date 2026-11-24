@@ -73,6 +73,7 @@ export const KEYMAP: ShortcutGroup[] = [
       { keys: ["Esc"], label: "Back to the list" },
       { keys: [":"], label: "Go to kind" },
       { keys: ["?"], label: "Show or hide all keys" },
+      { keys: ["Ctrl", ","], label: "Open settings" },
     ],
   },
   {

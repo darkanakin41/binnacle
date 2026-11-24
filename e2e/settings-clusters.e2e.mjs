@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
-import { startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 
@@ -39,7 +39,7 @@ test("shows a renamed cluster on Home, after a restart too", async () => {
   driver = await startApp();
   await retype(await openClusterSettings(context), "e2e-lab");
   await driver.wait(until.elementLocated(By.xpath('//h2[.="e2e-lab"]')), 10_000);
-  await driver.findElement(By.css(".settings-toggle")).click();
+  await closeSettings(driver);
   await assertHome("e2e-lab");
 
   await stopApp(driver);
@@ -48,7 +48,7 @@ test("shows a renamed cluster on Home, after a restart too", async () => {
 
   // An empty name goes back to the context, which leaves the saved settings as the other e2e files expect them.
   await retype(await openClusterSettings("e2e-lab"), "");
-  await driver.findElement(By.css(".settings-toggle")).click();
+  await closeSettings(driver);
   await assertHome(context, "e2e-lab");
 });
 
@@ -69,6 +69,6 @@ test("keeps the scrolled settings below the cluster tabs", async () => {
       };`);
     assert.deepEqual(layout, { pageScrolls: false, tabsTop: 0, open: true });
   } finally {
-    await driver.findElement(By.css(".settings-toggle")).click();
+    await closeSettings(driver);
   }
 });

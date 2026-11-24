@@ -12,6 +12,8 @@ import type { Answer, Detection, Probe } from "./metrics";
 import { PortForwards, type SavedForwards } from "./PortForwards";
 import "./Settings.css";
 
+export const SETTINGS_VIEW = "settings";
+
 /** A section of a cluster's settings to open at, such as from a detail that needs a metrics source. */
 export type SettingsAt = { context: string; section: "connection" | "metrics" | "packs" | "provenance" };
 

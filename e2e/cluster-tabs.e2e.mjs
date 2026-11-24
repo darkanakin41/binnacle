@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
-import { startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 
@@ -60,4 +60,5 @@ test("marks a cluster set to production by hand", async () => {
   await driver.findElement(By.xpath('//*[@role="radiogroup"][@aria-label="Environment"]//*[.="By context name"]')).click();
   await assertTab(context);
   assert.equal(await frame(), "0px");
+  await closeSettings(driver);
 });

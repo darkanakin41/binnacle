@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { By, until } from "selenium-webdriver";
-import { startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 
@@ -41,5 +41,6 @@ test("detection finds the k3d Prometheus, which answers a test query and the que
   } finally {
     // Leaves the saved settings as the other e2e files expect them.
     await click(await driver.findElement(By.xpath('//div[@aria-label="History source"]//label[normalize-space()="None"]')));
+    await closeSettings(driver);
   }
 });

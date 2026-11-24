@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
-import { startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 const context = process.env.E2E_CONTEXT;
@@ -68,7 +68,7 @@ test("the Diff tab shows the field changed on the cluster against Git", async ()
   await section.findElement(By.css('input[aria-label="Argo CD token"]')).sendKeys(readFileSync(process.env.E2E_ARGOCD_TOKEN, "utf8").trim());
   await click(await section.findElement(By.xpath('.//button[.="Save"]')));
   await driver.wait(until.elementLocated(By.xpath('//section[.//h3[.="Argo CD API"]]//*[.="Saved in the OS keychain"]')), 10_000);
-  await click(await driver.findElement(By.css(".settings-toggle")));
+  await closeSettings(driver);
 
   await driver.actions().keyDown(Key.CONTROL).sendKeys("k").keyUp(Key.CONTROL).perform();
   await driver.wait(until.elementLocated(By.css('dialog[open] [role="combobox"]')), 10_000);

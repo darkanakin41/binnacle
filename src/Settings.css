@@ -3,6 +3,7 @@
   grid-template-columns: 200px minmax(0, 1fr);
   gap: var(--s6);
   min-height: 0;
+  padding: var(--s4);
 }
 
 .snav {

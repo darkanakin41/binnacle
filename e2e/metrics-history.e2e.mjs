@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
-import { startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 
@@ -16,7 +16,7 @@ after(async () => {
   try {
     await settings();
     await click(await driver.wait(until.elementLocated(By.xpath('//div[@aria-label="History source"]//label[normalize-space()="None"]')), 10_000));
-    await driver.findElement(By.css(".settings-toggle")).click();
+    await closeSettings(driver);
     await driver.findElement(By.css('button[popovertarget="ws-layouts"]')).click();
     await driver.findElement(By.xpath('//button[normalize-space()="Reset to default"]')).click();
   } finally {
@@ -56,7 +56,7 @@ test("without a PromQL source, the Metrics tab of a pod opens the metrics settin
   await click(await driver.wait(until.elementLocated(By.xpath(`//section[contains(@class, "detail")]//button[.="Set up metrics for ${context}"]`)), 30_000));
   await driver.wait(until.elementLocated(By.xpath(`//nav[@aria-label="Settings sections"]//button[@aria-current="page" and .="${context}"]`)), 10_000);
   await driver.wait(until.elementLocated(By.xpath('//button[.="Detect sources"]')), 10_000);
-  await driver.findElement(By.css(".settings-toggle")).click();
+  await closeSettings(driver);
   await driver.findElement(By.css('button[popovertarget="ws-layouts"]')).click();
   await driver.findElement(By.xpath('//button[normalize-space()="Reset to default"]')).click();
 });
@@ -65,7 +65,7 @@ test("the Metrics tab of a pod draws its history from the cluster's Prometheus, 
   await settings();
   await click(await driver.wait(until.elementLocated(By.xpath('//button[.="Detect sources"]')), 10_000));
   await click(await driver.wait(until.elementLocated(By.css('button[aria-label="Use monitoring/prometheus:9090"]')), 30_000));
-  await driver.findElement(By.css(".settings-toggle")).click();
+  await closeSettings(driver);
   const detail = await openPrometheusMetrics();
 
   // Read in one snapshot, as the panels re-render when their queries answer.

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { By, until } from "selenium-webdriver";
-import { startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 
@@ -16,6 +16,7 @@ test("keeps the chosen theme across restarts", async () => {
   await open.click();
   await driver.findElement(By.xpath('//*[@role="radio"][contains(., "Beacon light")]')).click();
   assert.equal(await scheme(), "beacon-light");
+  await closeSettings(driver);
 
   await stopApp(driver);
   driver = await startApp();

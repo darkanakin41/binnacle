@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
-import { startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 const context = process.env.E2E_CONTEXT;
@@ -50,7 +50,7 @@ async function safety({ environment, readOnly }) {
   await radio.click();
   const checkbox = await driver.findElement(By.xpath('//label[normalize-space()="Read-only"]/input'));
   if ((await checkbox.isSelected()) !== readOnly) await checkbox.click();
-  await driver.findElement(By.css(".settings-toggle")).click();
+  await closeSettings(driver);
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 10_000);
 }
 

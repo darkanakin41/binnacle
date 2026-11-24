@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
-import { startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 const context = process.env.E2E_CONTEXT;
@@ -176,7 +176,7 @@ test("lists several forwards, saves one from its toggle, shows them in the clust
   const section = '//section[h3[.="Port forwards"]]';
   await driver.wait(until.elementLocated(By.xpath(row(second.localPort, section))), 10_000);
   assert.ok(await driver.findElement(By.xpath(`${row(first.localPort, section)}//input[@role="switch"]`)).isSelected());
-  await driver.findElement(By.css(".settings-toggle")).click();
+  await closeSettings(driver);
 
   const stopAll = await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Port forwards"]//button[.="Stop all"]')), 10_000);
   await stopAll.click();

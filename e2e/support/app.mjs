@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import { connect } from "node:net";
-import { Builder } from "selenium-webdriver";
+import { Builder, By } from "selenium-webdriver";
 
 let tauriDriver;
 
@@ -61,4 +61,9 @@ function signalGroup(child, signal) {
   } catch {
     // The group already exited.
   }
+}
+
+/** Closes the Settings tab of the workspace, which is saved with the layout and would hide Home in the next e2e file. */
+export async function closeSettings(driver) {
+  await driver.findElement(By.xpath('//span[@class="ws-tab" and normalize-space()="Settings"]/span[contains(@class, "ws-tab-close")]')).click();
 }

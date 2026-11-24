@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
-import { startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 
@@ -59,7 +59,7 @@ test("an object only its field manager names says who manages it is a guess, and
   await rule.click();
   await driver.wait(until.elementLocated(By.xpath(`//nav[@aria-label="Settings sections"]//button[@aria-current="page" and .="${process.env.E2E_CONTEXT}"]`)), 10_000);
   await driver.wait(until.elementLocated(By.css('form[aria-label="Add rule"]')), 10_000);
-  await driver.findElement(By.css(".settings-toggle")).click();
+  await closeSettings(driver);
 });
 
 test("a custom rule from Settings reaches the detection, which the test against a resource shows", async () => {
@@ -86,6 +86,6 @@ test("a custom rule from Settings reaches the detection, which the test against 
     const remove = await driver.findElement(By.css('button[aria-label="Remove rule label app.kubernetes.io/managed-by=Helm"]'));
     await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", remove);
     await remove.click();
-    await driver.findElement(By.css(".settings-toggle")).click();
+    await closeSettings(driver);
   }
 });

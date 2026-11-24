@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button } from "./components/atoms/Button/Button";
 import { ClusterSidebar } from "./ClusterSidebar";
-import { SettingsView, type SettingsAt } from "./Settings";
+import { SETTINGS_VIEW, SettingsView, type SettingsAt } from "./Settings";
 import { allowedNamespaces, displayName, environmentOf, readOnlyWhileDown, type AllClusterSettings, type ClusterSettings, type SavedForward } from "./clusters";
 import type { Outage } from "./table";
 import { useHome } from "./useHome";
@@ -43,8 +43,8 @@ function save(command: string, args: Record<string, unknown>) {
 export default function App() {
   const [error, setError] = useState<string>();
   const [connected, setConnected] = useState<string>();
-  // A cluster's section when a detail opened the settings at it.
-  const [settings, setSettings] = useState<boolean | SettingsAt>(false);
+  // A cluster's section when a detail opened the settings at it; `n` remounts the settings when it is asked again.
+  const [settingsAt, setSettingsAt] = useState<{ at?: SettingsAt; n: number }>({ n: 0 });
   const [theme, setTheme] = useState(storedTheme);
   const [layouts, setLayouts] = useState<SavedLayouts>();
   // Undefined until loaded, and after a failed load, so a save never replaces a file the app could not read.
@@ -112,6 +112,13 @@ export default function App() {
 
   useEffect(() => followSystem(theme), [theme]);
 
+  // A tab in the workspace; an open one is shown rather than a second one opened.
+  const openSettings = (at?: SettingsAt) => {
+    setKeys(false);
+    if (at) setSettingsAt(({ n }) => ({ at, n: n + 1 }));
+    setShow({ view: SETTINGS_VIEW, title: "Settings" });
+  };
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
@@ -120,6 +127,9 @@ export default function App() {
         // Read before the palette takes the focus from the selected detail.
         setSelectedActions(selectedDetailActions());
         setPalette((open) => !open);
+      } else if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === ",") {
+        event.preventDefault();
+        openSettings();
       } else if (event.key === "?" && !editable(event.target)) {
         event.preventDefault();
         setKeys((open) => !open);
@@ -164,7 +174,7 @@ export default function App() {
     ...home.clusters.flatMap(({ context }) =>
       contexts.includes(context) ? [] : [{ id: `connect:${context}`, label: `Connect to ${displayName(context, clusterSettings?.[context])}`, run: () => home.open(context) }],
     ),
-    { id: "settings", label: settings ? "Close settings" : "Open settings", run: () => setSettings(!settings) },
+    { id: "settings", label: "Open settings", keys: ["Ctrl", ","], run: () => openSettings() },
     { id: "keys", label: "Show all keys", keys: ["?"], run: () => setKeys(true) },
     { id: "forwards", label: "Show port forwards", run: () => openForwards() },
     ...THEMES.map(({ id, label }) => ({ id: `theme:${id}`, label: `Choose theme: ${label}`, run: () => chooseTheme(id) })),
@@ -172,7 +182,6 @@ export default function App() {
 
   // `beside` opens it next to the list it was selected in.
   const openResource = (resource: Resource, beside = false, tab?: string) => {
-    setSettings(false);
     setKeys(false);
     const view = resourceView(resource);
     // Without a tab, an open detail keeps its tab, and one opened later starts at its Overview.
@@ -184,7 +193,6 @@ export default function App() {
   const openLogs = (target: LogTarget) => setShow({ view: logsView(target), title: `Logs: ${target.label}` });
   const openShell = (target: ShellTarget) => setShow({ view: shellView(target), title: `Shell: ${target.pod}` });
   const openForwards = () => {
-    setSettings(false);
     setKeys(false);
     setShow({ view: FORWARDS_VIEW, title: "Port forwards" });
   };
@@ -207,7 +215,6 @@ export default function App() {
     setPalette(true);
   };
 
-  // shortcut: a plain toggle stands in for the settings view until the workspace can open it as a tab.
   return (
     <div className={`app env-frame ${connected ? environmentOf(connected, clusterSettings?.[connected]) : "none"}`}>
       {contexts.length > 0 && <ClusterTabs contexts={contexts} settings={clusterSettings} current={connected} onSelect={setConnected} />}
@@ -246,23 +253,10 @@ export default function App() {
           </div>
         )}
         <main>
-          <Button size="sm" className="settings-toggle" onClick={() => setSettings(!settings)}>
-            {settings ? "Close settings" : "Settings"}
+          <Button size="sm" className="settings-toggle" aria-keyshortcuts="Control+," onClick={() => openSettings()}>
+            Settings
           </Button>
-          {settings ? (
-            <SettingsView
-              at={typeof settings === "object" ? settings : undefined}
-              theme={theme}
-              onTheme={chooseTheme}
-              clusters={home.clusters}
-              settings={clusterSettings ?? {}}
-              onChange={changeCluster}
-              connections={home.connections}
-              onConnect={home.open}
-              layouts={layouts ?? {}}
-              onSavedForwards={saveForwards}
-            />
-          ) : keys ? (
+          {keys ? (
             <KeyboardMap groups={KEYMAP} onClose={() => setKeys(false)} />
           ) : (
             <>
@@ -273,7 +267,7 @@ export default function App() {
                   cluster={connected ?? ""}
                   saved={layouts}
                   onSave={(saved) => {
-                    // Kept here too, so the workspace comes back as it was after the settings.
+                    // Kept here too, so the workspace comes back as it was after the keyboard map.
                     setLayouts(saved);
                     save("save_layouts", { layouts: saved });
                   }}
@@ -287,6 +281,22 @@ export default function App() {
                   pickerIn={connected ? layoutSlot : undefined}
                   // A kind's list, `kind:<API group>/<Kind>`, needs the cluster the layout belongs to; an object names its own.
                   render={(view, title) => {
+                    if (view === SETTINGS_VIEW)
+                      return (
+                        <SettingsView
+                          key={settingsAt.n}
+                          at={settingsAt.at}
+                          theme={theme}
+                          onTheme={chooseTheme}
+                          clusters={home.clusters}
+                          settings={clusterSettings ?? {}}
+                          onChange={changeCluster}
+                          connections={home.connections}
+                          onConnect={home.open}
+                          layouts={layouts ?? {}}
+                          onSavedForwards={saveForwards}
+                        />
+                      );
                     const resource = viewResource(view);
                     if (resource)
                       return asIdentity(
@@ -300,7 +310,7 @@ export default function App() {
                           onLogs={openLogs}
                           onShell={openShell}
                           onForwarded={forwarded}
-                          onSettings={(section) => setSettings({ context: resource.context, section })}
+                          onSettings={(section) => openSettings({ context: resource.context, section })}
                         />,
                       );
                     if (view === FORWARDS_VIEW) return <PortForwards title="Port forwards" settings={clusterSettings ?? {}} onSaved={saveForwards} onNew={newForward} />;
@@ -347,7 +357,7 @@ export default function App() {
                           onClose={() => setShow({ closeBeside: true })}
                           onOutage={reportOutage}
                           metricsApi={home.clusters.find((cluster) => cluster.context === connected)?.snapshot?.metricsApi}
-                          onSettings={(section) => setSettings({ context: connected, section })}
+                          onSettings={(section) => openSettings({ context: connected, section })}
                           onSwitchCluster={() => setShow({ view: "clusters", title: "Home" })}
                           onSearch={(query) => {
                             setPaletteQuery(query);
