@@ -9,8 +9,11 @@ export type Level = "other" | "warn" | "error";
 /** `stream` indexes the streams of the window; `time` is RFC 3339 in UTC with 9 fraction digits; `rows` is more than 1 when the line wraps. */
 export type LogLine = { stream: number; time: string; text: string; level: Level; rows: number };
 
-/** `error` is why the last request failed, and the stream retries; `ended` means it read the end of the log. */
-export type StreamState = { pod: string; error?: string; ended: boolean };
+/**
+ * `error` is why the last request failed, and the stream retries; `ended` means it read the end of the log.
+ * `terminated` tells, for the log of a previous container, when it ended (RFC 3339) and with which exit code.
+ */
+export type StreamState = { pod: string; error?: string; ended: boolean; terminated?: { finishedAt: string; exitCode: number } };
 
 /**
  * `lines` from `offset` of the `total` at the level, the widest `width` columns wide. The lines take `rows` rows, and

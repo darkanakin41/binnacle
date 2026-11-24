@@ -18,6 +18,7 @@ export const Default: Story = {
     await expect(canvas.getByRole("heading", { level: 1, name: "Keyboard map" })).toHaveFocus();
     await expect(canvas.getByRole("heading", { level: 2, name: "Anywhere" })).toBeVisible();
     await expect(canvas.getByText("Previous area")).toBeVisible();
+    await expect(canvas.getByRole("heading", { level: 2, name: "Logs" })).toBeVisible();
   },
 };
 

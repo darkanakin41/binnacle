@@ -1,7 +1,7 @@
 // The keyboard model of the "Focus order" and "Keyboard map" prototypes.
 
 /** The focus regions, in F6 order. A region joins the cycle when an element with `data-region="<id>"` is mounted. */
-export const REGIONS = ["cluster-tabs", "search", "context", "sidebar", "list-toolbar", "list", "detail-actions", "detail", "terminal"] as const;
+export const REGIONS = ["cluster-tabs", "search", "context", "sidebar", "list-toolbar", "list", "logs", "detail-actions", "detail", "terminal"] as const;
 export type Region = (typeof REGIONS)[number];
 
 export type Shortcut = { keys: string[]; label: string };
@@ -38,6 +38,12 @@ export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
     { keys: ["Up", "Down"], label: "Move" },
     { keys: ["Enter"], label: "Open" },
     { keys: ["Alt", "1-9"], label: "Layout" },
+  ],
+  logs: [
+    { keys: ["n", "N"], label: "Next match" },
+    { keys: ["Esc"], label: "Clear search" },
+    { keys: ["End"], label: "Follow" },
+    { keys: ["w"], label: "Wrap" },
   ],
   detail: [
     { keys: ["Left", "Right"], label: "On the tabs: switch view" },
@@ -106,6 +112,16 @@ export const KEYMAP: ShortcutGroup[] = [
       { keys: ["Ctrl", "Shift", "["], label: "In the YAML: fold the block at the cursor" },
       { keys: ["Ctrl", "Shift", "]"], label: "In the YAML: unfold the block at the cursor" },
       { keys: ["Esc"], label: "In the YAML search: close it" },
+    ],
+  },
+  {
+    title: "Logs",
+    shortcuts: [
+      { keys: ["n", "N"], label: "Next or previous search match" },
+      { keys: ["Enter"], label: "In the search: next match, with Shift the previous one" },
+      { keys: ["Esc"], label: "Clear the search" },
+      { keys: ["End"], label: "Follow the logs again" },
+      { keys: ["w"], label: "Wrap long lines" },
     ],
   },
   {

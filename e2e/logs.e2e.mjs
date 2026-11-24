@@ -51,8 +51,10 @@ test("follows the logs of a deployment's two pods, wraps, filters and searches t
     60_000,
     "lines of both pods",
   );
-  const pods = await driver.findElement(By.css(`${LOG} ul[aria-label="Pods"]`)).getText();
-  assert.equal(pods.match(/e2e-logger-/g)?.length, 2, pods);
+  // The header names the container and shows each pod by its suffix.
+  assert.equal(await driver.findElement(By.css(`${LOG} .logv-faint`)).getText(), "2 pods, container logger");
+  const pods = await driver.executeScript(`return [...document.querySelectorAll('${LOG} ul[aria-label="Pods"] li')].map((pod) => pod.textContent)`);
+  assert.equal(pods.filter((pod) => pod.startsWith("e2e-logger-")).length, 2, String(pods));
   assert.match(await driver.findElement(By.css(`${LOG} .capchip`)).getText(), /Following 2 of 2 pods/);
 
   // Following: lines printed after the view opened arrive.
@@ -99,5 +101,30 @@ test("follows the logs of a deployment's two pods, wraps, filters and searches t
   await driver.wait(async () => (await driver.findElements(By.css(`${LOG} .logv-count`))).length === 0, 10_000, "the search cleared");
   await log.sendKeys(Key.END);
   await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Logs of deployment/e2e-logger"]//button[.="Following"]')), 10_000, "following again");
+  await resetLayout();
+});
+
+test("shows the log of the previous container with when and how it ended", async () => {
+  // e2e/fixtures/crashloop-pod.yaml: a container that prints "starting" and exits 1, restarted with a back-off.
+  const pods = await driver.wait(until.elementLocated(By.xpath('//nav[@aria-label="Resources"]//button[.//span[@class="tl" and .="Pods"]]')), 30_000);
+  await pods.click();
+  const cell = await driver.wait(until.elementLocated(By.xpath('//*[@role="grid" and @aria-label="Pods"]//td[.="e2e-crashloop"]')), 30_000);
+  await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", cell);
+  await cell.click();
+  const tab = await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Pod e2e-crashloop"]//*[@role="tab" and .="Logs"]')), 30_000);
+  await tab.click();
+  const previous = await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Logs of pod/e2e-crashloop"]//button[.="Previous container"]')), 30_000);
+  await previous.click();
+  const ended = await driver.wait(
+    until.elementLocated(By.xpath('//section[@aria-label="Logs of pod/e2e-crashloop"]//span[@class="logv-faint" and starts-with(., "Ended ")]')),
+    30_000,
+  );
+  assert.match(await ended.getText(), /^Ended \d\d:\d\d:\d\d, exit 1$/);
+  await driver.wait(
+    async () =>
+      (await driver.executeScript(`return [...document.querySelectorAll('section[aria-label="Logs of pod/e2e-crashloop"] .logv-text')].map((text) => text.textContent)`)).includes("starting"),
+    30_000,
+    "the line of the previous container",
+  );
   await resetLayout();
 });

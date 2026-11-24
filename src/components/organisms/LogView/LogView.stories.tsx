@@ -62,10 +62,13 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Two pods, each line tagged with its pod. */
+/** Two pods, each line tagged with its pod; the header names the container and tells the pods apart by suffix. */
 export const SeveralPods: Story = {
   play: async ({ canvas }) => {
+    await expect(canvas.getByText("2 pods, container traefik")).toBeVisible();
+    // The full name is there for screen readers.
     await expect(canvas.getByRole("list", { name: "Pods" })).toHaveTextContent("traefik-6d8f9c7b5-kd8wm");
+    await expect(canvas.getByText("kd8wm")).toBeVisible();
     await expect(canvas.getByText("level=error", { exact: false })).toBeVisible();
     await expect(canvas.getAllByText("B", { selector: ".logv-tag" })).toHaveLength(4);
     await expect(canvas.getByText("14:06:40.112")).toBeVisible();
@@ -205,6 +208,23 @@ export const Toggles: Story = {
     await expect(args.onDownload).toHaveBeenCalled();
     await userEvent.click(canvas.getByRole("button", { name: "Following" }));
     await expect(args.onFollow).toHaveBeenCalledWith(false);
+  },
+};
+
+/** The log of the container before the last restart, with when and how it ended. */
+export const PreviousContainer: Story = {
+  args: {
+    label: "pod/open-webui-6c8d9b7f4-q7m2x",
+    previous: true,
+    container: "open-webui",
+    containers: ["open-webui"],
+    streams: [{ pod: "open-webui-6c8d9b7f4-q7m2x", ended: true, terminated: { finishedAt: "2026-11-21T14:04:22Z", exitCode: 137 } }],
+    lines: LINES.map((line) => ({ ...line, stream: 0 })),
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("previous container open-webui")).toBeVisible();
+    await expect(canvas.getByText("Ended 14:04:22, exit 137")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Previous container" })).toHaveAttribute("aria-pressed", "true");
   },
 };
 

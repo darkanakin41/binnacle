@@ -23,6 +23,10 @@
   font-family: var(--mono);
 }
 
+.logv-faint {
+  color: var(--fg3);
+}
+
 .logv-streams {
   display: flex;
   flex-wrap: wrap;

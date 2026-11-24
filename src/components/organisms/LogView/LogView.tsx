@@ -70,6 +70,8 @@ const LEVELS: { value: Level; label: string }[] = [
 
 export const tagOf = (stream: number) => String.fromCharCode(65 + stream);
 
+const ended = ({ terminated }: StreamState) => terminated && `Ended ${terminated.finishedAt.slice(11, 19)}, exit ${terminated.exitCode}`;
+
 function Tag({ stream }: { stream: number }) {
   return (
     <span className={`logv-tag c${stream % COLOURS}`} aria-hidden="true">
@@ -193,17 +195,28 @@ export function LogView(props: Props) {
     <section className="logv" aria-label={`Logs of ${label}`} style={{ "--logline": `${LINE_HEIGHT}px` } as CSSProperties} onKeyDown={onKeyDown}>
       <div className="logv-bar" data-region="list-toolbar">
         <span className="logv-title">{label}</span>
+        <span className="logv-faint">
+          {[several && `${streams.length} pods`, container && `${previous ? "previous container" : "container"} ${container}`].filter(Boolean).join(", ")}
+        </span>
         {picker}
         {several && (
           <ul className="logv-streams" aria-label="Pods">
-            {streams.map((stream, i) => (
-              <li key={stream.pod} title={stream.error}>
-                <Tag stream={i} />
-                <span className={stream.error ? "logv-pod failed" : "logv-pod"}>{stream.pod}</span>
-              </li>
-            ))}
+            {streams.map((stream, i) => {
+              // The pod's own suffix tells the pods of a workload apart; the full name stays for screen readers.
+              const cut = stream.pod.lastIndexOf("-") + 1;
+              return (
+                <li key={stream.pod} title={[stream.pod, stream.error, previous && ended(stream)].filter(Boolean).join("\n")}>
+                  <Tag stream={i} />
+                  <span className={stream.error ? "logv-pod failed" : "logv-pod"}>
+                    <span className="sr">{stream.pod.slice(0, cut)}</span>
+                    {stream.pod.slice(cut)}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         )}
+        {previous && !several && streams[0] && <span className="logv-faint">{ended(streams[0])}</span>}
         <div className="logv-tools">
           <Input type="search" className="logv-search" aria-label="Search the logs" placeholder="Search" value={search} onChange={(e) => onSearch(e.target.value)} />
           {search && (
@@ -250,7 +263,7 @@ export function LogView(props: Props) {
         aria-label={`Lines of ${label}`}
         aria-busy={loading || undefined}
         tabIndex={0}
-        data-region="list"
+        data-region="logs"
       >
         <div className="logv-spacer" aria-hidden="true" style={{ height: row * LINE_HEIGHT }}>
           <span ref={ruler} style={wrap ? undefined : { width: `${width}ch` }}>

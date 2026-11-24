@@ -153,6 +153,16 @@ struct Stream {
     lines: VecDeque<Line>,
     error: Option<String>,
     ended: bool,
+    terminated: Option<Terminated>,
+}
+
+/// When the previous container of a pod ended, and how.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Terminated {
+    /// RFC 3339.
+    pub finished_at: String,
+    pub exit_code: i64,
 }
 
 /// The lines of one view, a capped buffer per stream, read in windows of the merged lines sorted by time.
@@ -190,6 +200,9 @@ pub struct StreamState<'a> {
     pub error: Option<&'a str>,
     /// The stream reached the end of the log: the container stopped, or the previous container's log was read.
     pub ended: bool,
+    /// How the previous container ended, for a view of its log.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminated: Option<&'a Terminated>,
 }
 
 /// The lines at the level, from `offset`, at most `limit` of them, of the `total` that are. The lines take `rows` rows
@@ -359,6 +372,7 @@ impl LogStore {
                 pod: &stream.pod,
                 error: stream.error.as_deref(),
                 ended: stream.ended,
+                terminated: stream.terminated.as_ref(),
             })
             .collect()
     }
@@ -525,6 +539,18 @@ async fn follow(
     store: Arc<Mutex<LogStore>>,
     stream: usize,
 ) {
+    if options.previous {
+        let pod = path.trim_end_matches("/log");
+        let request = http::Request::get(pod)
+            .body(Vec::new())
+            .expect("the path comes from a pod name");
+        // Without it the view only lacks the end time; reading the log reports a failure.
+        if let Ok(pod) = client.request::<Value>(request).await {
+            let mut store = store.lock().unwrap();
+            store.streams[stream].terminated = terminated(&pod, options.container.as_deref());
+            store.rev += 1;
+        }
+    }
     let mut retry_delay = Duration::from_secs(1);
     loop {
         let since = store.lock().unwrap().last_time(stream).map(str::to_owned);
@@ -580,6 +606,20 @@ async fn follow(
         tokio::time::sleep(retry_delay).await;
         retry_delay = (retry_delay * 2).min(MAX_RETRY_DELAY);
     }
+}
+
+/// How the last terminated `container` of `pod` ended, or its first container's when None.
+fn terminated(pod: &Value, container: Option<&str>) -> Option<Terminated> {
+    let statuses = pod["status"]["containerStatuses"].as_array()?;
+    let status = match container {
+        Some(name) => statuses.iter().find(|status| status["name"] == name)?,
+        None => statuses.first()?,
+    };
+    let last = &status["lastState"]["terminated"];
+    Some(Terminated {
+        finished_at: last["finishedAt"].as_str()?.to_owned(),
+        exit_code: last["exitCode"].as_i64()?,
+    })
 }
 
 #[cfg(test)]
@@ -792,5 +832,20 @@ mod tests {
         assert_eq!(store.find(&errors, 5).map(|found| found.row), Some(0));
         assert_eq!(store.find(&query("absent"), 0), None);
         assert_eq!(store.find(&query(""), 0), None);
+    }
+
+    #[test]
+    fn reads_how_the_previous_container_ended() {
+        let pod = serde_json::json!({"status": {"containerStatuses": [
+            {"name": "sidecar", "lastState": {}},
+            {"name": "web", "lastState": {"terminated": {"finishedAt": "2026-11-21T14:04:22Z", "exitCode": 137}}},
+        ]}});
+        let ended = Terminated {
+            finished_at: "2026-11-21T14:04:22Z".into(),
+            exit_code: 137,
+        };
+        assert_eq!(terminated(&pod, Some("web")), Some(ended));
+        assert_eq!(terminated(&pod, None), None);
+        assert_eq!(terminated(&pod, Some("absent")), None);
     }
 }
