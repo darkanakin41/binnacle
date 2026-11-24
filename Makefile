@@ -61,7 +61,8 @@ it: dev-image cluster eso cert-manager argo-cd promql traefik ## Run the Rust in
 # the objects of the kind details, the logging pods, the deployment to edit, the pod to open shells in, the service to forward with its Ingress, an object as
 # Helm labels it, the Secret to reveal, the ESO chains, a Secret an ExternalSecret owns and the self-signed Certificate
 # to renew, the Argo CD Applications to list, with the cluster's own admin credentials. The Application whose diff the
-# app reads is synced, then its ConfigMap changed; Argo CD gives the token of its admin for it. The app keeps that token
+# app reads is synced, then its ConfigMap changed; Argo CD gives the token of its admin for it, asked from the
+# chart repository pod, as kubectl create --raw sends no JSON content type. The app keeps that token
 # in the Secret Service of a GNOME keyring that a D-Bus session of the test run holds.
 # The Job is created from the CronJob, so the CronJob owns it. The read-only user gets a kubeconfig of its own: the
 # e2e one with its token in place of the admin certificate, and its names suffixed with -readonly.
@@ -103,8 +104,9 @@ e2e: dev-image cluster eso cert-manager argo-cd promql ## Run the end-to-end tes
 	docker exec k3d-$(CLUSTER)-server-0 kubectl -n e2e-argo-diff patch configmap e2e-config --type merge -p '{"data":{"greeting":"drifted"}}'
 	(umask 077 && docker exec k3d-$(CLUSTER)-server-0 kubectl -n argocd get secret argocd-initial-admin-secret \
 		-o go-template='{"username":"admin","password":"{{.data.password | base64decode}}"}' \
-		| docker exec -i k3d-$(CLUSTER)-server-0 kubectl create --raw /api/v1/namespaces/argocd/services/argocd-server:http/proxy/api/v1/session -f - \
-		| sed -n 's/.*"token":"\([^"]*\)".*/\1/p' > $(E2E_ARGOCD_TOKEN))
+		| docker exec -i k3d-$(CLUSTER)-server-0 kubectl -n argocd exec -i deploy/e2e-charts -- wget -qO- \
+			--header 'Content-Type: application/json' --post-file /dev/stdin http://argocd-server/api/v1/session \
+		| sed -n 's/.*"token":"\([^"]*\)".*/\1/p' > $(E2E_ARGOCD_TOKEN) && test -s $(E2E_ARGOCD_TOKEN))
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/readonly-user.yaml
 	(umask 077 && token=$$(docker exec k3d-$(CLUSTER)-server-0 kubectl create token binnacle-e2e-readonly --duration=2h) \
 		&& grep -v client-key-data $(E2E_KUBECONFIG) \
