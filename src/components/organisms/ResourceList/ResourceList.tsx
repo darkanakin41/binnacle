@@ -186,6 +186,9 @@ export function ResourceList(props: Props) {
         } else if (e.key === "Escape") {
           onClose?.();
           if (narrowed) clear();
+        } else if (e.key === "r") {
+          // The notice's retry, while the cluster is down.
+          e.currentTarget.querySelector<HTMLButtonElement>('.outage button[aria-keyshortcuts="r"]')?.click();
         }
       }}
     >

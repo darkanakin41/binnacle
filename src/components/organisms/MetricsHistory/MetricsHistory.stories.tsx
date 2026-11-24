@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import { expect, fn, spyOn, userEvent, waitFor, within } from "storybook/test";
 import { Button } from "../../atoms/Button/Button";
 import { historyPanels, noSource, packQueries, queryProblem, topPods, type QueryOf, type Run } from "../../../history";
 import type { HistorySource, Probe, Series } from "../../../metrics";
@@ -212,8 +212,10 @@ export const Degraded: Story = {
     const memory = within(canvas.getByRole("region", { name: "Memory used" }));
     await userEvent.click(memory.getByRole("button", { name: "Use a direct URL" }));
     await expect(args.onSettings).toHaveBeenCalledWith("metrics");
+    const write = spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     await userEvent.click(memory.getByRole("button", { name: "Copy access request" }));
-    await expect(await memory.findByRole("status")).toHaveTextContent(/copied|Copy failed/);
+    await expect(write).toHaveBeenCalledWith(expect.stringContaining("Please grant me get on services/prometheus-operated/proxy in monitoring"));
+    await expect(await memory.findByRole("status")).toHaveTextContent("Access request copied");
     await userEvent.click(within(canvas.getByRole("region", { name: "CPU used" })).getByRole("button", { name: "Edit query" }));
     await expect(args.onSettings).toHaveBeenLastCalledWith("packs");
     await expect(within(canvas.getByRole("region", { name: "Disk free, fullest filesystem" })).getByRole("button", { name: "Edit query" })).toBeVisible();

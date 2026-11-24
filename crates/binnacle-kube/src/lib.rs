@@ -119,19 +119,7 @@ pub fn cluster_entries(sources: &[Source]) -> Vec<ClusterEntry> {
 /// others, connecting again runs the plugin again, which is how plugins such as kubelogin open the browser.
 /// shortcut: knows the AWS CLI with SSO and the GKE plugin only; add a plugin when its users ask for it.
 pub fn login_command(kubeconfig: &Kubeconfig, context: &str) -> Option<Vec<String>> {
-    let named = kubeconfig
-        .contexts
-        .iter()
-        .find(|named| named.name == context)?;
-    let user = named.context.as_ref()?.user.as_ref()?;
-    let exec = kubeconfig
-        .auth_infos
-        .iter()
-        .find(|named| &named.name == user)?
-        .auth_info
-        .as_ref()?
-        .exec
-        .as_ref()?;
+    let exec = exec_of(kubeconfig, context)?;
     let command = exec.command.as_deref()?;
     let words = |all: &[&str]| all.iter().map(|word| word.to_string()).collect::<Vec<_>>();
     match std::path::Path::new(command).file_stem()?.to_str()? {
@@ -160,6 +148,34 @@ pub fn login_command(kubeconfig: &Kubeconfig, context: &str) -> Option<Vec<Strin
         "gke-gcloud-auth-plugin" => Some(words(&["gcloud", "auth", "login"])),
         _ => None,
     }
+}
+
+/// The command line the exec plugin of `context` runs to get a token, such as `aws eks get-token --cluster-name prod`.
+pub fn exec_command(kubeconfig: &Kubeconfig, context: &str) -> Option<String> {
+    let exec = exec_of(kubeconfig, context)?;
+    let command = exec.command.as_deref()?;
+    Some(
+        std::iter::once(command)
+            .chain(exec.args.iter().flatten().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+fn exec_of<'a>(kubeconfig: &'a Kubeconfig, context: &str) -> Option<&'a kube::config::ExecConfig> {
+    let named = kubeconfig
+        .contexts
+        .iter()
+        .find(|named| named.name == context)?;
+    let user = named.context.as_ref()?.user.as_ref()?;
+    kubeconfig
+        .auth_infos
+        .iter()
+        .find(|named| &named.name == user)?
+        .auth_info
+        .as_ref()?
+        .exec
+        .as_ref()
 }
 
 fn auth_method(user: &kube::config::AuthInfo) -> Option<String> {
@@ -290,6 +306,17 @@ users:
         assert_eq!(login("oidc"), None);
         assert_eq!(login("cert"), None);
         assert_eq!(login("missing"), None);
+        let exec = |context| exec_command(&kubeconfig, context);
+        assert_eq!(
+            exec("eks").as_deref(),
+            Some("/usr/bin/aws eks get-token --profile work")
+        );
+        assert_eq!(exec("gke").as_deref(), Some("gke-gcloud-auth-plugin"));
+        assert_eq!(
+            exec("oidc").as_deref(),
+            Some("kubectl oidc-login get-token")
+        );
+        assert_eq!(exec("cert"), None);
     }
 
     #[test]

@@ -12,7 +12,7 @@ import type { Answer, Detection, Probe } from "./metrics";
 import "./Settings.css";
 
 /** A section of a cluster's settings to open at, such as from a detail that needs a metrics source. */
-export type SettingsAt = { context: string; section: "metrics" | "packs" | "provenance" };
+export type SettingsAt = { context: string; section: "connection" | "metrics" | "packs" | "provenance" };
 
 type Props = {
   /** Opens the settings of a cluster at one of its sections. */

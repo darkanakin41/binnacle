@@ -143,6 +143,22 @@ fn retry_cluster(watches: State<'_, WatchManager>, context: String) {
     watches.retry(&context);
 }
 
+/// What signing in to a context runs: the token command of its exec plugin, and the login command when the app knows it.
+#[derive(serde::Serialize)]
+struct SignIn {
+    exec: Option<String>,
+    login: Option<String>,
+}
+
+#[tauri::command]
+fn sign_in_commands(app: tauri::AppHandle, context: String) -> Result<SignIn, String> {
+    let kubeconfig = kubeconfig(&app)?;
+    Ok(SignIn {
+        exec: binnacle_kube::exec_command(&kubeconfig, &context),
+        login: binnacle_kube::login_command(&kubeconfig, &context).map(|words| words.join(" ")),
+    })
+}
+
 /// Signs the user of a context in again with the login command of its exec plugin, when the app knows it, then has
 /// the watches of the context try again, which runs the plugin again.
 #[tauri::command]
@@ -851,6 +867,7 @@ pub fn run() {
             probe_cluster,
             retry_cluster,
             relogin,
+            sign_in_commands,
             add_kubeconfig,
             load_favourites,
             save_favourites,

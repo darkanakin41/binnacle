@@ -4,7 +4,7 @@ import { denial, type Denial } from "./access";
 import type { ConnectError } from "./App";
 import type { Resource } from "./Palette";
 import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
-import { ClusterOutage } from "./components/molecules/ClusterOutage/ClusterOutage";
+import { ClusterOutage, type SignIn } from "./components/molecules/ClusterOutage/ClusterOutage";
 import { NoMetricsApi } from "./components/molecules/NoMetricsApi/NoMetricsApi";
 import type { SettingsAt } from "./Settings";
 import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
@@ -32,13 +32,15 @@ type Props = {
   metricsApi?: boolean;
   /** Opens the settings of the cluster at a section. */
   onSettings: (section: SettingsAt["section"]) => void;
+  /** Shows the clusters, to work on another one while this one is down. */
+  onSwitchCluster: () => void;
 };
 
 /**
  * The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust; for a kind
  * the sidebar locks, why the user may not list it. While its watch is down, it keeps the rows and says why.
  */
-export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onSearch, metricsApi, onSettings }: Props) {
+export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onSearch, metricsApi, onSettings, onSwitchCluster }: Props) {
   const slash = id.lastIndexOf("/");
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
@@ -73,6 +75,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   const [outage, setOutage] = useState<Outage>();
   const [now, setNow] = useState(Date.now);
   const [signIn, setSignIn] = useState<{ busy: boolean; error?: string }>({ busy: false });
+  const [signInCommands, setSignInCommands] = useState<SignIn>();
   const [hideMetrics, setHideMetrics] = useState(false);
   const metrics = (pods || (group === "" && kind === "Node")) && !hideMetrics;
 
@@ -84,6 +87,11 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     return () => clearInterval(tick);
   }, [context, outage, onOutage]);
   useEffect(() => () => onOutage(context, undefined), [context, onOutage]);
+
+  const expired = outage?.error.kind === "login";
+  useEffect(() => {
+    if (expired) invoke<SignIn>("sign_in_commands", { context }).then(setSignInCommands, () => {});
+  }, [context, expired]);
 
   useEffect(() => {
     let current = true;
@@ -164,6 +172,9 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
             now={now}
             stale={shown.columns.length > 0}
             onRetry={() => invoke("retry_cluster", { context })}
+            signIn={signInCommands}
+            onEditConnection={() => onSettings("connection")}
+            onSwitchCluster={onSwitchCluster}
             signingIn={signIn.busy}
             signInError={signIn.error}
             onSignIn={() => {

@@ -320,6 +320,7 @@ export default function App() {
                           onOutage={reportOutage}
                           metricsApi={home.clusters.find((cluster) => cluster.context === connected)?.snapshot?.metricsApi}
                           onSettings={(section) => setSettings({ context: connected, section })}
+                          onSwitchCluster={() => setShow({ view: "clusters", title: "Home" })}
                           onSearch={(query) => {
                             setPaletteQuery(query);
                             setSelectedActions(undefined);
