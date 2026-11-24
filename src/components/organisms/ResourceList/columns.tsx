@@ -30,14 +30,14 @@ export function relative(time: string, now = Date.now()): string {
 const text = (cell: unknown) => (cell == null ? "" : typeof cell === "object" ? JSON.stringify(cell) : String(cell));
 
 /**
- * The columns `kubectl get` shows, from the server's column definitions, with a Namespace column after the name for
- * namespaced kinds and a Managed by column before the age, after the CPU and Memory columns of pods and nodes with
- * `metrics`. The Age cell is rendered from the creation time, as the server's one goes stale, and so is an event's Last
+ * The columns `kubectl get` shows, and a pod's Node, from the server's column definitions, Status first, with a
+ * Namespace column after the name for namespaced kinds and a Managed by column before the age, after the CPU and Memory
+ * columns of pods and nodes with `metrics`. The Age cell is rendered from the creation time, as the server's one goes stale, and so is an event's Last
  * Seen.
  */
 export function listColumns(columns: ServerColumn[], namespaced: boolean, metrics = false): Column<Row>[] {
   const shown = columns.flatMap(({ name, type, format, priority }, index): Column<Row>[] => {
-    if (priority !== 0) return [];
+    if (priority !== 0 && name !== "Node") return [];
     if (name === "Name") return [{ key: name, header: name, name: true, sortable: true, render: (row) => row.name }];
     if (name === "Age") return [{ key: name, header: name, width: 64, numeric: true, sortable: true, render: (row) => age(row.created) }];
     if (name === "Last Seen") {
@@ -73,7 +73,10 @@ export function listColumns(columns: ServerColumn[], namespaced: boolean, metric
     return [{ key: name, header: name, numeric, width: numeric ? 80 : undefined, sortable: true, render: (row) => text(row.cells[index]) }];
   });
   if (shown.length === 0) return shown;
-  const ageAt = shown.findIndex((column) => column.key === "Age");
+  const statusAt = shown.findIndex((column) => column.key === "Status");
+  if (statusAt > 0) shown.unshift(...shown.splice(statusAt, 1));
+  const ageAt
+ = shown.findIndex((column) => column.key === "Age");
   // Not sortable: it is not a server column.
   shown.splice(ageAt < 0 ? shown.length : ageAt, 0, { key: "Managed by", header: "Managed by", width: 136, render: (row) => row.managedBy });
   if (metrics) {
