@@ -84,6 +84,20 @@ pub async fn can_i(
     Ok(verdict)
 }
 
+/// What the user can do in `namespace` of a context, a line per common task, from the cached SelfSubjectRulesReview.
+#[tauri::command]
+pub async fn permission_summary(
+    watches: State<'_, WatchManager>,
+    reviews: State<'_, Reviews>,
+    context: String,
+    namespace: String,
+) -> Result<binnacle_kube::access::Summary, ConnectError> {
+    Ok(reviews
+        .rules(&watches, &context, &namespace)
+        .await?
+        .summary())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

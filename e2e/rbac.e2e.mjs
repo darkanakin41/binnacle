@@ -52,6 +52,18 @@ test("a kind the user may not list opens on why, with the kubectl check", async 
   assert.match(text, new RegExp(`may not list secrets in default`));
   assert.match(text, new RegExp(`kubectl auth can-i list secrets -n default --context ${context}`));
   assert.ok(await denied.findElement(By.xpath('.//button[.="Copy access request"]')).isEnabled());
+
+  // Beside it, what the user can do in the namespace, from the rules review, and a way to another namespace.
+  const summary = await driver.wait(until.elementLocated(By.css('section[aria-label="What you can do in default"]')), 10_000);
+  const row = (what) => summary.findElement(By.xpath(`.//tr[th[.="${what}"]]`)).getText();
+  assert.match(await row("Pods"), /get, list, watch\s+Allowed/);
+  assert.match(await row("Shell (pods/exec)"), /Not allowed/);
+  assert.match(await row("Secrets"), /Not allowed/);
+  const switchNamespace = await summary.findElement(By.xpath('.//button[.="Switch namespace"]'));
+  await driver.executeScript("arguments[0].scrollIntoView({block: 'center'})", switchNamespace);
+  await switchNamespace.click();
+  await driver.wait(() => driver.executeScript('return document.getElementById("ctx-namespaces").matches(":popover-open")'), 10_000, "the namespace picker opens");
+  await driver.actions().sendKeys(Key.ESCAPE).perform();
 });
 
 test("Delete, Shell and Edit YAML of a pod are disabled with the reason RBAC gives", async () => {

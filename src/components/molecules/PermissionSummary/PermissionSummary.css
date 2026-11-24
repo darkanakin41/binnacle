@@ -1,0 +1,38 @@
+.permsum {
+  margin: 0 var(--s4) var(--s4);
+  padding: var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--bg2);
+}
+
+.permsum-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.permsum h3,
+.permsum p {
+  margin: 0;
+}
+
+.permsum table {
+  width: 100%;
+  margin: var(--s3) 0;
+  border-collapse: collapse;
+  font-size: var(--t12);
+}
+
+.permsum th,
+.permsum td {
+  padding: var(--s1) var(--s2);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-weight: normal;
+}
+
+.permsum-verbs {
+  font-family: var(--mono);
+}

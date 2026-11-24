@@ -877,6 +877,7 @@ pub fn run() {
             cluster_status,
             list_namespaces,
             access::can_i,
+            access::permission_summary,
             search_resources,
             resource_detail,
             resource_relations,

@@ -6,6 +6,7 @@ import type { Resource } from "./Palette";
 import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ClusterOutage, type SignIn } from "./components/molecules/ClusterOutage/ClusterOutage";
 import { NoMetricsApi } from "./components/molecules/NoMetricsApi/NoMetricsApi";
+import { PermissionSummary, type Summary } from "./components/molecules/PermissionSummary/PermissionSummary";
 import type { SettingsAt } from "./Settings";
 import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
 import type { ServedKind } from "./components/organisms/Sidebar/kinds";
@@ -71,7 +72,8 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   const [grouping, setGrouping] = useState<Grouping>();
   const [selected, setSelected] = useState<string>();
   // undefined until the access review answers, null when the user may list the kind.
-  const [locked, setLocked] = useState<{ title: string; denial: Denial } | null>();
+  const [locked, setLocked] = useState<{ title: string; denial: Denial; namespace?: string } | null>();
+  const [summary, setSummary] = useState<Summary>();
   const [outage, setOutage] = useState<Outage>();
   const [now, setNow] = useState(Date.now);
   const [signIn, setSignIn] = useState<{ busy: boolean; error?: string }>({ busy: false });
@@ -106,6 +108,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
         setLocked({
           title: `You cannot list ${label}${namespace ? ` in ${namespace}` : ""}`,
           denial: denial(context, { verb: "list", group, plural: served.plural, namespace }),
+          namespace,
         });
       },
       () => current && setLocked(null),
@@ -114,6 +117,17 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
       current = false;
     };
   }, [context, group, kind, label, picked]);
+
+  const lockedIn = locked?.namespace;
+  useEffect(() => {
+    setSummary(undefined);
+    if (!lockedIn) return;
+    let current = true;
+    invoke<Summary>("permission_summary", { context, namespace: lockedIn }).then((read) => current && setSummary(read), () => {});
+    return () => {
+      current = false;
+    };
+  }, [context, lockedIn]);
 
   const listable = locked === null;
   useEffect(() => {
@@ -152,7 +166,20 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     );
   }, [view, range, sort, filter, grouping, held]);
 
-  if (locked) return <AccessDenied {...locked} />;
+  if (locked)
+    return (
+      <>
+        <AccessDenied {...locked} />
+        {locked.namespace && summary && (
+          <PermissionSummary
+            namespace={locked.namespace}
+            summary={summary}
+            // The picker of the context bar owns its menu, which its chip opens.
+            onSwitchNamespace={() => document.querySelector<HTMLButtonElement>('button[aria-keyshortcuts="Control+Shift+N"]')?.click()}
+          />
+        )}
+      </>
+    );
   return (
     <ResourceList
       label={label}

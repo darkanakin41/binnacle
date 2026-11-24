@@ -36,6 +36,54 @@ impl Rules {
     pub fn allows(&self, verb: &str, group: &str, plural: &str) -> bool {
         self.incomplete || allows(&self.rules, verb, group, plural)
     }
+
+    /// What the user can do in the namespace, a line per common task, from the rules the review listed. An incomplete
+    /// review, from a webhook authorizer, may allow more than it lists.
+    pub fn summary(&self) -> Summary {
+        Summary {
+            permissions: SUMMARY
+                .iter()
+                .map(|&(what, verbs, group, plural)| Permission {
+                    what,
+                    verbs: verbs.join(", "),
+                    allowed: verbs
+                        .iter()
+                        .all(|verb| allows(&self.rules, verb, group, plural)),
+                })
+                .collect(),
+            incomplete: self.incomplete,
+        }
+    }
+}
+
+/// The tasks of the summary: what, the verbs it needs, and the API group and resource it needs them on.
+const SUMMARY: [(&str, &[&str], &str, &str); 8] = [
+    ("Pods", &["get", "list", "watch"], "", "pods"),
+    ("Pod logs", &["get"], "", "pods/log"),
+    ("Shell (pods/exec)", &["create"], "", "pods/exec"),
+    ("Port forward", &["create"], "", "pods/portforward"),
+    (
+        "Deployments",
+        &["get", "list", "watch"],
+        "apps",
+        "deployments",
+    ),
+    ("Edit any resource", &["patch", "update"], "*", "*"),
+    ("ConfigMaps", &["get", "list", "watch"], "", "configmaps"),
+    ("Secrets", &["list"], "", "secrets"),
+];
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Permission {
+    pub what: &'static str,
+    pub verbs: String,
+    pub allowed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Summary {
+    pub permissions: Vec<Permission>,
+    pub incomplete: bool,
 }
 
 /// Whether the user may list each of `kinds` in `namespace`, in the same order, from one SelfSubjectRulesReview.
@@ -139,6 +187,38 @@ mod tests {
         assert!(!allows(&rules, "list", "", "secrets"));
         assert!(!allows(&rules, "list", "", "configmaps"));
         assert!(!allows(&rules, "list", "batch", "jobs"));
+    }
+
+    #[test]
+    fn summarises_the_common_tasks_a_read_only_role_allows() {
+        let rules = Rules {
+            rules: vec![
+                json!({ "verbs": ["get", "list", "watch"], "apiGroups": ["", "apps"], "resources": ["pods", "pods/log", "deployments", "configmaps"] }),
+                json!({ "verbs": ["*"], "apiGroups": ["*"], "resources": ["*"], "resourceNames": ["one"] }),
+            ],
+            incomplete: false,
+        };
+        let summary = rules.summary();
+        let allowed: Vec<_> = summary
+            .permissions
+            .iter()
+            .map(|permission| (permission.what, permission.allowed))
+            .collect();
+        assert_eq!(
+            allowed,
+            [
+                ("Pods", true),
+                ("Pod logs", true),
+                ("Shell (pods/exec)", false),
+                ("Port forward", false),
+                ("Deployments", true),
+                ("Edit any resource", false),
+                ("ConfigMaps", true),
+                ("Secrets", false),
+            ]
+        );
+        assert_eq!(summary.permissions[0].verbs, "get, list, watch");
+        assert!(!summary.incomplete);
     }
 
     #[test]
