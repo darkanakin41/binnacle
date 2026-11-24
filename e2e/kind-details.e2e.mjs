@@ -97,4 +97,20 @@ test("a Deployment shows its replicas and pods, and its Logs tab follows them", 
     60_000,
     "lines of both pods",
   );
+
+  // The tab's log view wraps, filters by level and searches like the Logs view.
+  const LOG = 'section.detail[aria-label="Deployment e2e-logger"] section.logv';
+  const log = await driver.findElement(By.css(`${LOG} [role="log"]`));
+  await log.sendKeys("w");
+  await driver.wait(async () => (await log.getAttribute("class")).includes("wrap"), 10_000, "wrapped");
+  await driver.findElement(By.xpath(`//section[@aria-label="Deployment e2e-logger"]//*[@aria-label="Level"]//label[normalize-space()="Error"]`)).click();
+  await driver.wait(
+    () =>
+      driver.executeScript(`const lines = [...document.querySelectorAll('${LOG} .logv-line')];
+        return lines.length > 0 && lines.every((line) => line.classList.contains("error"));`),
+    30_000,
+    "only error lines",
+  );
+  await driver.findElement(By.css(`${LOG} input[aria-label="Search the logs"]`)).sendKeys("error");
+  await driver.wait(async () => /^\d+ of \d+$/.test(await driver.findElement(By.css(`${LOG} .logv-count`)).getText()), 10_000, "the match counter");
 });
