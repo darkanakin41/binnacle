@@ -27,13 +27,14 @@ export function viewLogs(view: string): LogTarget | undefined {
 
 type Shown = { total: number; offset: number; lines: LogLine[]; streams: StreamState[] };
 
-type Props = LogTarget & { settings?: ClusterSettings["logs"] };
+/** `container` is the one shown first, the first of `containers` by default. */
+type Props = LogTarget & { container?: string; settings?: ClusterSettings["logs"] };
 
 /** Follows the logs of the target on a log view in Rust; closing it stops the streams. */
-export function PodLogs({ context, namespace, label, containers, pod, selector, settings = {} }: Props) {
+export function PodLogs({ context, namespace, label, containers, container: first = containers[0], pod, selector, settings = {} }: Props) {
   // Rust follows 20 at most whatever the settings say.
   const max = Math.min(settings.maxStreams ?? 5, 20);
-  const [container, setContainer] = useState(containers[0]);
+  const [container, setContainer] = useState(first);
   const [previous, setPrevious] = useState(settings.previous ?? false);
   const [timestamps, setTimestamps] = useState(settings.timestamps ?? true);
   const [search, setSearch] = useState("");

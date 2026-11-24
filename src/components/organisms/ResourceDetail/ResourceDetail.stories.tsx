@@ -23,7 +23,17 @@ const POD: Detail = {
       annotations: { "kubectl.kubernetes.io/restartedAt": "2026-11-18T09:12:00Z" },
       ownerReferences: [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: "open-webui-6c8d9b7f4", controller: true }],
     },
-    spec: { nodeName: "k3s-w-2" },
+    spec: {
+      nodeName: "k3s-w-2",
+      containers: [
+        {
+          name: "open-webui",
+          image: "ghcr.io/open-webui/open-webui:v0.6.18",
+          ports: [{ containerPort: 8080, protocol: "TCP", name: "http" }],
+          resources: { requests: { cpu: "250m", memory: "512Mi" }, limits: { cpu: "1", memory: "1Gi" } },
+        },
+      ],
+    },
     status: {
       phase: "Running",
       podIP: "10.42.2.118",
@@ -31,9 +41,17 @@ const POD: Detail = {
         { type: "Ready", status: "False", reason: "ContainersNotReady", message: "containers with unready status: [open-webui]" },
         { type: "PodScheduled", status: "True" },
       ],
-      containerStatuses: [{ name: "open-webui", state: { waiting: { reason: "CrashLoopBackOff" } } }],
+      containerStatuses: [
+        {
+          name: "open-webui",
+          ready: false,
+          restartCount: 14,
+          state: { waiting: { reason: "CrashLoopBackOff", message: "back-off 5m0s restarting failed container=open-webui pod=open-webui-6c8d9b7f4-q7m2x" } },
+          lastState: { terminated: { reason: "OOMKilled", exitCode: 137, finishedAt: ago(2) } },
+        },
+      ],
     },
-  },
+  } as Detail["object"],
   ...EXTRA,
   health: { status: "fail", problem: true },
   provenance: {
@@ -45,6 +63,24 @@ const POD: Detail = {
     { type: "Warning", reason: "BackOff", message: "Back-off restarting failed container open-webui", count: 61, last: ago(2) },
     { type: "Normal", reason: "Pulled", message: "Image ghcr.io/open-webui/open-webui:v0.6.18 already present", count: 15, last: ago(2) },
   ],
+};
+
+/** A pod whose init container passed and whose app exits with an error, between two restarts. */
+const CRASHING: Detail = {
+  ...POD,
+  object: {
+    ...POD.object,
+    metadata: { ...POD.object.metadata, name: "api-7d9f-x2k4" },
+    spec: { nodeName: "k3s-w-1", initContainers: [{ name: "migrate", image: "ghcr.io/x/api:2.1" }], containers: [{ name: "api", image: "ghcr.io/x/api:2.1" }, { name: "proxy", image: "envoyproxy/envoy:v1.32" }] },
+    status: {
+      phase: "Running",
+      initContainerStatuses: [{ name: "migrate", ready: true, restartCount: 0, state: { terminated: { reason: "Completed", exitCode: 0 } } }],
+      containerStatuses: [
+        { name: "api", ready: false, restartCount: 3, state: { terminated: { reason: "Error", exitCode: 1, message: "panic: missing DATABASE_URL" } } },
+        { name: "proxy", ready: true, restartCount: 0, state: { running: {} } },
+      ],
+    },
+  } as Detail["object"],
 };
 
 const DEPLOYMENT: Detail = {
@@ -194,6 +230,48 @@ export const Pod: Story = {
   },
 };
 
+/** An OOMKilled container in a CrashLoopBackOff: the cause above everything, with its limit, restarts and next try. */
+export const OomKilled: Story = {
+  args: { logs: fn((start) => <p>The logs of {start ? `${start.container}, previous ${start.previous}` : "the pod"}</p>) },
+  play: async ({ canvas, args }) => {
+    const cause = canvas.getByRole("region", { name: "Failure cause" });
+    await expect(cause).toHaveTextContent("Killed for using too much memory (OOMKilled, exit 137)");
+    // The kubelet retries 5m after the exit 2m ago.
+    await expect(cause).toHaveTextContent(/Container open-webui has a 1Gi memory limit\. It restarted 14 times; the next try is in [23]m\./);
+    const container = canvas.getByLabelText("Container open-webui");
+    await expect(container).toHaveTextContent("Waiting CrashLoopBackOff");
+    await expect(container).toHaveTextContent("OOMKilled, exit 137, 2m ago");
+    await expect(container).toHaveTextContent("cpu 250m / 1; memory 512Mi / 1Gi");
+    await expect(container).toHaveTextContent("8080/TCP http");
+    await userEvent.click(canvas.getByRole("button", { name: "Logs before the crash" }));
+    await expect(canvas.getByRole("tab", { name: "Logs" })).toHaveAttribute("aria-selected", "true");
+    await expect(canvas.getByRole("tabpanel", { name: "Logs" })).toHaveTextContent("The logs of open-webui, previous true");
+    await expect(args.logs).toHaveBeenLastCalledWith({ container: "open-webui", previous: true });
+  },
+};
+
+/** A container that just exited with an error, next to a ready one, after an init container that completed. */
+export const Crashing: Story = {
+  args: { kind: "Pod", name: "api-7d9f-x2k4", detail: CRASHING, logs: () => <p>Logs</p> },
+  play: async ({ canvas }) => {
+    const cause = canvas.getByRole("region", { name: "Failure cause" });
+    await expect(cause).toHaveTextContent("Exited with code 1 (Error)");
+    await expect(cause).toHaveTextContent("Container api restarted 3 times. panic: missing DATABASE_URL");
+    await expect(canvas.getByLabelText("Container migrate")).toHaveTextContent("migrate initTerminated Completed");
+    await expect(canvas.getByLabelText("Container api")).toHaveTextContent("Terminated Error");
+    await expect(canvas.getByLabelText("Container proxy")).toHaveTextContent("Running");
+    await expect(canvas.getByRole("button", { name: "Logs before the crash" })).toBeVisible();
+  },
+};
+
+/** Without a Logs tab, the cause offers no logs. */
+export const OomKilledWithoutLogs: Story = {
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("region", { name: "Failure cause" })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Logs before the crash" })).toBeNull();
+  },
+};
+
 export const Deployment: Story = {
   args: { kind: "Deployment", name: "forgejo", detail: DEPLOYMENT },
   play: async ({ canvas }) => {
@@ -329,7 +407,7 @@ export const CronJobDenied: Story = {
 
 /** A pod's detail has a Logs tab; a workload's header offers the logs of its pods. */
 export const Logs: Story = {
-  args: { logs: <p>The logs of the pod</p>, actions: <button type="button">Logs</button> },
+  args: { logs: () => <p>The logs of the pod</p>, actions: <button type="button">Logs</button> },
   play: async ({ canvas }) => {
     await userEvent.click(canvas.getByRole("tab", { name: "Logs" }));
     await expect(canvas.getByRole("tabpanel", { name: "Logs" })).toHaveTextContent("The logs of the pod");

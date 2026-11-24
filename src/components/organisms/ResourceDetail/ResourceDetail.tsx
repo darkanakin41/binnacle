@@ -9,6 +9,7 @@ import { ManagedBy } from "../../molecules/ManagedBy/ManagedBy";
 import { Tabs } from "../../molecules/Tabs/Tabs";
 import { DetailHeader } from "../DetailHeader/DetailHeader";
 import { age } from "../ResourceList/columns";
+import type { OpenLogs } from "./Containers";
 import { Children, KindSections } from "./KindSections";
 import { Section } from "./Section";
 import { related, summaryStatus, type KubeObject, type Ref } from "./summary";
@@ -41,6 +42,8 @@ export type Detail = {
   routes: ({ hosts: string[]; paths: string[] } | null)[];
 };
 
+export type LogStart = { container: string; previous: boolean };
+
 type Props = {
   kind: string;
   name: string;
@@ -51,8 +54,8 @@ type Props = {
   onOpen: (ref: Ref) => void;
   /** The buttons of the actions the user may run on the object, such as the logs of a workload's pods. */
   actions?: ReactNode;
-  /** The panel of a Logs tab, for a pod. */
-  logs?: ReactNode;
+  /** The panel of a Logs tab, for a pod or a workload; `start` names the container and run the Overview asked for. */
+  logs?: (start?: LogStart) => ReactNode;
   /** The panel of a Metrics tab, for a node, a pod or an HPA. */
   metrics?: ReactNode;
   /** The panel of a Relations tab, for an object on the path a request takes. */
@@ -68,6 +71,7 @@ type Props = {
 /** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its events. */
 export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs, metrics, relations, argoCd, edit, secret }: Props) {
   const [view, setView] = useState("overview");
+  const [logStart, setLogStart] = useState<LogStart>();
   const object = detail?.object;
   // The list's health shows when the object reports no status of its own, such as an HPA at its maximum, or when it
   // finds a problem the status misses, such as a Ready Certificate that is late to renew.
@@ -102,7 +106,29 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
           {error}
         </p>
       )}
-      {detail && <Views detail={detail} label={`${kind} ${name}`} refs={refs} view={view} onView={setView} onOpen={onOpen} logs={logs} metrics={metrics} relations={relations} argoCd={argoCd} edit={edit} secret={secret} />}
+      {detail && (
+        <Views
+          detail={detail}
+          label={`${kind} ${name}`}
+          refs={refs}
+          view={view}
+          onView={setView}
+          onOpen={onOpen}
+          logs={logs?.(logStart)}
+          onLogs={
+            logs &&
+            ((container, previous) => {
+              setLogStart({ container, previous });
+              setView("logs");
+            })
+          }
+          metrics={metrics}
+          relations={relations}
+          argoCd={argoCd}
+          edit={edit}
+          secret={secret}
+        />
+      )}
     </section>
   );
 }
@@ -115,6 +141,7 @@ type ViewsProps = {
   onView: (view: string) => void;
   onOpen: (ref: Ref) => void;
   logs?: ReactNode;
+  onLogs?: OpenLogs;
   metrics?: ReactNode;
   relations?: ReactNode;
   argoCd?: Props["argoCd"];
@@ -123,9 +150,9 @@ type ViewsProps = {
 };
 
 /** The views of a loaded object, one tab each: a new view is one more entry. */
-function Views({ detail, label, refs, view, onView, onOpen, logs, metrics, relations, argoCd, edit, secret }: ViewsProps) {
+function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metrics, relations, argoCd, edit, secret }: ViewsProps) {
   const views = [
-    { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} secret={secret} /> },
+    { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} onLogs={onLogs} secret={secret} /> },
     ...(metrics ? [{ value: "metrics", label: "Metrics", panel: metrics }] : []),
     ...(detail.object.kind === "Node" && detail.object.apiVersion === "v1"
       ? [
@@ -170,12 +197,12 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, metrics, relat
   );
 }
 
-function Overview({ detail, refs, onOpen, secret }: { detail: Detail; refs: Ref[]; onOpen: (ref: Ref) => void; secret?: SecretAccess }) {
+function Overview({ detail, refs, onOpen, onLogs, secret }: { detail: Detail; refs: Ref[]; onOpen: (ref: Ref) => void; onLogs?: OpenLogs; secret?: SecretAccess }) {
   const { metadata, status } = detail.object;
   return (
     // Focusable, so the keyboard reaches and scrolls it.
     <div className="dbody" tabIndex={0}>
-      <KindSections detail={detail} onOpen={onOpen} secret={secret} />
+      <KindSections detail={detail} onOpen={onOpen} secret={secret} onLogs={onLogs} />
       {status?.conditions && status.conditions.length > 0 && (
         <Section title="Conditions">
           <dl className="kv">

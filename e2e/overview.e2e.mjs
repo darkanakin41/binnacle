@@ -1,5 +1,6 @@
 // Not named *.test.mjs, so Vitest leaves it to `make e2e`.
 // `make e2e` creates the pod e2e/fixtures/crashloop-pod.yaml describes, whose container exits at once.
+import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, until } from "selenium-webdriver";
 import { startApp, stopApp } from "./support/app.mjs";
@@ -61,4 +62,16 @@ test("a crash-looping pod appears in the attention list and opens from it", asyn
   await driver.executeScript("arguments[0].scrollIntoView({block: 'center'})", open);
   await open.click();
   await driver.wait(until.elementLocated(By.css('section.detail[aria-label="Pod e2e-crashloop"]')), 30_000);
+
+  // The detail names why the container fails, and opens the logs of the run that crashed.
+  const cause = await driver.wait(until.elementLocated(By.css('section.detail[aria-label="Pod e2e-crashloop"] section[aria-label="Failure cause"]')), 30_000);
+  assert.match(await cause.getText(), /Exited with code 1 \(Error\)/);
+  const crashLogs = await cause.findElement(By.xpath('.//button[.="Logs before the crash"]'));
+  await driver.executeScript("arguments[0].scrollIntoView({block: 'center'})", crashLogs);
+  await crashLogs.click();
+  await driver.wait(
+    () => driver.executeScript(`return [...document.querySelectorAll('section.logv[aria-label="Logs of pod/e2e-crashloop"] .logv-text')].some((line) => line.textContent.includes("starting"))`),
+    30_000,
+    "the line the crashed run printed",
+  );
 });

@@ -206,3 +206,58 @@
 .children li.managed {
   padding-left: var(--s4);
 }
+
+.callout {
+  display: flex;
+  gap: var(--s3);
+  padding: var(--s3);
+  border: 1px solid color-mix(in srgb, var(--fail) 50%, var(--line));
+  border-radius: var(--r3);
+  background: linear-gradient(var(--soft-fail), var(--soft-fail)), var(--bg2);
+  font-size: var(--t12);
+}
+
+.callout .ico {
+  margin-top: 2px;
+  flex: none;
+}
+
+.callout .c-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+  flex: 1;
+}
+
+.callout strong {
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.callout p {
+  margin: 0;
+  color: var(--fg2);
+}
+
+.callout .acts {
+  display: flex;
+  gap: var(--s2);
+  margin-top: var(--s2);
+  flex-wrap: wrap;
+}
+
+.kv.ctr {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--bg2);
+}
+
+.kv.ctr + .kv.ctr {
+  margin-top: var(--s2);
+}
+
+.kv dd.mono {
+  font-family: var(--mono);
+}

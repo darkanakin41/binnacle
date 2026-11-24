@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
+import { PodSections, type OpenLogs, type Pod } from "./Containers";
 import { age, relative } from "../ResourceList/columns";
 import type { Child, Detail } from "./ResourceDetail";
 import { SecretData } from "./SecretData";
@@ -8,7 +9,7 @@ import type { SecretAccess } from "../../../secrets";
 import type { Status } from "../../../theme/status";
 import { apiGroup, type Condition, type KubeObject, type Ref } from "./summary";
 
-type Props = { detail: Detail; onOpen: (ref: Ref) => void; secret?: SecretAccess };
+type Props = { detail: Detail; onOpen: (ref: Ref) => void; secret?: SecretAccess; onLogs?: OpenLogs };
 
 type MetricValue = { averageUtilization?: number; averageValue?: string; value?: string };
 type MetricSource = { name?: string; metric?: { name: string }; target?: MetricValue; current?: MetricValue };
@@ -66,12 +67,14 @@ type IngressRoute = {
 const as = <T,>(object: KubeObject) => object as unknown as T;
 
 /**
- * The sections the Overview of an HPA, a Node, a Job, a CronJob, a Secret, an External Secrets Operator kind, a
+ * The sections the Overview of a Pod, an HPA, a Node, a Job, a CronJob, a Secret, an External Secrets Operator kind, a
  * cert-manager Certificate or issuer, an Argo CD Application or a Traefik IngressRoute shows before the generic ones; none for other kinds.
  */
-export function KindSections({ detail, onOpen, secret }: Props) {
+export function KindSections({ detail, onOpen, secret, onLogs }: Props) {
   const { object } = detail;
   switch (`${apiGroup(object.apiVersion)}/${object.kind}`) {
+    case "/Pod":
+      return <PodSections pod={as<Pod>(object)} onLogs={onLogs} />;
     case "autoscaling/HorizontalPodAutoscaler":
       return <HpaSections hpa={as<Hpa>(object)} namespace={object.metadata.namespace ?? ""} onOpen={onOpen} />;
     case "/Node":

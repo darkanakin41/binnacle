@@ -12,6 +12,7 @@ import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
 import { EditGuard } from "./components/molecules/EditGuard/EditGuard";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
+import type { Pod } from "./components/organisms/ResourceDetail/Containers";
 import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
@@ -263,9 +264,20 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
         error={error}
         onOpen={(ref) => onOpen({ context, ...ref })}
         logs={
-          object &&
-          group === "" &&
-          kind === "Pod" && <PodLogs context={context} namespace={namespace} label={label} pod={name} containers={containersOf(object)} settings={settings?.logs} />
+          object && group === "" && kind === "Pod"
+            ? (start) => (
+            <PodLogs
+              context={context}
+              namespace={namespace}
+              label={label}
+              pod={name}
+              // Init containers last, so the logs open on the first app container.
+              containers={[...containersOf(object), ...((object.spec as Partial<Pod["spec"]>).initContainers ?? []).map((init) => init.name)]}
+              container={start?.container}
+              settings={start ? { ...settings?.logs, previous: start.previous } : settings?.logs}
+            />
+          )
+            : undefined
         }
         metrics={
           object &&

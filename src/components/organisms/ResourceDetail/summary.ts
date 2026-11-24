@@ -1,8 +1,8 @@
 import type { Status } from "../../../theme/status";
+import type { ContainerStatus } from "./Containers";
 
 export type OwnerReference = { apiVersion: string; kind: string; name: string; controller?: boolean };
 export type Condition = { type: string; status: string; reason?: string; message?: string; lastTransitionTime?: string };
-type ContainerStatus = { name: string; state?: { waiting?: { reason?: string }; terminated?: { reason?: string } } };
 
 /** An object as the API server returns it; only the fields the detail reads are typed. */
 export type KubeObject = {
@@ -27,7 +27,7 @@ export type KubeObject = {
 
 // A pod's phase or a container's reason, read from the full object; any other reason is why a container waits or
 // stopped. The lists, badges and Home use crates/binnacle-kube/src/health.rs, which reads the list row instead.
-const POD: Record<string, Status> = { Running: "ok", Succeeded: "ok", Pending: "pend", ContainerCreating: "pend", PodInitializing: "pend", Unknown: "unk" };
+export const POD: Record<string, Status> = { Running: "ok", Succeeded: "ok", Pending: "pend", ContainerCreating: "pend", PodInitializing: "pend", Unknown: "unk" };
 
 /** An object the detail links to. `namespace` is ignored for a cluster-scoped kind. */
 export type Ref = { group: string; kind: string; namespace: string; name: string };
