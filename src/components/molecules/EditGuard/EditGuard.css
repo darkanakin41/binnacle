@@ -17,3 +17,10 @@
 .guard p:last-child {
   margin-bottom: 0;
 }
+
+.guard .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}

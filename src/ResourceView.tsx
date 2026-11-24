@@ -198,7 +198,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
             },
             reload: () => setReads((count) => count + 1),
             denied: editDenied,
-            guard: guard && <EditGuard guard={guard} onOpen={(ref) => open.current({ context, ...ref })} />,
+            guard: guard ? (copyPatch) => <EditGuard guard={guard} onOpen={(ref) => open.current({ context, ...ref })} onCopyPatch={copyPatch} /> : undefined,
           },
     [readOnly, editDenied, secret, context, group, kind, namespace, name, guard],
   );

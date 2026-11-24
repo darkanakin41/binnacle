@@ -14,6 +14,7 @@ import type { Denial } from "../../../access";
 import { changedKeys, editedValue, maskedSecret, useRevealed, type SecretAccess, type SecretObject } from "../../../secrets";
 import { yamlEditor } from "./editor";
 import { diffSide } from "./YamlDiff";
+import { mergePatch } from "./patch";
 import { problems, schemaOf, type OpenApi } from "./schema";
 
 /** How the YAML view reaches the cluster. Both functions reject with the reason the app or the API server gave. */
@@ -34,7 +35,7 @@ export type Edit = {
   /** For a Secret: the diff masks every value and reveals the live value of a changed key on request. */
   secret?: SecretAccess;
   /** Warns that what manages the object overwrites the change; Apply then asks for a confirm. */
-  guard?: ReactNode;
+  guard?: (copyPatch?: () => Promise<void>) => ReactNode;
 };
 
 /** `count` is the changed lines, or for a Secret the changed keys; `schema` whether the schema of the kind checked it. */
@@ -162,6 +163,9 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
     });
   };
 
+  // A Secret is left out: its patch would put the values on a clipboard nothing clears.
+  const copyPatch = review && !edit.secret ? () => navigator.clipboard.writeText(JSON.stringify(mergePatch(parse(text), review.object), null, 2)) : undefined;
+
   const backToEdit = () => {
     checks.current++;
     setReview(undefined);
@@ -214,7 +218,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
           Close <Kbd>Esc</Kbd>
         </Button>
       </div>
-      {edit.guard}
+      {edit.guard?.(copyPatch)}
       {review && edit.secret && review.changed.length > 0 && <ChangedValues keys={review.changed} live={parse(text)} edited={(review.object ?? {}) as SecretObject} access={edit.secret} />}
       {review && (
         <div className="yaml-sides">

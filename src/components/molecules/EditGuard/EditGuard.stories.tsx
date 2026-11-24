@@ -70,4 +70,21 @@ export const FluxHelmRelease: Story = { args: { guard: guard(secret, null, owner
 
 export const Helm: Story = { args: { guard: guard(deployment, null, owner("Helm", "open-webui")) } };
 
+export const CopyPatch: Story = {
+  args: { guard: argo(true, true), onCopyPatch: fn(() => Promise.resolve()) },
+  play: async ({ canvas, args }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Copy the patch" }));
+    await expect(args.onCopyPatch).toHaveBeenCalled();
+    await expect(await canvas.findByRole("status")).toHaveTextContent("Copied the patch");
+  },
+};
+
+export const CopyPatchFailed: Story = {
+  args: { guard: argo(true, true), onCopyPatch: fn(() => Promise.reject(new Error("denied"))) },
+  play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Copy the patch" }));
+    await expect(await canvas.findByRole("status")).toHaveTextContent("Copy failed");
+  },
+};
+
 export const Hover: Story = { parameters: { pseudo: { hover: true } } };

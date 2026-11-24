@@ -222,16 +222,22 @@ export const EditManaged: Story = {
     ...editArgs,
     edit: {
       ...edit(fn((_object: unknown, dryRun: boolean) => (dryRun ? Promise.resolve() : Promise.reject({ kind: "cancelled", message: "" })))),
-      guard: <EditGuard guard={GUARD} onOpen={fn()} />,
+      guard: (copyPatch?: () => Promise<void>) => <EditGuard guard={GUARD} onOpen={fn()} onCopyPatch={copyPatch} />,
     },
   },
   play: async ({ canvas, canvasElement }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
     await expect(canvas.getByRole("note")).toHaveTextContent("This Deployment is deployed by Argo CD app web");
+    // Nothing to copy before the review.
+    await expect(canvas.queryByRole("button", { name: "Copy the patch" })).toBeNull();
     change(canvasElement, "replicas: 1", "replicas: 2");
     await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
     await expect(await canvas.findByText("Server dry run passed")).toBeVisible();
     await expect(canvas.getByRole("note")).toBeVisible();
+    const write = spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await userEvent.click(canvas.getByRole("button", { name: "Copy the patch" }));
+    await expect(write).toHaveBeenCalledWith(JSON.stringify({ spec: { replicas: 2 } }, null, 2));
+    await expect(await canvas.findByText("Copied the patch")).toBeVisible();
     const apply = canvas.getByRole("button", { name: /^Apply anyway\u2026/ });
     // The guarded apply is the neutral button, not the primary one.
     await expect(apply).not.toHaveClass("primary");
