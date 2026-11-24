@@ -30,3 +30,12 @@ export const Close: Story = {
     await expect(args.onClose).toHaveBeenCalledOnce();
   },
 };
+
+/** A page of the settings: no Close button, and the note it is given under the heading. */
+export const InSettings: Story = {
+  args: { onClose: undefined, children: <p>The keys cannot be changed yet.</p> },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("The keys cannot be changed yet.")).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Close keyboard map" })).toBeNull();
+  },
+};

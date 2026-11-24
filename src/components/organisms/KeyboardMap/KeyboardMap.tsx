@@ -1,12 +1,13 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Button } from "../../atoms/Button/Button";
 import { Kbd } from "../../atoms/Kbd/Kbd";
 import type { ShortcutGroup } from "../../../keyboard/keys";
 import "./KeyboardMap.css";
 
-type Props = { groups: ShortcutGroup[]; onClose: () => void };
+type Props = { groups: ShortcutGroup[]; onClose?: () => void; children?: ReactNode };
 
-export function KeyboardMap({ groups, onClose }: Props) {
+/** Without `onClose`, a page of the settings rather than an overlay, with no Close button. */
+export function KeyboardMap({ groups, onClose, children }: Props) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   // Focus moves to the map when it opens, so a screen reader announces it and arrow keys scroll it.
@@ -18,10 +19,13 @@ export function KeyboardMap({ groups, onClose }: Props) {
         <h1 id={id} ref={heading} tabIndex={-1}>
           Keyboard map
         </h1>
-        <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close keyboard map">
-          Close
-        </Button>
+        {onClose && (
+          <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close keyboard map">
+            Close
+          </Button>
+        )}
       </div>
+      {children}
       <div className="kmap-groups">
         {groups.map(({ title, shortcuts }) => (
           <section key={title} className="kmap-group" aria-label={title}>

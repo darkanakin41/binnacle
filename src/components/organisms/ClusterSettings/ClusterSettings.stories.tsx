@@ -24,6 +24,7 @@ const meta = {
       { layer: "deployed", field: "label", key: "app.kubernetes.io/managed-by", value: "Helm", shows: "Helm", confidence: "med" },
       { layer: "deployed", field: "label", key: "app.kubernetes.io/instance", shows: "Argo CD", confidence: "low" },
     ],
+    globalRules: [{ layer: "managed", field: "label", key: "team", shows: "Team" }],
     onTestProvenance: fn(async () => ({
       managedBy: { kind: "ExternalSecret", name: "authentik-db", confidence: "high" as const, source: "ownerReference" },
       deployedBy: { kind: "Ansible", name: "", confidence: "med" as const, source: "label app.kubernetes.io/managed-by" },
@@ -217,9 +218,11 @@ export const ProvenanceRules: Story = {
       }),
     );
     const rows = canvas.getAllByRole("row").map((row) => row.textContent);
-    // Built-in owner reference first, the custom rule next, the built-in labels after it.
+    // Built-in owner reference first, the custom rule next, the global rule, then the built-in labels.
     await expect(rows[2]).toContain("label app.kubernetes.io/managed-by=ansible");
     await expect(rows[2]).toContain("Custom");
+    await expect(rows[3]).toContain("label team");
+    await expect(rows[3]).toContain("Global");
 
     const test = within(canvas.getByRole("form", { name: "Test against a resource" }));
     await userEvent.type(test.getByLabelText("Kind to test"), "Secret");

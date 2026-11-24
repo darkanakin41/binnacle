@@ -84,6 +84,8 @@ type Props = {
   layouts: string[];
   /** The built-in provenance rules, shown read-only. */
   builtInRules: Rule[];
+  /** The global provenance rules of Settings > General, which run after the cluster's own. */
+  globalRules: Rule[];
   /** Evaluates the saved provenance rules against one object of the cluster. */
   onTestProvenance: (target: TestTarget) => Promise<Provenance>;
   onDetectMetrics: () => Promise<Detection>;
@@ -97,7 +99,7 @@ type Props = {
 
 /** Settings > Clusters for one context. Every change is reported at once; the app saves as the user goes. */
 export function ClusterSettings(props: Props) {
-  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, onTestProvenance, onDetectMetrics, onTestMetrics, onProbeMetrics, onSaveMetricsSecret, onSaveArgoCdToken, forwards } = props;
+  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, globalRules, onTestProvenance, onDetectMetrics, onTestMetrics, onProbeMetrics, onSaveMetricsSecret, onSaveArgoCdToken, forwards } = props;
   const id = useId();
   const set = (change: Partial<Settings>) => onChange({ ...settings, ...change });
   const setMetrics = (change: Partial<NonNullable<Settings["metrics"]>>) => {
@@ -378,6 +380,7 @@ export function ClusterSettings(props: Props) {
       <ProvenanceRules
         rules={settings.provenance?.rules ?? []}
         onChange={(rules) => set({ provenance: { ...settings.provenance, rules: rules.length > 0 ? rules : undefined } })}
+        global={globalRules}
         builtIn={builtInRules}
         onTest={onTestProvenance}
       />

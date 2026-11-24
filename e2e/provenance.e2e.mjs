@@ -89,3 +89,33 @@ test("a custom rule from Settings reaches the detection, which the test against 
     await closeSettings(driver);
   }
 });
+
+test("a global rule from Settings > General applies to every cluster, after the rules of the cluster", async () => {
+  const click = async (element) => {
+    await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", element);
+    await element.click();
+  };
+  const section = (name) => driver.findElement(By.xpath(`//nav[@aria-label="Settings sections"]//button[.="${name}"]`));
+  await (await driver.wait(until.elementLocated(By.css(".settings-toggle")), 10_000)).click();
+  await click(await section("General"));
+  const add = await driver.wait(until.elementLocated(By.css('form[aria-label="Add rule"]')), 10_000);
+  await add.findElement(By.css('input[aria-label="Key"]')).sendKeys("app.kubernetes.io/managed-by");
+  await add.findElement(By.css('input[aria-label="Value"]')).sendKeys("Helm");
+  await add.findElement(By.css('input[aria-label="Shows as"]')).sendKeys("E2E global");
+  await click(await add.findElement(By.xpath('.//button[.="Add rule"]')));
+  try {
+    await click(await section(process.env.E2E_CONTEXT));
+    await driver.wait(until.elementLocated(By.xpath('//table[contains(@class, "rules")]//tr[td[.="E2E global"] and td[.="Global"]]')), 10_000);
+    const check = await driver.findElement(By.css('form[aria-label="Test against a resource"]'));
+    await check.findElement(By.css('input[aria-label="Kind to test"]')).sendKeys("ConfigMap");
+    await check.findElement(By.css('input[aria-label="Object to test"]')).sendKeys("default/e2e-helm-release");
+    await click(await check.findElement(By.xpath('.//button[.="Test"]')));
+    const block = await driver.wait(until.elementLocated(By.css(".cpage dl.prov")), 30_000);
+    assert.match(await block.getAttribute("textContent"), /Deployed byE2E global/);
+  } finally {
+    // Leaves the saved settings as the other e2e files expect them.
+    await click(await section("General"));
+    await click(await driver.wait(until.elementLocated(By.css('button[aria-label="Remove rule label app.kubernetes.io/managed-by=Helm"]')), 10_000));
+    await closeSettings(driver);
+  }
+});

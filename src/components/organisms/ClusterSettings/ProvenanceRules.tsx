@@ -8,12 +8,16 @@ import { ManagedBy } from "../../molecules/ManagedBy/ManagedBy";
 export type TestTarget = { group: string; kind: string; namespace: string; name: string };
 
 type Props = {
-  /** The custom rules of the cluster, which run first. */
+  /** The editable rules, which run first. */
   rules: Rule[];
   onChange: (rules: Rule[]) => void;
+  /** Where the editable rules come from, such as Global in Settings > General. */
+  source?: string;
+  /** The global rules a cluster inherits, shown read-only after its own. */
+  global?: Rule[];
   builtIn: Rule[];
-  /** Evaluates the saved rules against one object of the cluster. */
-  onTest: (target: TestTarget) => Promise<Provenance>;
+  /** Evaluates the saved rules against one object of the cluster; no test without it. */
+  onTest?: (target: TestTarget) => Promise<Provenance>;
 };
 
 const LAYERS = { managed: "Managed by", deployed: "Deployed by" };
@@ -23,7 +27,7 @@ const EMPTY: Rule = { layer: "deployed", field: "label", key: "", shows: "" };
 const match = ({ field, key, value }: Rule) => `${field} ${key}${value === undefined ? "" : `=${value}`}`;
 
 /** Settings > Clusters > Provenance rules: the built-in rules read-only, the custom ones editable, and a test. */
-export function ProvenanceRules({ rules, onChange, builtIn, onTest }: Props) {
+export function ProvenanceRules({ rules, onChange, source = "Custom", global = [], builtIn, onTest }: Props) {
   const id = useId();
   const [draft, setDraft] = useState(EMPTY);
   const [kind, setKind] = useState("");
@@ -39,6 +43,7 @@ export function ProvenanceRules({ rules, onChange, builtIn, onTest }: Props) {
 
   const test = (e: FormEvent) => {
     e.preventDefault();
+    if (!onTest) return;
     const slash = kind.lastIndexOf("/");
     const at = object.indexOf("/");
     const target = {
@@ -100,7 +105,8 @@ export function ProvenanceRules({ rules, onChange, builtIn, onTest }: Props) {
               <td>High</td>
               <td>Built-in</td>
             </tr>
-            {rules.map((rule, i) => row(rule, "Custom", () => onChange(rules.filter((_, other) => other !== i))))}
+            {rules.map((rule, i) => row(rule, source, () => onChange(rules.filter((_, other) => other !== i))))}
+            {global.map((rule) => row(rule, "Global"))}
             {builtIn.map((rule) => row(rule, "Built-in"))}
             <tr>
               <td className="mono">managedFields[*].manager</td>
@@ -129,13 +135,15 @@ export function ProvenanceRules({ rules, onChange, builtIn, onTest }: Props) {
           </Button>
         </form>
 
-        <form className="rule-form" onSubmit={test} aria-label="Test against a resource">
-          <Input aria-label="Kind to test" placeholder="Secret or apps/Deployment" value={kind} onChange={(e) => setKind(e.target.value)} />
-          <Input aria-label="Object to test" placeholder="namespace/name" value={object} onChange={(e) => setObject(e.target.value)} />
-          <Button size="sm" type="submit" loading={tested?.busy} disabled={!kind.trim() || !object.trim()}>
-            Test
-          </Button>
-        </form>
+        {onTest && (
+          <form className="rule-form" onSubmit={test} aria-label="Test against a resource">
+            <Input aria-label="Kind to test" placeholder="Secret or apps/Deployment" value={kind} onChange={(e) => setKind(e.target.value)} />
+            <Input aria-label="Object to test" placeholder="namespace/name" value={object} onChange={(e) => setObject(e.target.value)} />
+            <Button size="sm" type="submit" loading={tested?.busy} disabled={!kind.trim() || !object.trim()}>
+              Test
+            </Button>
+          </form>
+        )}
         {/* shortcut: shows the winning rule per layer only, not the lower-priority rules that also matched. */}
         {tested?.provenance && <ManagedBy rows={provenanceRows(tested.provenance).map((row) => ({ ...row, plain: true }))} onOpen={() => {}} />}
         {tested?.error && <p role="alert">{tested.error}</p>}

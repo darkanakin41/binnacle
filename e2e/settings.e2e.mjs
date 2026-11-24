@@ -25,3 +25,15 @@ test("opens Settings as a workspace tab, and shows the open one again rather tha
   assert.equal((await driver.findElements(tab("Settings"))).length, 1);
   await closeSettings(driver);
 });
+
+test("lists General, Appearance, the clusters and Keyboard, whose page shows the keys", async () => {
+  await openSettings();
+  const nav = await driver.wait(until.elementLocated(sections), 10_000);
+  const items = await driver.executeScript("return [...arguments[0].querySelectorAll('button')].map((item) => item.textContent)", nav);
+  assert.deepEqual([items[0], items[1], items.at(-1)], ["General", "Appearance", "Keyboard"]);
+  assert.ok(items.includes(process.env.E2E_CONTEXT), items.join(", "));
+
+  await nav.findElement(By.xpath('.//button[.="Keyboard"]')).click();
+  await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Anywhere"]//*[.="Open settings"]')), 10_000);
+  await closeSettings(driver);
+});

@@ -494,25 +494,51 @@ fn built_in_provenance_rules() -> Vec<Rule> {
     binnacle_kube::provenance::BUILT_IN.clone()
 }
 
-/// The custom provenance rules of `context`, as Settings > Clusters saved them in `clusters.json`.
+const PROVENANCE_FILE: &str = "provenance.json";
+
+/// The global provenance rules of Settings > General, from `provenance.json`, or null before the first save.
+#[tauri::command]
+fn load_provenance_rules(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    load_config(&app, PROVENANCE_FILE)
+}
+
+/// Not async, so saves land in the order the webview sends them.
+#[tauri::command]
+fn save_provenance_rules(app: tauri::AppHandle, rules: Vec<Rule>) -> Result<(), String> {
+    let rules = serde_json::to_value(rules).map_err(|e| e.to_string())?;
+    save_config(&app, PROVENANCE_FILE, &rules)
+}
+
+/// The custom provenance rules of `context`: its own from Settings > Clusters, then the global ones of Settings > General.
 pub(crate) fn provenance_rules(
     app: &tauri::AppHandle,
     context: &str,
 ) -> Result<Vec<Rule>, ConnectError> {
-    let settings =
-        load_config(app, CLUSTERS_FILE).map_err(|message| ConnectError::Failed { message })?;
-    custom_rules(&settings, context)
+    let failed = |message| ConnectError::Failed { message };
+    let settings = load_config(app, CLUSTERS_FILE).map_err(failed)?;
+    let global = load_config(app, PROVENANCE_FILE).map_err(failed)?;
+    custom_rules(&settings, &global, context)
 }
 
-fn custom_rules(clusters: &serde_json::Value, context: &str) -> Result<Vec<Rule>, ConnectError> {
-    match &clusters[context]["provenance"]["rules"] {
+fn custom_rules(
+    clusters: &serde_json::Value,
+    global: &serde_json::Value,
+    context: &str,
+) -> Result<Vec<Rule>, ConnectError> {
+    let read = |rules: &serde_json::Value, owner: &str| match rules {
         serde_json::Value::Null => Ok(Vec::new()),
-        rules => serde_json::from_value(rules.clone()).map_err(|error| ConnectError::Failed {
-            message: format!(
-                "The provenance rules of {context} in Settings > Clusters are unreadable: {error}"
-            ),
+        rules => serde_json::from_value::<Vec<Rule>>(rules.clone()).map_err(|error| {
+            ConnectError::Failed {
+                message: format!("The provenance rules of {owner} are unreadable: {error}"),
+            }
         }),
-    }
+    };
+    let mut rules = read(
+        &clusters[context]["provenance"]["rules"],
+        &format!("{context} in Settings > Clusters"),
+    )?;
+    rules.extend(read(global, "Settings > General")?);
+    Ok(rules)
 }
 
 /// Deletes the object `name` of the `group`/`kind` of a context, after the webview confirmed it. Refused on a context
@@ -955,6 +981,8 @@ pub fn run() {
             argocd::argocd_rollback,
             argocd::save_argocd_token,
             built_in_provenance_rules,
+            load_provenance_rules,
+            save_provenance_rules,
             delete_resource,
             apply_resource,
             foreign_fields,
@@ -1052,13 +1080,38 @@ mod tests {
             ]}},
             "broken": { "provenance": { "rules": [{ "key": "x" }] } },
         });
-        let rules = super::custom_rules(&clusters, "lab").unwrap();
+        let none = serde_json::Value::Null;
+        let rules = super::custom_rules(&clusters, &none, "lab").unwrap();
         assert_eq!((rules.len(), rules[0].shows.as_str()), (1, "Ansible"));
         assert!(
-            super::custom_rules(&clusters, "unknown")
+            super::custom_rules(&clusters, &none, "unknown")
                 .unwrap()
                 .is_empty()
         );
-        assert!(super::custom_rules(&clusters, "broken").is_err());
+        assert!(super::custom_rules(&clusters, &none, "broken").is_err());
+    }
+
+    #[test]
+    fn global_provenance_rules_run_after_the_rules_of_the_context() {
+        let clusters = serde_json::json!({
+            "lab": { "provenance": { "rules": [
+                { "layer": "deployed", "field": "label", "key": "app.kubernetes.io/managed-by", "value": "ansible", "shows": "Ansible" },
+            ]}},
+        });
+        let global = serde_json::json!([
+            { "layer": "deployed", "field": "label", "key": "team", "shows": "Team {value}" },
+        ]);
+        let shows = |context| {
+            super::custom_rules(&clusters, &global, context)
+                .unwrap()
+                .into_iter()
+                .map(|rule| rule.shows)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shows("lab"), ["Ansible", "Team {value}"]);
+        assert_eq!(shows("unknown"), ["Team {value}"]);
+        assert!(
+            super::custom_rules(&clusters, &serde_json::json!([{ "key": "x" }]), "lab").is_err()
+        );
     }
 }
