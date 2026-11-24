@@ -68,6 +68,7 @@ test("the Diff tab shows the field changed on the cluster against Git", async ()
   await section.findElement(By.css('input[aria-label="Argo CD token"]')).sendKeys(readFileSync(process.env.E2E_ARGOCD_TOKEN, "utf8").trim());
   await click(await section.findElement(By.xpath('.//button[.="Save"]')));
   await driver.wait(until.elementLocated(By.xpath('//section[.//h3[.="Argo CD API"]]//*[.="Saved in the OS keychain"]')), 10_000);
+  await driver.wait(until.elementLocated(By.xpath('//section[h3[.="Integrations"]]//*[.="Token saved in the OS keychain"]')), 10_000);
   await closeSettings(driver);
 
   await driver.actions().keyDown(Key.CONTROL).sendKeys("k").keyUp(Key.CONTROL).perform();

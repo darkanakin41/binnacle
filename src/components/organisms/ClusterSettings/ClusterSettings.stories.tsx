@@ -58,6 +58,7 @@ const meta = {
     ]),
     onSaveMetricsSecret: fn(async () => {}),
     onSaveArgoCdToken: fn(async () => {}),
+    onArgoCdTokenSaved: fn(async () => false),
   },
   render: function Render(args) {
     const [settings, setSettings] = useState(args.settings);
@@ -281,6 +282,41 @@ export const ArgoCd: Story = {
     await expect(args.onSaveArgoCdToken).toHaveBeenCalledWith("s3cret");
     await expect(await section.findByText("Saved in the OS keychain")).toBeVisible();
     await expect(section.getByLabelText("Argo CD token")).toHaveValue("");
+    const integrations = within(canvas.getByRole("region", { name: "Integrations" }));
+    await expect(integrations.getByText("https://argocd.example.com")).toBeVisible();
+    await expect(integrations.getByText("Token saved in the OS keychain")).toBeVisible();
+  },
+};
+
+/** A summary of the metrics source, the provenance rules, the Argo CD API and the Helm binary, read-only. */
+export const Integrations: Story = {
+  args: {
+    settings: {
+      metrics: { history: { via: "service", namespace: "monitoring", name: "prometheus", port: 9090, path: "" } },
+      provenance: { rules: [{ layer: "deployed", field: "label", key: "app.kubernetes.io/managed-by", value: "ansible", shows: "Ansible" }] },
+      argocd: { url: "https://argocd.home.arpa" },
+      helm: { binary: "/usr/bin/helm" },
+    },
+    onArgoCdTokenSaved: fn(async () => true),
+  },
+  play: async ({ canvas }) => {
+    const integrations = within(canvas.getByRole("region", { name: "Integrations" }));
+    await expect(integrations.getByText("service monitoring/prometheus:9090")).toBeVisible();
+    await expect(integrations.getByText("1 global rule, then 1 rule of this cluster")).toBeVisible();
+    await expect(integrations.getByText("https://argocd.home.arpa")).toBeVisible();
+    await expect(await integrations.findByText("Token saved in the OS keychain")).toBeVisible();
+    await expect(integrations.getByText("/usr/bin/helm")).toBeVisible();
+  },
+};
+
+/** Without any integration set up, each row says so. */
+export const NoIntegrations: Story = {
+  play: async ({ canvas }) => {
+    const integrations = within(canvas.getByRole("region", { name: "Integrations" }));
+    await expect(integrations.getByText("No history source")).toBeVisible();
+    await expect(integrations.getByText("No API URL")).toBeVisible();
+    await expect(await integrations.findByText("No token")).toBeVisible();
+    await expect(integrations.getByText("helm, from the PATH")).toBeVisible();
   },
 };
 

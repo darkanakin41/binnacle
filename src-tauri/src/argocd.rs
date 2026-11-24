@@ -79,6 +79,15 @@ pub async fn argocd_rollback(
     argocd::rollback(&argocd::server(&url, token)?, &namespace, &name, id).await
 }
 
+/// Whether the OS keychain holds an Argo CD token for `context`, for the summary of Settings > Clusters.
+#[tauri::command]
+pub fn argocd_token_saved(context: String) -> Result<bool, ConnectError> {
+    match keychain(&context)?.get_password() {
+        Err(keyring::Error::NoEntry) => Ok(false),
+        read => Ok(read.map(|_| true)?),
+    }
+}
+
 /// Keeps the Argo CD token of `context` in the OS keychain; an empty one removes it.
 #[tauri::command]
 pub fn save_argocd_token(context: String, token: String) -> Result<(), ConnectError> {

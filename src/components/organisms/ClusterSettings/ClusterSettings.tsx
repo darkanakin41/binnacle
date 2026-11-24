@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import type { ClusterEntry, Connection } from "../../../App";
 import {
   DEFAULT_COLOUR,
@@ -33,6 +33,8 @@ const COLOURS: [string, string][] = [
   ["#e88aa8", "Pink"],
   ["#9aa5b8", "Grey"],
 ];
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 const icon = (path: ReactNode) => (
   <svg className="ico sm" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
@@ -93,13 +95,15 @@ type Props = {
   onProbeMetrics: (source: HistorySource) => Promise<Probe[]>;
   onSaveMetricsSecret: (secret: string) => Promise<void>;
   onSaveArgoCdToken: (token: string) => Promise<void>;
+  /** Whether the OS keychain holds an Argo CD token for the cluster. */
+  onArgoCdTokenSaved: () => Promise<boolean>;
   /** The port forwards of the cluster. */
   forwards?: ReactNode;
 };
 
 /** Settings > Clusters for one context. Every change is reported at once; the app saves as the user goes. */
 export function ClusterSettings(props: Props) {
-  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, globalRules, onTestProvenance, onDetectMetrics, onTestMetrics, onProbeMetrics, onSaveMetricsSecret, onSaveArgoCdToken, forwards } = props;
+  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, globalRules, onTestProvenance, onDetectMetrics, onTestMetrics, onProbeMetrics, onSaveMetricsSecret, onSaveArgoCdToken, onArgoCdTokenSaved, forwards } = props;
   const id = useId();
   const set = (change: Partial<Settings>) => onChange({ ...settings, ...change });
   const setMetrics = (change: Partial<NonNullable<Settings["metrics"]>>) => {
@@ -114,6 +118,12 @@ export function ClusterSettings(props: Props) {
   const open = settings.open ?? DEFAULT_OPEN;
   const safety = settings.safety ?? {};
   const production = environmentOf(cluster.context, settings) === "production";
+  const [tokenSaved, setTokenSaved] = useState<boolean | string>();
+  // Asked once per cluster: the app passes a new function on every render.
+  useEffect(() => {
+    onArgoCdTokenSaved().then(setTokenSaved, (reason: { message?: string }) => setTokenSaved(reason.message ?? String(reason)));
+  }, [cluster.context]);
+  const ownRules = settings.provenance?.rules?.length ?? 0;
 
   return (
     <div className="cpage">
@@ -357,6 +367,43 @@ export function ClusterSettings(props: Props) {
         </div>
       </section>
 
+      <section className="csec" aria-labelledby={`${id}-integrations`}>
+        <h3 id={`${id}-integrations`}>Integrations</h3>
+        <div className="fcard">
+          <Row label="Metrics" hint="Where the Metrics tab of a resource reads its history">
+            {!history ? (
+              <span className="faint">No history source</span>
+            ) : history.via === "service" ? (
+              <span className="mono">
+                service {history.namespace}/{history.name}:{history.port}
+              </span>
+            ) : (
+              <span className="mono">{history.url}</span>
+            )}
+          </Row>
+          <Row label="Provenance rules">
+            <span>
+              {count(globalRules.length, "global rule")}, then {count(ownRules, "rule")} of this cluster
+            </span>
+          </Row>
+          <Row label="Argo CD API">
+            <span className={settings.argocd?.url ? "mono" : "faint"}>{settings.argocd?.url ?? "No API URL"}</span>
+            <span className="faint">
+              {tokenSaved === undefined
+                ? "Reading the token"
+                : typeof tokenSaved === "string"
+                  ? `Token unreadable: ${tokenSaved}`
+                  : tokenSaved
+                    ? "Token saved in the OS keychain"
+                    : "No token"}
+            </span>
+          </Row>
+          <Row label="Helm binary">
+            {settings.helm?.binary ? <span className="mono">{settings.helm.binary}</span> : <span className="faint">helm, from the PATH</span>}
+          </Row>
+        </div>
+      </section>
+
       <MetricsSource
         source={history}
         onChange={(history) => setMetrics({ history })}
@@ -375,7 +422,11 @@ export function ClusterSettings(props: Props) {
         />
       )}
 
-      <ArgoCdApi url={settings.argocd?.url} onChange={(url) => set({ argocd: url ? { url } : undefined })} onSaveToken={onSaveArgoCdToken} />
+      <ArgoCdApi
+        url={settings.argocd?.url}
+        onChange={(url) => set({ argocd: url ? { url } : undefined })}
+        onSaveToken={(token) => onSaveArgoCdToken(token).then(() => setTokenSaved(token !== ""))}
+      />
 
       <ProvenanceRules
         rules={settings.provenance?.rules ?? []}
