@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import type { LogLine, StreamState } from "../../../logs";
+import type { Level, LogLine, StreamState } from "../../../logs";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
+import { Segmented } from "../../molecules/Segmented/Segmented";
 import { editable } from "../../../keyboard/keys";
 import "./LogView.css";
 
@@ -24,6 +25,9 @@ type Props = {
   /** Shows the last lines as they arrive; scrolling up stops it. */
   following: boolean;
   onFollow: (following: boolean) => void;
+  /** Only the lines at this level or above. */
+  level: Level;
+  onLevel: (level: Level) => void;
   /** Long lines wrap instead of scrolling sideways. */
   wrap: boolean;
   onWrap: (wrap: boolean) => void;
@@ -47,6 +51,11 @@ type Props = {
  * of the window even when lines wrap. */
 export const LINE_HEIGHT = 20;
 const OVERSCAN = 40;
+const LEVELS: { value: Level; label: string }[] = [
+  { value: "other", label: "All" },
+  { value: "warn", label: "Warn+" },
+  { value: "error", label: "Error" },
+];
 const STEP = 20;
 // The log colours of the themes; a sixth stream reuses the first colour with its own letter.
 const COLOURS = 5;
@@ -79,7 +88,7 @@ function marked(text: string, search: string): ReactNode {
 /** A virtual log of one or more pods: Rust keeps the lines and filters them, and sends the window the view shows. */
 export function LogView(props: Props) {
   const { label, streams, lines, offset, row, rows, total, width, loading, error, search, onSearch, following, onFollow, wrap, onWrap } = props;
-  const { timestamps, onTimestamps } = props;
+  const { level, onLevel, timestamps, onTimestamps } = props;
   const { previous, onPrevious, containers, container, onContainer, onDownload, picker } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLSpanElement>(null);
@@ -153,6 +162,7 @@ export function LogView(props: Props) {
               {total} {total === 1 ? "line" : "lines"}
             </span>
           )}
+          <Segmented label="Level" options={LEVELS} value={level} onChange={onLevel} />
           {containers.length > 1 && (
             <select className="logv-select" aria-label="Container" value={container} onChange={(e) => onContainer(e.target.value)}>
               {containers.map((name) => (
@@ -204,7 +214,9 @@ export function LogView(props: Props) {
               ? "Loading"
               : search
                 ? "No line contains the search."
-                : failed.length > 0
+                : level !== "other"
+                  ? "No line at this level."
+                  : failed.length > 0
                   ? `Waiting for the logs: ${failed[0].error}`
                   : streams.some((stream) => stream.ended)
                     ? "The log is empty."
@@ -213,7 +225,7 @@ export function LogView(props: Props) {
         ) : (
           <>
             {lines.map((line, i) => (
-              <div key={offset + i} className="logv-line" style={{ minHeight: line.rows * LINE_HEIGHT }}>
+              <div key={offset + i} className={`logv-line ${line.level}`} style={{ minHeight: line.rows * LINE_HEIGHT }}>
                 {several && <Tag stream={line.stream} />}
                 {timestamps && (
                   <time className="logv-time" dateTime={line.time} title={line.time}>

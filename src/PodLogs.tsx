@@ -3,7 +3,7 @@ import type { ConnectError } from "./App";
 import type { ClusterSettings } from "./clusters";
 import { LogView } from "./components/organisms/LogView/LogView";
 import { PodPicker, type PickOrder } from "./components/molecules/PodPicker/PodPicker";
-import { closeLogs, logPods, logWindow, openLogs, saveLogs, type LogLine, type LogPod, type StreamState } from "./logs";
+import { closeLogs, logPods, logWindow, openLogs, saveLogs, type Level, type LogLine, type LogPod, type StreamState } from "./logs";
 
 /** The logs of one pod, or of the pods a workload's label selector matches. */
 export type LogTarget = {
@@ -42,6 +42,7 @@ export function PodLogs({ context, namespace, label, containers, container: firs
   const [search, setSearch] = useState("");
   const [following, setFollowing] = useState(true);
   const [wrap, setWrap] = useState(false);
+  const [level, setLevel] = useState<Level>("other");
   const [range, setRange] = useState({ row: 0, limit: 0, cols: 0 });
   const [view, setView] = useState<number>();
   const [shown, setShown] = useState<Shown>(EMPTY);
@@ -92,11 +93,11 @@ export function PodLogs({ context, namespace, label, containers, container: firs
 
   useEffect(() => {
     if (view === undefined || range.limit === 0) return;
-    logWindow(view, following ? null : range.row, range.limit, { search, cols: range.cols }).then(
+    logWindow(view, following ? null : range.row, range.limit, { level, search, cols: range.cols }).then(
       (window) => setShown((before) => ({ ...before, ...window })),
       (reason) => setError(String(reason)),
     );
-  }, [view, range, following, search]);
+  }, [view, range, following, level, search]);
 
   return (
     <LogView
@@ -114,6 +115,8 @@ export function PodLogs({ context, namespace, label, containers, container: firs
       onSearch={setSearch}
       following={following}
       onFollow={setFollowing}
+      level={level}
+      onLevel={setLevel}
       wrap={wrap}
       onWrap={setWrap}
       timestamps={timestamps}
@@ -123,7 +126,7 @@ export function PodLogs({ context, namespace, label, containers, container: firs
       containers={containers}
       container={container}
       onContainer={setContainer}
-      onDownload={() => view !== undefined && saveLogs(view, search, label.replace("/", "-")).catch((reason) => setError(String(reason)))}
+      onDownload={() => view !== undefined && saveLogs(view, { level, search, cols: 0 }, label.replace("/", "-")).catch((reason) => setError(String(reason)))}
       onRange={(row, limit, cols) =>
         setRange((before) => (before.row === row && before.limit === limit && before.cols === cols ? before : { row, limit, cols }))
       }

@@ -112,10 +112,22 @@ pub struct LogOptions {
     pub max_streams: Option<usize>,
 }
 
+/// The level a line logs at, as far as its text tells; `Other` for info, debug or no level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Level {
+    #[default]
+    Other,
+    Warn,
+    Error,
+}
+
 /// Which lines a view shows, and how.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogQuery {
+    /// Only the lines at this level or above.
+    pub level: Level,
     /// Only the lines that contain it, ignoring ASCII case.
     pub search: String,
     /// The columns a wrapped line fills before the next row; 0 when lines do not wrap.
@@ -132,6 +144,7 @@ struct Line {
     text: String,
     /// The columns the text takes in a monospace font, see `columns`.
     width: usize,
+    level: Level,
 }
 
 #[derive(Debug, Default)]
@@ -157,6 +170,7 @@ pub struct LogLine<'a> {
     pub stream: usize,
     pub time: &'a str,
     pub text: &'a str,
+    pub level: Level,
     /// The rows the line takes, more than one when it wraps.
     pub rows: usize,
 }
@@ -224,6 +238,7 @@ impl LogStore {
             time: sortable_time(time),
             text: text.to_owned(),
             width: columns(text),
+            level: level_of(text),
         });
         (stream.error, stream.ended) = (None, false);
         self.rev += 1;
@@ -243,16 +258,17 @@ impl LogStore {
             .map(|line| line.time.as_str())
     }
 
-    /// The lines that contain `search`, ignoring ASCII case, oldest first.
-    fn matching(&self, search: &str) -> Vec<(usize, &Line)> {
-        let search = search.to_ascii_lowercase();
+    /// The lines at `query.level` or above that contain `query.search`, ignoring ASCII case, oldest first.
+    fn matching(&self, query: &LogQuery) -> Vec<(usize, &Line)> {
+        let search = query.search.to_ascii_lowercase();
         let mut lines: Vec<_> = self
             .streams
             .iter()
             .enumerate()
             .flat_map(|(at, stream)| stream.lines.iter().map(move |line| (at, line)))
             .filter(|(_, line)| {
-                search.is_empty() || line.text.to_ascii_lowercase().contains(&search)
+                line.level >= query.level
+                    && (search.is_empty() || line.text.to_ascii_lowercase().contains(&search))
             })
             .collect();
         lines.sort_unstable_by(|(_, a), (_, b)| (&a.time, a.seq).cmp(&(&b.time, b.seq)));
@@ -261,7 +277,7 @@ impl LogStore {
 
     /// The window from the line that holds `row`, or the last `limit` lines when `row` is None.
     pub fn window(&self, row: Option<usize>, limit: usize, query: &LogQuery) -> LogWindow<'_> {
-        let lines = self.matching(&query.search);
+        let lines = self.matching(query);
         let total = lines.len();
         let rows_of = |(_, line): &(usize, &Line)| rows(line.width, query.cols);
         let offset = match row {
@@ -290,6 +306,7 @@ impl LogStore {
                     stream: line.0,
                     time: &line.1.time,
                     text: &line.1.text,
+                    level: line.1.level,
                     rows: rows_of(line),
                 })
                 .collect(),
@@ -308,17 +325,67 @@ impl LogStore {
             .collect()
     }
 
-    /// The lines that contain `search` as a file: one line each, prefixed with the time, and with the pod when the
-    /// view follows several.
-    pub fn text(&self, search: &str) -> String {
+    /// The lines `query` picks as a file: one line each, prefixed with the time, and with the pod when the view
+    /// follows several.
+    pub fn text(&self, query: &LogQuery) -> String {
         let several = self.streams.len() > 1;
-        self.matching(search)
+        self.matching(query)
             .into_iter()
             .map(|(stream, line)| match several {
                 true => format!("{} {} {}\n", self.streams[stream].pod, line.time, line.text),
                 false => format!("{} {}\n", line.time, line.text),
             })
             .collect()
+    }
+}
+
+/// The level of a line from a klog header such as `E0102 15:04:05.000000`, else from a logfmt `level=` or JSON
+/// `"level":` field, else from one of the first words, such as `WARN` or `[error]`. Linear in the length of the line.
+fn level_of(text: &str) -> Level {
+    let bytes = text.as_bytes();
+    if bytes.len() > 5 && bytes[1..5].iter().all(u8::is_ascii_digit) && bytes[5] == b' ' {
+        match bytes[0] {
+            b'E' | b'F' => return Level::Error,
+            b'W' => return Level::Warn,
+            b'I' => return Level::Other,
+            _ => {}
+        }
+    }
+    let mut from = 0;
+    while let Some(at) = text[from..].find("level") {
+        let at = from + at;
+        from = at + "level".len();
+        if at > 0 && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_') {
+            continue;
+        }
+        let Some(value) = text[from..]
+            .trim_start_matches(['"', ' '])
+            .strip_prefix(['=', ':'])
+        else {
+            continue;
+        };
+        let value = value.trim_start_matches(['"', ' ']);
+        let end = value
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(value.len());
+        return named(&value[..end]);
+    }
+    // A few words in, past a time or a thread name, as in `2026-01-02 15:04:05 [main] ERROR`.
+    text.split_ascii_whitespace()
+        .take(4)
+        .map(|word| named(word.trim_matches(['[', ']', '(', ')', ':', ','])))
+        .find(|level| *level != Level::Other)
+        .unwrap_or_default()
+}
+
+fn named(word: &str) -> Level {
+    let is = |names: &[&str]| names.iter().any(|name| word.eq_ignore_ascii_case(name));
+    if is(&["error", "err", "fatal", "panic", "critical", "crit"]) {
+        Level::Error
+    } else if is(&["warn", "warning"]) {
+        Level::Warn
+    } else {
+        Level::Other
     }
 }
 
@@ -528,7 +595,7 @@ mod tests {
         assert_eq!((found.total, found.lines[0].text), (1, "third a"));
         assert_eq!(store.window(None, 2, &query("")).offset, 1);
         assert_eq!(
-            store.text("only"),
+            store.text(&query("only")),
             "b 2026-01-01T00:00:04.125000000Z only b\n"
         );
     }
@@ -575,5 +642,81 @@ mod tests {
 
         let unwrapped = store.window(Some(1), 10, &query(""));
         assert_eq!((unwrapped.offset, unwrapped.row, unwrapped.rows), (1, 1, 3));
+    }
+
+    #[test]
+    fn reads_the_level_of_a_line() {
+        let cases = [
+            ("level=warning msg=\"Error while connecting\"", Level::Warn),
+            ("time=x level=\"error\" msg=retry", Level::Error),
+            ("level=info msg=\"error count 0\"", Level::Other),
+            (
+                "{\"ts\":1,\"level\":\"WARN\",\"msg\":\"slow\"}",
+                Level::Warn,
+            ),
+            ("{\"level\": \"fatal\"}", Level::Error),
+            (
+                "E0102 15:04:05.000000       1 reflector.go:123] failed",
+                Level::Error,
+            ),
+            (
+                "W0102 15:04:05.000000       1 warnings.go:70] deprecated",
+                Level::Warn,
+            ),
+            (
+                "I0102 15:04:05.000000       1 main.go:1] error budget ok",
+                Level::Other,
+            ),
+            ("WARN slow render id=88209 took 2.4s", Level::Warn),
+            ("ERROR render failed id=88216", Level::Error),
+            (
+                "WARNING [chromadb] Collection has 186204 embeddings",
+                Level::Warn,
+            ),
+            (
+                "2026-01-02 15:04:05.123 [main] ERROR com.example.App - boom",
+                Level::Error,
+            ),
+            ("[error] connect() failed", Level::Error),
+            ("INFO:     Started server process [1]", Level::Other),
+            (
+                "10.0.100.1 - - \"GET /error HTTP/2.0\" 502 11 3ms",
+                Level::Other,
+            ),
+            ("loglevel=error is not a level field", Level::Other),
+            ("", Level::Other),
+        ];
+        for (text, level) in cases {
+            assert_eq!(level_of(text), level, "{text}");
+        }
+    }
+
+    #[test]
+    fn keeps_the_lines_at_a_level_or_above() {
+        let mut store = LogStore::new(&["a".into()], 10);
+        store.push(0, "2026-01-01T00:00:01Z level=info msg=a");
+        store.push(0, "2026-01-01T00:00:02Z level=warn msg=b");
+        store.push(0, "2026-01-01T00:00:03Z level=error msg=c");
+        let texts = |level| {
+            let query = LogQuery {
+                level,
+                ..LogQuery::default()
+            };
+            let window = store.window(None, 10, &query);
+            window
+                .lines
+                .iter()
+                .map(|line| (line.level, line.text))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts(Level::Other).len(), 3);
+        assert_eq!(
+            texts(Level::Warn),
+            [
+                (Level::Warn, "level=warn msg=b"),
+                (Level::Error, "level=error msg=c")
+            ]
+        );
+        assert_eq!(texts(Level::Error), [(Level::Error, "level=error msg=c")]);
     }
 }

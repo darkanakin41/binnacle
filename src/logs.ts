@@ -3,8 +3,11 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 import type { Status } from "./theme/status";
 
+/** The level a line logs at, as Rust reads it from its text; `other` for info, debug or no level. */
+export type Level = "other" | "warn" | "error";
+
 /** `stream` indexes the streams of the window; `time` is RFC 3339 in UTC with 9 fraction digits; `rows` is more than 1 when the line wraps. */
-export type LogLine = { stream: number; time: string; text: string; rows: number };
+export type LogLine = { stream: number; time: string; text: string; level: Level; rows: number };
 
 /** `error` is why the last request failed, and the stream retries; `ended` means it read the end of the log. */
 export type StreamState = { pod: string; error?: string; ended: boolean };
@@ -15,8 +18,8 @@ export type StreamState = { pod: string; error?: string; ended: boolean };
  */
 export type LogWindow = { total: number; rows: number; width: number; offset?: number; row?: number; lines?: LogLine[]; streams: StreamState[] };
 
-/** `cols` is the columns a wrapped line fills before the next row, 0 when lines do not wrap. */
-export type LogQuery = { search: string; cols: number };
+/** The lines at `level` or above; `cols` is the columns a wrapped line fills before the next row, 0 when lines do not wrap. */
+export type LogQuery = { level: Level; search: string; cols: number };
 
 export type LogPod = { name: string; created: string; node: string; status: Status; problem: boolean };
 
@@ -42,9 +45,9 @@ export function logWindow(view: number, row: number | null, limit: number, query
   return invoke("log_window", { view, row, limit, query });
 }
 
-/** Asks where to save the lines that contain `search`; false when the user cancels. */
-export function saveLogs(view: number, search: string, name: string): Promise<boolean> {
-  return invoke("save_logs", { view, search, name });
+/** Asks where to save the lines `query` picks; false when the user cancels. */
+export function saveLogs(view: number, query: LogQuery, name: string): Promise<boolean> {
+  return invoke("save_logs", { view, query, name });
 }
 
 export function closeLogs(view: number): Promise<void> {

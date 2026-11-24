@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, mocked, userEvent } from "storybook/test";
-import type { LogLine, StreamState } from "../../../logs";
+import type { Level, LogLine, StreamState } from "../../../logs";
 import { LogView } from "./LogView";
 
 // Sample lines, as `log_window` returns them. Lines are never selected or disabled.
@@ -16,7 +16,9 @@ const TEXTS = [
   '10.0.100.23 - - "GET /api/ping HTTP/1.1" 200 2 0ms',
 ];
 
-const LINES: LogLine[] = TEXTS.map((text, i) => ({ stream: i % 2, time: time(i), text, rows: 1 }));
+// As Rust reads them.
+const levelOf = (text: string): Level => (text.startsWith("level=warning") ? "warn" : text.startsWith("level=error") ? "error" : "other");
+const LINES: LogLine[] = TEXTS.map((text, i) => ({ stream: i % 2, time: time(i), text, level: levelOf(text), rows: 1 }));
 const TWO: StreamState[] = [
   { pod: "traefik-6d8f9c7b5-abq4z", ended: false },
   { pod: "traefik-6d8f9c7b5-kd8wm", ended: false },
@@ -38,6 +40,8 @@ const meta = {
     onSearch: fn(),
     following: true,
     onFollow: fn(),
+    level: "other",
+    onLevel: fn(),
     wrap: false,
     onWrap: fn(),
     timestamps: true,
@@ -69,7 +73,7 @@ const LONG = `level=error msg="request failed" trace=${"0123456789abcdef".repeat
 
 /** A line wider than the pane scrolls sideways to its end instead of being cut. */
 export const LongLine: Story = {
-  args: { lines: [...LINES, { stream: 0, time: time(6), text: LONG, rows: 1 }], rows: LINES.length + 1, total: LINES.length + 1, width: LONG.length },
+  args: { lines: [...LINES, { stream: 0, time: time(6), text: LONG, level: "error", rows: 1 }], rows: LINES.length + 1, total: LINES.length + 1, width: LONG.length },
   play: async ({ canvas, args }) => {
     const log = canvas.getByRole("log");
     await expect(log.scrollWidth).toBeGreaterThan(log.clientWidth);
@@ -84,7 +88,7 @@ export const LongLine: Story = {
 
 /** Wrapped, the long line takes the rows Rust counted for it, and nothing scrolls sideways. */
 export const Wrapped: Story = {
-  args: { ...LongLine.args, wrap: true, lines: [...LINES, { stream: 0, time: time(6), text: LONG, rows: 4 }], rows: LINES.length + 4 },
+  args: { ...LongLine.args, wrap: true, lines: [...LINES, { stream: 0, time: time(6), text: LONG, level: "error", rows: 4 }], rows: LINES.length + 4 },
   play: async ({ canvas, args }) => {
     const log = canvas.getByRole("log");
     await expect(log.scrollWidth).toBeLessThanOrEqual(log.clientWidth);
@@ -96,6 +100,27 @@ export const Wrapped: Story = {
     await expect(LONG.length / cols).toBeLessThanOrEqual(4);
     await userEvent.click(canvas.getByRole("button", { name: "Wrap" }));
     await expect(args.onWrap).toHaveBeenCalledWith(false);
+  },
+};
+
+/** Rust reads the level of each line: warnings and errors take their status colour, and the Level filter asks Rust
+ * for only those. */
+export const Levels: Story = {
+  play: async ({ canvas, args }) => {
+    const warning = canvas.getByText("level=warning", { exact: false });
+    await expect(warning.closest(".logv-line")).toHaveClass("warn");
+    await expect(canvas.getByText("level=error", { exact: false }).closest(".logv-line")).toHaveClass("error");
+    await expect(getComputedStyle(warning).color).not.toBe(getComputedStyle(canvas.getByText("/api/ping", { exact: false })).color);
+    await userEvent.click(canvas.getByRole("radio", { name: "Warn+" }));
+    await expect(args.onLevel).toHaveBeenCalledWith("warn");
+  },
+};
+
+export const OnlyErrors: Story = {
+  args: { level: "error", lines: [], total: 0, rows: 0 },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("radio", { name: "Error" })).toBeChecked();
+    await expect(canvas.getByText("No line at this level.")).toBeVisible();
   },
 };
 

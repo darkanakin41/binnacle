@@ -134,12 +134,12 @@ pub fn log_window(
     Ok(Response::new(json))
 }
 
-/// Asks where to save the lines of a view that contain `search`, and writes them; false when the user cancels.
+/// Asks where to save the lines of a view that `query` picks, and writes them; false when the user cancels.
 #[tauri::command]
 pub async fn save_logs(
     app: AppHandle,
     view: u32,
-    search: String,
+    query: LogQuery,
     name: String,
 ) -> Result<bool, String> {
     let Some(picked) = app
@@ -156,7 +156,7 @@ pub async fn save_logs(
         let views = app.state::<LogViews>();
         let views = views.views.lock().unwrap();
         let view = views.get(&view).ok_or("no such log view")?;
-        view.streams.store.lock().unwrap().text(&search)
+        view.streams.store.lock().unwrap().text(&query)
     };
     std::fs::write(path, text).map_err(|e| e.to_string())?;
     Ok(true)

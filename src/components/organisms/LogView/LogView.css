@@ -158,6 +158,14 @@
   color: var(--fg);
 }
 
+.logv-line.warn .logv-text {
+  color: var(--pend);
+}
+
+.logv-line.error .logv-text {
+  color: var(--fail);
+}
+
 .logv-text mark {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
   color: var(--fg);
