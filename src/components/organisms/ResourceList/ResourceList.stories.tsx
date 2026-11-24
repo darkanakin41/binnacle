@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, waitFor } from "storybook/test";
-import type { Column, Entry, Group, Health, Row } from "../../../table";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import type { Column, Counts, Entry, Group, Health, Row } from "../../../table";
 import { ResourceList } from "./ResourceList";
 
 // Sample data: the server's Table columns for pods, and rows as Rust sends them, problems first.
@@ -52,7 +52,7 @@ const meta = {
     onSearch: fn(),
     onSelect: fn(),
     onRange: fn(),
-    managers: ["", "ReplicaSet", "StatefulSet"],
+    counts: { statuses: { fail: 1, pend: 1, term: 1, ok: 2 }, problems: 2, managers: { ReplicaSet: 4, StatefulSet: 1 }, values: {} },
   },
   render: function Render(args) {
     const [sort, setSort] = useState(args.sort);
@@ -92,10 +92,10 @@ export const Default: Story = {
     // The server's priority 1 columns are the `-o wide` ones, left out; the namespace joins after the name.
     await expect(canvas.queryByRole("columnheader", { name: "IP" })).toBeNull();
     await expect(canvas.getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
+      "Status ↑",
       "Name",
       "Namespace",
       "Ready",
-      "Status ↑",
       "Restarts",
       "Managed by",
       "Age",
@@ -126,13 +126,60 @@ export const FilterKeys: Story = {
   },
 };
 
-/** The Managed by filter offers the kinds of all the rows; Rust filters. */
+/** The Managed by chips offer the kinds of all the rows with their counts, None for the rows without one; Rust filters. */
 export const ManagedByFilter: Story = {
+  args: {
+    label: "Secrets",
+    counts: { statuses: {}, problems: 0, managers: { ExternalSecret: 9, Certificate: 22, SealedSecret: 2, Helm: 6, "": 25 }, values: {} },
+    all: 64,
+  },
   play: async ({ canvas, args }) => {
-    await userEvent.selectOptions(canvas.getByRole("combobox", { name: "Managed by" }), "Managed by StatefulSet");
-    await expect(args.onFilter).toHaveBeenLastCalledWith({ managedBy: "StatefulSet" });
-    await userEvent.selectOptions(canvas.getByRole("combobox", { name: "Managed by" }), "Managed by nothing known");
+    const chips = within(canvas.getByRole("group", { name: "Managed by" }));
+    await expect(chips.getAllByRole("button").map((chip) => chip.textContent)).toEqual([
+      "All 64",
+      "ExternalSecret 9",
+      "Certificate 22",
+      "SealedSecret 2",
+      "Helm 6",
+      "None 25",
+    ]);
+    await userEvent.click(chips.getByRole("button", { name: /^Certificate/ }));
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ managedBy: "Certificate" });
+    await userEvent.click(chips.getByRole("button", { name: /^None/ }));
     await expect(args.onFilter).toHaveBeenLastCalledWith({ managedBy: "" });
+    await userEvent.click(chips.getByRole("button", { name: /^All/ }));
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ managedBy: undefined });
+  },
+};
+
+/** A chip per health with its count, which Rust keeps as rows change; the filter box's `status:` term names the same. */
+export const StatusChips: Story = {
+  args: { counts: { statuses: { fail: 1, pend: 1, term: 1, unk: 1, ok: 60 }, problems: 3, managers: {}, values: {} }, all: 64, count: 64 },
+  play: async ({ canvas, args }) => {
+    const chips = within(canvas.getByRole("group", { name: "Status" }));
+    await expect(chips.getAllByRole("button").map((chip) => chip.textContent)).toEqual([
+      "All 64",
+      "Problems 3",
+      "Failing 1",
+      "Pending 1",
+      "Terminating 1",
+      "Unknown 1",
+    ]);
+    await expect(canvas.getByText("64 Pods")).toBeVisible();
+    await userEvent.click(chips.getByRole("button", { name: /^Terminating/ }));
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ problems: false, status: "term" });
+    await expect(chips.getByRole("button", { name: /^Terminating/ })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(chips.getByRole("button", { name: /^All/ }));
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ problems: false, status: undefined });
+  },
+};
+
+/** The first list of a big cluster pages in: how far it got, and that sorting and counts cover the loaded rows. */
+export const Paging: Story = {
+  args: { all: 1200, count: 1200, remaining: 3800 },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Loading 1,200 / ~5,000")).toBeVisible();
+    await expect(canvas.getByText("Sorting and status counts cover the 1,200 Pods loaded so far.")).toBeVisible();
   },
 };
 
@@ -303,8 +350,8 @@ export const Filters: Story = {
     const box = canvas.getByRole("searchbox", { name: "Filter Pods" });
     await userEvent.type(box, "label:app=web");
     await expect(args.onFilter).toHaveBeenLastCalledWith({ text: "label:app=web" });
-    await userEvent.click(canvas.getByRole("button", { name: "Problems" }));
-    await expect(args.onFilter).toHaveBeenLastCalledWith({ text: "label:app=web", problems: true });
+    await userEvent.click(canvas.getByRole("button", { name: /^Problems/ }));
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ text: "label:app=web", problems: true, status: undefined });
     await expect(box).toHaveAttribute("aria-invalid", "true");
     await expect(box).toHaveAccessibleDescription('unexpected "(" in the label selector');
   },
@@ -370,17 +417,56 @@ const EVENTS: Row[] = [
   event("paperless.1", "Normal", "Killing", "pod/paperless-ngx-7d9f6c5b8-2wq9z", "Stopping container paperless-ngx", 12),
 ];
 
-/** Events, newest first: a Warnings filter, and Last Seen rendered from when each one last happened. */
+const EVENT_COUNTS: Counts = { statuses: { ok: 2 }, problems: 0, managers: {}, values: { Normal: 1, Warning: 1 }, received: 10 };
+
+/** Events, newest first: chips per Type with their counts, and Last Seen rendered from when each one last happened. */
 export const Events: Story = {
-  args: { label: "Events", columns: EVENT_COLUMNS, rows: EVENTS, total: EVENTS.length, sort: { column: "Last Seen" }, warningFilter: true },
+  args: { label: "Events", columns: EVENT_COLUMNS, rows: EVENTS, total: EVENTS.length, all: EVENTS.length, sort: { column: "Last Seen" }, facet: "Type", counts: EVENT_COUNTS },
   play: async ({ canvas, args }) => {
     await expect(canvas.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Namespace", "Last Seen ↑", "Type", "Reason", "Object", "Message", "Managed by"]);
     await expect(canvas.getByRole("row", { name: /open-webui/ })).toHaveTextContent("2m");
-    await expect(canvas.queryByRole("button", { name: "Problems" })).toBeNull();
-    await userEvent.click(canvas.getByRole("button", { name: "Warnings" }));
+    await expect(canvas.queryByRole("button", { name: /^Problems/ })).toBeNull();
+    const chips = within(canvas.getByRole("group", { name: "Type" }));
+    await expect(chips.getAllByRole("button").map((chip) => chip.textContent)).toEqual(["All 2", "Normal 1", "Warning 1"]);
+    await userEvent.click(chips.getByRole("button", { name: /^Warning/ }));
     await expect(args.onFilter).toHaveBeenLastCalledWith({ column: { name: "Type", values: ["Warning"] } });
-    await expect(canvas.getByRole("button", { name: "Warnings" })).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(canvas.getByRole("button", { name: "All" }));
+    await expect(chips.getByRole("button", { name: /^Warning/ })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(chips.getByRole("button", { name: /^All/ }));
     await expect(args.onFilter).toHaveBeenLastCalledWith({ column: undefined });
   },
 };
+
+const MANY_EVENTS = Array.from({ length: 40 }, (_, i) =>
+  event(`web.${i}`, "Warning", "BackOff", `pod/web-${i}`, "Back-off restarting failed container web", i + 1),
+);
+
+/** Read below the top, the events hold still: the new ones are counted until the user shows them. */
+export const EventsHold: Story = {
+  args: { ...Events.args, rows: MANY_EVENTS, total: MANY_EVENTS.length, all: MANY_EVENTS.length, onHold: fn() },
+  render: function Held(args) {
+    const [received, setReceived] = useState(10);
+    return (
+      <ResourceList
+        {...args}
+        counts={{ ...EVENT_COUNTS, received }}
+        onHold={(held) => {
+          args.onHold?.(held);
+          // Three events arrive while the list holds.
+          if (held) setReceived(13);
+        }}
+      />
+    );
+  },
+  play: async ({ canvas, canvasElement, args }) => {
+    await expect(canvas.queryByRole("status")).toBeNull();
+    const scroller = canvasElement.querySelector<HTMLElement>("[data-region=list]")!;
+    scroller.scrollTop = 5 * 28;
+    await waitFor(() => expect(args.onHold).toHaveBeenLastCalledWith(true));
+    await expect(await canvas.findByRole("status")).toHaveTextContent("3 new events arrived while you were reading.");
+    await userEvent.click(canvas.getByRole("button", { name: "Show new events" }));
+    await waitFor(() => expect(args.onHold).toHaveBeenLastCalledWith(false));
+    await expect(scroller.scrollTop).toBe(0);
+    await expect(canvas.queryByRole("status")).toBeNull();
+  },
+};
+

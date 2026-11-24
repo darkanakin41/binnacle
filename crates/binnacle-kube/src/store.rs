@@ -1,5 +1,6 @@
 //! Rows of one list view, kept in Rust so the webview only receives the window it shows.
 //! Input is Table JSON as the API server sends it (`as=Table`, `includeObject=Metadata`, or `Object` for events).
+use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -214,6 +215,8 @@ pub struct Filter {
     pub hide_completed: bool,
     /// Only the rows whose Managed by is this kind; empty for the rows with none.
     pub managed_by: Option<String>,
+    /// Only the rows of this health, see `health::evaluate`.
+    pub status: Option<Status>,
 }
 
 /// Shows the rows under one entry per owner: the rows of a controller, or a namespace's rows without one.
@@ -270,13 +273,75 @@ pub struct Window<'a> {
     pub all: usize,
     /// The completed pods the filter hides.
     pub hidden: usize,
+    /// While the first list pages in: the rows the server has not sent yet, as its remainingItemCount estimates them.
+    pub remaining: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub columns: Option<&'a [Column]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rows: Option<Vec<Entry<'a>>>,
-    /// The Managed by kinds of all the rows, sorted, empty for the rows with none; left out when unchanged.
+    /// Left out when unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub managers: Option<Vec<&'a str>>,
+    pub counts: Option<&'a Counts>,
+}
+
+/// What the filter chips count, over every row. The store keeps them as rows come and go, so a window does not recount.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Counts {
+    pub statuses: BTreeMap<Status, usize>,
+    pub problems: usize,
+    /// Per Managed by kind, empty for the rows with none.
+    pub managers: BTreeMap<String, usize>,
+    /// Per value of the column the kind's chips filter by, see `facet`.
+    pub values: BTreeMap<String, usize>,
+    /// Events only: the rows received, new or changed, which tells how many arrived while the list holds still.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub received: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// The column whose values the chips of a `kind` list count: an event's Type, an Argo CD Application's sync status.
+fn facet(kind: &str) -> Option<&'static str> {
+    match kind {
+        "Event" => Some("Type"),
+        "Application" => Some(crate::argo::SYNC),
+        _ => None,
+    }
+}
+
+impl Counts {
+    fn tally(&mut self, row: &Row, facet: Option<usize>, added: bool) {
+        tally(&mut self.statuses, &row.health.status, added);
+        tally(&mut self.managers, row.managed_by.as_str(), added);
+        if let Some(value) = facet.and_then(|index| row.cells.get(index)?.as_str()) {
+            tally(&mut self.values, value, added);
+        }
+        if added {
+            self.problems += row.health.problem as usize;
+        } else {
+            self.problems -= row.health.problem as usize;
+        }
+    }
+}
+
+/// Counts `key` once more, or once less; a key whose count drops to 0 goes.
+fn tally<K, Q>(map: &mut BTreeMap<K, usize>, key: &Q, added: bool)
+where
+    K: Ord + Borrow<Q>,
+    Q: Ord + ToOwned<Owned = K> + ?Sized,
+{
+    match map.get_mut(key) {
+        Some(count) if added => *count += 1,
+        None if added => {
+            map.insert(key.to_owned(), 1);
+        }
+        Some(count) if *count > 1 => *count -= 1,
+        _ => {
+            map.remove(key);
+        }
+    }
 }
 
 /// What a webview last received, to tell whether a batch of changes touches it.
@@ -288,8 +353,9 @@ pub struct Sent {
     count: usize,
     all: usize,
     hidden: usize,
+    remaining: usize,
     columns_rev: u64,
-    managers_rev: u64,
+    counts: Counts,
     /// Per entry, the rev of a row, or the latest rev and the row count of a group.
     revs: Vec<(u64, usize)>,
 }
@@ -338,9 +404,11 @@ pub struct TableStore {
     filter_index: Option<usize>,
     /// The custom provenance rules of the context.
     rules: Vec<Rule>,
-    /// The rows per Managed by kind, for the filter; the rev changes when a kind appears or goes.
-    managers: HashMap<String, usize>,
-    managers_rev: u64,
+    counts: Counts,
+    /// The index of the `facet` column.
+    facet_index: Option<usize>,
+    /// See `Window::remaining`.
+    remaining: usize,
     /// The last metrics, which a row that arrives meanwhile takes.
     usage: Usage,
     rev: u64,
@@ -394,6 +462,7 @@ impl TableStore {
             self.rows.reserve(rows);
             self.ids.reserve(rows);
         }
+        self.remaining = table.metadata.remaining_item_count.unwrap_or(0) as usize;
         self.apply_rows(table);
     }
 
@@ -431,9 +500,13 @@ impl TableStore {
         self.ids.clear();
         self.view.clear();
         self.hidden = 0;
-        self.managers.clear();
+        self.remaining = 0;
+        // A relist sends every row again; they are not new.
+        self.counts = Counts {
+            received: self.counts.received,
+            ..Counts::default()
+        };
         self.rev += 1;
-        self.managers_rev = self.rev;
     }
 
     fn apply_rows(&mut self, table: Table) {
@@ -505,21 +578,21 @@ impl TableStore {
             count: self.view.len(),
             all: self.ids.len(),
             hidden: self.hidden,
+            remaining: self.remaining,
             columns_rev: self.columns_rev,
-            managers_rev: self.managers_rev,
+            counts: self.counts.clone(),
             revs: rows.iter().map(Entry::rev).collect(),
         };
-        let mut managers: Vec<&str> = self.managers.keys().map(String::as_str).collect();
-        managers.sort_unstable();
         Window {
             total,
             offset,
             count: self.view.len(),
             all: self.ids.len(),
             hidden: self.hidden,
+            remaining: self.remaining,
             columns: Some(&self.columns),
             rows: Some(rows),
-            managers: Some(managers),
+            counts: Some(&self.counts),
         }
     }
 
@@ -530,14 +603,21 @@ impl TableStore {
         let mut window = self.window(before.offset, before.limit, sent);
         let rows_changed = sent.offset != before.offset || sent.revs != before.revs;
         let columns_changed = sent.columns_rev != before.columns_rev;
-        let managers_changed = sent.managers_rev != before.managers_rev;
-        let counts = |sent: &Sent| (sent.total, sent.count, sent.all, sent.hidden);
-        if !rows_changed && !columns_changed && !managers_changed && counts(sent) == counts(&before)
-        {
+        let counts_changed = sent.counts != before.counts;
+        let sizes = |sent: &Sent| {
+            (
+                sent.total,
+                sent.count,
+                sent.all,
+                sent.hidden,
+                sent.remaining,
+            )
+        };
+        if !rows_changed && !columns_changed && !counts_changed && sizes(sent) == sizes(&before) {
             return None;
         }
-        if !managers_changed {
-            window.managers = None;
+        if !counts_changed {
+            window.counts = None;
         }
         if !rows_changed {
             window.rows = None;
@@ -629,6 +709,16 @@ impl TableStore {
             self.columns = columns;
             self.rev += 1;
             self.columns_rev = self.rev;
+            self.facet_index = facet(&self.kind)
+                .and_then(|name| self.columns.iter().position(|column| column.name == name));
+            self.counts.values.clear();
+            if let Some(index) = self.facet_index {
+                for row in self.rows.iter().flatten() {
+                    if let Some(value) = row.cells.get(index).and_then(Value::as_str) {
+                        tally(&mut self.counts.values, value, true);
+                    }
+                }
+            }
             // The sort and the filter name columns, whose index may have moved.
             self.rebuild();
         }
@@ -640,18 +730,20 @@ impl TableStore {
         // shortcut: evaluated when the row arrives, so a Pending row with no later event never times out into a
         // problem; re-evaluate on a timer if stuck rows go unnoticed.
         row.health = evaluate(&self.kind, &self.columns, &row.cells);
-        self.count_manager(&row.managed_by, true);
+        self.counts.tally(&row, self.facet_index, true);
+        if self.kind == "Event" {
+            self.counts.received += 1;
+        }
         let slot = match self.ids.get(&row.key) {
             Some(&slot) => {
                 self.unview(slot);
                 self.hidden -= self.hides(self.row(slot)) as usize;
                 let existing = self.rows[slot as usize]
-                    .as_mut()
+                    .take()
                     .expect("ids map to live slots");
-                let before = std::mem::take(&mut existing.managed_by);
                 // The use comes from the metrics, not from the watch.
                 row.usage = existing.usage;
-                self.count_manager(&before, false);
+                self.counts.tally(&existing, self.facet_index, false);
                 slot
             }
             None => {
@@ -689,23 +781,8 @@ impl TableStore {
         let row = self.rows[slot as usize]
             .take()
             .expect("ids map to live slots");
-        self.count_manager(&row.managed_by, false);
+        self.counts.tally(&row, self.facet_index, false);
         self.free.push(slot);
-    }
-
-    fn count_manager(&mut self, kind: &str, added: bool) {
-        match self.managers.get_mut(kind) {
-            Some(count) if added => *count += 1,
-            None if added => {
-                self.managers.insert(kind.into(), 1);
-                self.managers_rev = self.rev;
-            }
-            Some(count) if *count > 1 => *count -= 1,
-            _ => {
-                self.managers.remove(kind);
-                self.managers_rev = self.rev;
-            }
-        }
     }
 
     fn unview(&mut self, slot: u32) {
@@ -785,6 +862,9 @@ impl TableStore {
         (filter.namespaces.is_empty() || filter.namespaces.contains(&row.namespace))
             && (!filter.problems || row.health.problem)
             && filter
+                .status
+                .is_none_or(|status| status == row.health.status)
+            && filter
                 .managed_by
                 .as_ref()
                 .is_none_or(|kind| *kind == row.managed_by)
@@ -821,7 +901,9 @@ impl TableStore {
             Term::Name(text) => contains(&row.name, text),
             Term::Namespace(text) => contains(&row.namespace, text),
             Term::Node(text) => cell("Node", text),
-            Term::Status(text) => cell("Status", text),
+            // The cell, such as CrashLoopBackOff, or the health the status chips filter by, such as Failing.
+            Term::Status(text) => cell("Status", text) || contains(row.health.status.name(), text),
+
             Term::Label(label) => label.matches(&row.labels),
         }
     }
@@ -1592,11 +1674,17 @@ mod tests {
         store.window(0, 2, &mut sent);
         assert_eq!(store.update(&mut sent), None);
 
-        // b/web is below the window: nothing to send.
+        // b/web is below the window: nothing to send, unless its health changes the counts.
+        store.apply_event(WatchEvent::Modified(event(pod(
+            "b", "web", "Running", 3, "",
+        ))));
+        assert_eq!(store.update(&mut sent), None);
         store.apply_event(WatchEvent::Modified(event(pod(
             "b", "web", "Failed", 3, "",
         ))));
-        assert_eq!(store.update(&mut sent), None);
+        let update = store.update(&mut sent).unwrap();
+        assert_eq!((update.rows, update.columns), (None, None));
+        assert_eq!(update.counts.unwrap().statuses[&Status::Failing], 1);
 
         // A row added below the window changes the count only.
         store.apply_event(WatchEvent::Added(event(pod("c", "x", "Running", 0, ""))));
@@ -1662,9 +1750,14 @@ mod tests {
             .collect();
         // The sample pods carry tier=web, which the custom rule reads when no controller owns them.
         assert_eq!(managed, ["Web tier", "ReplicaSet", "StatefulSet"]);
+        let managers = &window.counts.unwrap().managers;
         assert_eq!(
-            window.managers.unwrap(),
-            ["ReplicaSet", "StatefulSet", "Web tier"]
+            managers.iter().collect::<Vec<_>>(),
+            [
+                (&"ReplicaSet".into(), &1),
+                (&"StatefulSet".into(), &1),
+                (&"Web tier".into(), &1)
+            ]
         );
 
         let only = |kind: &str| Filter {
@@ -1676,7 +1769,7 @@ mod tests {
             .unwrap();
         assert_eq!(names(&store), ["a/web-1"]);
 
-        // The kinds go out again only when one appears or goes.
+        // The counts follow the rows, and go out only when they change.
         store.update(&mut sent);
         store.apply_event(WatchEvent::Added(event(owned(
             "c",
@@ -1684,14 +1777,117 @@ mod tests {
             "Running",
             "ReplicaSet/x",
         ))));
-        assert_eq!(store.update(&mut sent).unwrap().managers, None);
+        assert_eq!(
+            store.update(&mut sent).unwrap().counts.unwrap().managers["ReplicaSet"],
+            2
+        );
+        store.apply_event(WatchEvent::Modified(event(owned(
+            "c",
+            "x",
+            "Running",
+            "ReplicaSet/x",
+        ))));
+        assert_eq!(store.update(&mut sent).unwrap().counts, None);
         store.apply_event(WatchEvent::Deleted(event(owned(
             "b", "web-1", "Running", "",
         ))));
+        let counts = store.update(&mut sent).unwrap().counts.unwrap();
         assert_eq!(
-            store.update(&mut sent).unwrap().managers.unwrap(),
+            counts.managers.keys().collect::<Vec<_>>(),
             ["ReplicaSet", "Web tier"]
         );
+    }
+
+    #[test]
+    fn counts_the_rows_per_status_as_they_change_and_filters_by_one() {
+        let mut store = TableStore::new("Pod", Vec::new());
+        store.apply_page(page(vec![
+            pod("a", "web", "Running", 0, ""),
+            pod("a", "db", "CrashLoopBackOff", 3, ""),
+            pod("a", "old", "Terminating", 0, ""),
+        ]));
+        let mut sent = Sent::default();
+        let counts = store.window(0, 10, &mut sent).counts.unwrap().clone();
+        assert_eq!(
+            counts.statuses,
+            BTreeMap::from([
+                (Status::Ok, 1),
+                (Status::Terminating, 1),
+                (Status::Failing, 1)
+            ])
+        );
+        assert_eq!(counts.problems, 1);
+
+        store.apply_event(WatchEvent::Modified(event(pod(
+            "a", "db", "Running", 3, "",
+        ))));
+        store.apply_event(WatchEvent::Deleted(event(pod(
+            "a",
+            "old",
+            "Terminating",
+            0,
+            "",
+        ))));
+        let counts = store.update(&mut sent).unwrap().counts.unwrap();
+        assert_eq!(counts.statuses, BTreeMap::from([(Status::Ok, 2)]));
+        assert_eq!(counts.problems, 0);
+
+        store.apply_event(WatchEvent::Added(event(pod("b", "api", "Error", 1, ""))));
+        let failing = Filter {
+            status: Some(Status::Failing),
+            ..Filter::default()
+        };
+        store.set_query(Sort::default(), failing).unwrap();
+        assert_eq!(names(&store), ["b/api"]);
+        // The filter box says the same as the chip.
+        let typed = Filter {
+            text: "status:failing".into(),
+            ..Filter::default()
+        };
+        store.set_query(Sort::default(), typed).unwrap();
+        assert_eq!(names(&store), ["b/api"]);
+    }
+
+    #[test]
+    fn counts_the_values_of_the_facet_column_and_the_events_received() {
+        let columns = json!([
+            { "name": "Type", "type": "string", "priority": 0 },
+            { "name": "Reason", "type": "string", "priority": 0 },
+        ]);
+        let warning = |name: &str, kind: &str| {
+            json!({
+                "cells": [kind, "BackOff"],
+                "object": { "metadata": { "namespace": "a", "name": name, "uid": name } },
+            })
+        };
+        let mut store = TableStore::new("Event", Vec::new());
+        store.apply_page(table(json!({
+            "kind": "Table",
+            "columnDefinitions": columns,
+            "rows": [warning("e1", "Warning"), warning("e2", "Normal")],
+            "metadata": { "remainingItemCount": 40 },
+        })));
+        let mut sent = Sent::default();
+        let window = store.window(0, 10, &mut sent);
+        assert_eq!(window.remaining, 40);
+        let counts = window.counts.unwrap();
+        assert_eq!(
+            counts.values,
+            BTreeMap::from([("Normal".into(), 1), ("Warning".into(), 1)])
+        );
+        assert_eq!(counts.received, 2);
+
+        // A repeated event counts as received again, and the last page ends the paging.
+        store.apply_page(table(json!({
+            "kind": "Table",
+            "columnDefinitions": columns,
+            "rows": [warning("e2", "Warning")],
+        })));
+        let window = store.update(&mut sent).unwrap();
+        assert_eq!(window.remaining, 0);
+        let counts = window.counts.unwrap();
+        assert_eq!(counts.values, BTreeMap::from([("Warning".into(), 2)]));
+        assert_eq!(counts.received, 3);
     }
 
     #[test]

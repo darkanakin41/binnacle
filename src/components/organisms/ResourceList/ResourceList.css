@@ -132,3 +132,19 @@
 .rlist-empty a.btn {
   text-decoration: none;
 }
+
+.rlist-note {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin: 0;
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--fg2);
+  font-size: var(--t12);
+}
+
+.rlist-note .btn {
+  margin-left: auto;
+}

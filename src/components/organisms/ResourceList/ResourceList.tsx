@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { editable } from "../../../keyboard/keys";
-import { entryKey, type Entry, type Column as ServerColumn, type Filter, type Sort } from "../../../table";
+import { entryKey, type Counts, type Entry, type Column as ServerColumn, type Filter, type Sort } from "../../../table";
+import type { Status } from "../../../theme/status";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
 import { Kbd } from "../../atoms/Kbd/Kbd";
@@ -28,6 +29,8 @@ type Props = {
   count: number;
   /** Every row, before the filter. */
   all?: number;
+  /** While the first list pages in: the rows not received yet, as the server estimates them. */
+  remaining?: number;
   /** The rows `hideToggle` hides. */
   hidden?: number;
   /** The label of the toggle that hides some rows, such as the completed pods or the Helm release Secrets. */
@@ -40,8 +43,8 @@ type Props = {
   onSort: (sort: Sort) => void;
   filter: Filter;
   onFilter: (filter: Filter) => void;
-  /** Offers Warnings and All on the Type column, for events. */
-  warningFilter?: boolean;
+  /** The column whose values the chips filter by, with their counts: an event's Type, an Application's Sync. */
+  facet?: string;
   /** Why a `label:` term of the filter is not valid. */
   labelError?: string;
   /** Searches every cluster for the filter text. */
@@ -53,8 +56,10 @@ type Props = {
   onGrouped?: (grouped: boolean) => void;
   selectedKey?: string;
   onSelect: (key: string) => void;
-  /** The Managed by kinds of all the rows, "" for none, which the Managed by filter offers. */
-  managers?: string[];
+  /** What the chips count. */
+  counts?: Counts;
+  /** Holds the rows still while the user reads below the top, and tells: for events, which arrive at the top. */
+  onHold?: (held: boolean) => void;
   /** Esc on the rows: closes the detail of the selected row. */
   onClose?: () => void;
   /** The rows the list shows next: the visible ones plus overscan. */
@@ -65,15 +70,29 @@ type Props = {
 const OVERSCAN = 20;
 const STEP = 10;
 
+// The health chips, by severity; Problems also offers the unhealthy ones together. The names match `status:` terms.
+const STATUS_CHIPS: [Status, string][] = [
+  ["fail", "Failing"],
+  ["pend", "Pending"],
+  ["term", "Terminating"],
+  ["unk", "Unknown"],
+  ["limit", "At limit"],
+];
+const NO_COUNTS: Counts = { statuses: {}, problems: 0, managers: {}, values: {} };
+
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
-  const { label, columns, rows, offset, total, count, hidden = 0, loading, error, notice, sort, onSort, filter, onFilter, warningFilter, labelError } = props;
-  const { grouped, onGrouped, hideToggle, selectedKey, onSelect, managers = [], metrics, kind, cluster, namespace, all = 0, onSearch, onClose } = props;
+  const { label, columns, rows, offset, total, count, hidden = 0, loading, error, notice, sort, onSort, filter, onFilter, facet, labelError } = props;
+  const { grouped, onGrouped, hideToggle, selectedKey, onSelect, counts = NO_COUNTS, metrics, kind, cluster, namespace, all = 0, remaining = 0 } = props;
+  const { onSearch, onClose } = props;
   const scroller = useRef<HTMLDivElement>(null);
-  const onRange = useRef(props.onRange);
-  onRange.current = props.onRange;
+  const live = useRef({ onRange: props.onRange, onHold: props.onHold, received: counts.received ?? 0 });
+  live.current = { onRange: props.onRange, onHold: props.onHold, received: counts.received ?? 0 };
   const labelErrorId = useId();
   const [elapsed, setElapsed] = useState(0);
+  // What `counts.received` was when the hold began.
+  const [heldAt, setHeldAt] = useState<number>();
+  const arrived = heldAt === undefined ? 0 : (counts.received ?? 0) - heldAt;
 
   useEffect(() => {
     if (!loading) return;
@@ -85,10 +104,18 @@ export function ResourceList(props: Props) {
 
   useEffect(() => {
     const element = scroller.current!;
+    let held = false;
     const report = () => {
       const first = Math.floor(element.scrollTop / ROW_HEIGHT);
       const start = Math.max(0, Math.floor(first / STEP) * STEP - OVERSCAN);
-      onRange.current(start, first - start + Math.ceil(element.clientHeight / ROW_HEIGHT) + STEP + OVERSCAN);
+      const { onRange, onHold, received } = live.current;
+      onRange(start, first - start + Math.ceil(element.clientHeight / ROW_HEIGHT) + STEP + OVERSCAN);
+      // Below the top, rows that arrive on top would push the ones being read down.
+      if (onHold && held !== element.scrollTop > 0) {
+        held = !held;
+        setHeldAt(held ? received : undefined);
+        onHold(held);
+      }
     };
     report();
     element.addEventListener("scroll", report, { passive: true });
@@ -107,9 +134,14 @@ export function ResourceList(props: Props) {
   );
   const sortable = shown.filter((column) => column.sortable);
   // Hiding the completed pods is the default view, not a filter the user set.
-  const narrowed = !!(filter.text || filter.problems || filter.column || filter.managedBy !== undefined);
+  const narrowed = !!(filter.text || filter.problems || filter.status || filter.column || filter.managedBy !== undefined);
   const filtered = narrowed || !!(filter.hideCompleted && hidden > 0);
-  const clear = () => onFilter({ ...filter, text: undefined, problems: undefined, column: undefined, managedBy: undefined });
+  const clear = () => onFilter({ ...filter, text: undefined, problems: undefined, status: undefined, column: undefined, managedBy: undefined });
+  // A chosen value stays offered after its last row goes.
+  const offered = (counted: Record<string, number>, chosen?: string) => [...new Set([...Object.keys(counted), ...(chosen === undefined ? [] : [chosen])])];
+  // None goes last.
+  const managers = offered(counts.managers, filter.managedBy).sort((a, b) => Number(a === "") - Number(b === ""));
+  const values = offered(counts.values, filter.column?.values[0]);
   const about = kind ? FIRST_USE[kind] : undefined;
   const empty = filtered ? (
     <div className="rlist-empty">
@@ -185,22 +217,27 @@ export function ResourceList(props: Props) {
           <FilterChips
             label="Status"
             options={[
-              { value: "all", label: "All" },
-              { value: "problems", label: "Problems", status: "fail" },
+              { value: "all", label: "All", count: all },
+              { value: "problems", label: "Problems", status: "fail", count: counts.problems },
+              ...STATUS_CHIPS.filter(([status]) => counts.statuses[status] || filter.status === status).map(([status, name]) => ({
+                value: status,
+                label: name,
+                status,
+                count: counts.statuses[status] ?? 0,
+              })),
             ]}
-            value={filter.problems ? "problems" : "all"}
-            onChange={(value) => onFilter({ ...filter, problems: value === "problems" })}
+            value={filter.status ?? (filter.problems ? "problems" : "all")}
+            onChange={(value) =>
+              onFilter({ ...filter, problems: value === "problems", status: value === "all" || value === "problems" ? undefined : (value as Status) })
+            }
           />
         )}
-        {warningFilter && (
+        {facet && values.length > 0 && (
           <FilterChips
-            label="Type"
-            options={[
-              { value: "all", label: "All" },
-              { value: "warnings", label: "Warnings", status: "pend" },
-            ]}
-            value={filter.column ? "warnings" : "all"}
-            onChange={(value) => onFilter({ ...filter, column: value === "warnings" ? { name: "Type", values: ["Warning"] } : undefined })}
+            label={facet}
+            options={[{ value: "*", label: "All", count: all }, ...values.map((value) => ({ value, label: value, count: counts.values[value] ?? 0 }))]}
+            value={filter.column?.values[0] ?? "*"}
+            onChange={(value) => onFilter({ ...filter, column: value === "*" ? undefined : { name: facet, values: [value] } })}
           />
         )}
         {onGrouped && (
@@ -216,21 +253,16 @@ export function ResourceList(props: Props) {
             />
           </>
         )}
-        {(managers.length > 0 || filter.managedBy !== undefined) && (
-          <select
-            className="rlist-sort"
-            aria-label="Managed by"
+        {managers.length > 0 && (
+          <FilterChips
+            label="Managed by"
+            options={[
+              { value: "*", label: "All", count: all },
+              ...managers.map((kind) => ({ value: kind, label: kind || "None", count: counts.managers[kind] ?? 0 })),
+            ]}
             value={filter.managedBy ?? "*"}
-            onChange={(e) => onFilter({ ...filter, managedBy: e.target.value === "*" ? undefined : e.target.value })}
-          >
-            <option value="*">Managed by anything</option>
-            {/* The chosen kind stays offered after its last row goes. */}
-            {[...new Set([...managers, filter.managedBy ?? ""])].map((kind) => (
-              <option key={kind} value={kind}>
-                {kind ? `Managed by ${kind}` : "Managed by nothing known"}
-              </option>
-            ))}
-          </select>
+            onChange={(value) => onFilter({ ...filter, managedBy: value === "*" ? undefined : value })}
+          />
         )}
         {hideToggle && (
           <Button size="sm" variant="ghost" aria-pressed={!!filter.hideCompleted} onClick={() => onFilter({ ...filter, hideCompleted: !filter.hideCompleted })}>
@@ -260,9 +292,34 @@ export function ResourceList(props: Props) {
           </select>
         )}
         <span className="rlist-count" aria-live="polite">
-          {loading ? `Listing... ${(elapsed / 1000).toFixed(1)} s` : narrowed ? `${count} of ${all} ${label}` : `${count} ${label}`}
+          {loading
+            ? `Listing... ${(elapsed / 1000).toFixed(1)} s`
+            : remaining > 0
+              ? `Loading ${all.toLocaleString("en")} / ~${(all + remaining).toLocaleString("en")}`
+              : narrowed
+                ? `${count} of ${all} ${label}`
+                : `${count} ${label}`}
         </span>
       </div>
+      {remaining > 0 && (
+        <p className="rlist-note">
+          Sorting and status counts cover the {all.toLocaleString("en")} {label} loaded so far.
+        </p>
+      )}
+      {arrived > 0 && (
+        <div className="rlist-note" role="status">
+          <span>
+            <strong>
+              {arrived} new {label.toLowerCase()}
+            </strong>{" "}
+            arrived while you were reading. The list stays put until you show them.
+          </span>
+          <Button size="sm" onClick={() => scroller.current!.scrollTo({ top: 0 })}>
+            Show new {label.toLowerCase()}
+          </Button>
+        </div>
+      )}
+
       {labelError && (
         <p id={labelErrorId} className="rlist-error" role="alert">
           {labelError}

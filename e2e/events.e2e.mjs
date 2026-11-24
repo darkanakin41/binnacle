@@ -51,7 +51,7 @@ test("a failing pod's warning event opens the pod", async () => {
         : [];`);
   // The toolbar gains its other controls with the first rows, which moves the chips under a click sent before.
   await driver.wait(async () => (await shown()).length > 0, 30_000, "events listed");
-  const warnings = await driver.findElement(By.xpath('//*[@role="group" and @aria-label="Type"]/button[normalize-space()="Warnings"]'));
+  const warnings = await driver.findElement(By.xpath('//*[@role="group" and @aria-label="Type"]/button[starts-with(normalize-space(), "Warning ")]'));
   await warnings.click();
   // Newer events of other objects move the rows under a click; with only the pod's events left, any row opens it.
   await driver.findElement(By.css('input[aria-label="Filter Events"]')).sendKeys("e2e-unhealthy");

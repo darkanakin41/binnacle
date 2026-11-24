@@ -47,11 +47,32 @@ export type Entry = Row | { group: Group };
 
 export const entryKey = (entry: Entry) => ("group" in entry ? entry.group.key : entry.key);
 
+/** What the filter chips count, over every row; Rust keeps them as rows come and go. */
+export type Counts = {
+  statuses: Partial<Record<Status, number>>;
+  problems: number;
+  /** Per Managed by kind, "" for the rows with none. */
+  managers: Record<string, number>;
+  /** Per value of the column the kind's chips filter by: an event's Type, an Argo CD Application's Sync. */
+  values: Record<string, number>;
+  /** Events only: the rows received, new or changed, which tells how many arrived while the list holds still. */
+  received?: number;
+};
+
 // `total` counts the entries, `count` the rows that pass the filter, `all` every row, `hidden` the rows it hides by default:
-// completed pods, Helm release Secrets.
-// `managers` are the Managed by kinds of all the rows, "" for none. Updates leave out `columns`, `rows` and `managers`
-// when they did not change.
-export type Window = { total: number; offset: number; count: number; all: number; hidden: number; columns?: Column[]; rows?: Entry[]; managers?: string[] };
+// completed pods, Helm release Secrets. `remaining` is set while the first list pages in: the rows not received yet, as
+// the server estimates them. Updates leave out `columns`, `rows` and `counts` when they did not change.
+export type Window = {
+  total: number;
+  offset: number;
+  count: number;
+  all: number;
+  hidden: number;
+  remaining?: number;
+  columns?: Column[];
+  rows?: Entry[];
+  counts?: Counts;
+};
 
 export type Sort = { column: string; descending?: boolean };
 
@@ -65,7 +86,10 @@ export type Filter = {
   hideCompleted?: boolean;
   /** Only the rows whose Managed by is this kind, "" for the rows with none. */
   managedBy?: string;
+  /** Only the rows of this health. */
+  status?: Status;
 };
+
 
 /** Groups the rows by owner; the expanded groups show their rows. */
 export type Grouping = { expanded: string[] };

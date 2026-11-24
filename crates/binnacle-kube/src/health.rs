@@ -29,6 +29,20 @@ pub enum Status {
     Failing,
 }
 
+impl Status {
+    /// The name of the status chips of the lists, which a `status:` filter term also matches.
+    pub fn name(self) -> &'static str {
+        match self {
+            Status::Ok => "Healthy",
+            Status::Limit => "At limit",
+            Status::Unknown => "Unknown",
+            Status::Pending => "Pending",
+            Status::Terminating => "Terminating",
+            Status::Failing => "Failing",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Health {
     pub status: Status,

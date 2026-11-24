@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { denial, type Denial } from "./access";
 import type { ConnectError } from "./App";
 import type { Resource } from "./Palette";
@@ -7,9 +7,9 @@ import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ClusterOutage } from "./components/molecules/ClusterOutage/ClusterOutage";
 import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
 import type { ServedKind } from "./components/organisms/Sidebar/kinds";
-import { closeTable, entryKey, openTable, tableWindow, type Column, type Entry, type Filter, type Grouping, type Outage, type Sort } from "./table";
+import { closeTable, entryKey, openTable, tableWindow, type Column, type Counts, type Entry, type Filter, type Grouping, type Outage, type Sort } from "./table";
 
-type Shown = { total: number; offset: number; count: number; all: number; hidden: number; columns: Column[]; rows: Entry[]; managers: string[] };
+type Shown = { total: number; offset: number; count: number; all: number; hidden: number; remaining: number; columns: Column[]; rows: Entry[]; counts: Counts };
 
 type Props = {
   context: string;
@@ -39,11 +39,25 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   const pods = group === "" && kind === "Pod";
   // Helm keeps one Secret per release revision, which crowds the list.
   const secrets = group === "" && kind === "Secret";
-  const [shown, setShown] = useState<Shown>({ total: 0, offset: 0, count: 0, all: 0, hidden: 0, columns: [], rows: [], managers: [] });
+  const [shown, setShown] = useState<Shown>({
+    total: 0,
+    offset: 0,
+    count: 0,
+    all: 0,
+    hidden: 0,
+    remaining: 0,
+    columns: [],
+    rows: [],
+    counts: { statuses: {}, problems: 0, managers: {}, values: {} },
+  });
   const [error, setError] = useState<string>();
   const [labelError, setLabelError] = useState<string>();
   const [range, setRange] = useState({ offset: 0, limit: 0 });
   const events = id === "/Event";
+  const applications = id === "argoproj.io/Application";
+  // While the user reads events below the top, the rows Rust pushes wait; scrolling or showing them fetches them.
+  const [held, setHeld] = useState(false);
+  const holding = useRef(false);
   const [sort, setSort] = useState<Sort>({ column: events ? "Last Seen" : "Status" });
   const [filter, setFilter] = useState<Filter>(pods || secrets ? { hideCompleted: true } : {});
   const [grouping, setGrouping] = useState<Grouping>();
@@ -96,7 +110,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
       if ("error" in update) return setError(update.error.message);
       setError(undefined);
       // Updates leave out what did not change.
-      setShown((before) => ({ ...before, ...update }));
+      setShown((before) => ({ ...before, ...update, ...(holding.current && { rows: before.rows, offset: before.offset }) }));
     }).then(
       (id) => {
         if (closed) return closeTable(id);
@@ -120,7 +134,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
       },
       (reason) => setLabelError(String(reason)),
     );
-  }, [view, range, sort, filter, grouping]);
+  }, [view, range, sort, filter, grouping, held]);
 
   if (locked) return <AccessDenied {...locked} />;
   return (
@@ -158,7 +172,16 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
       onSort={setSort}
       filter={filter}
       onFilter={setFilter}
-      warningFilter={events}
+      facet={events ? "Type" : applications ? "Sync" : undefined}
+      onHold={
+        events
+          ? (hold) => {
+              holding.current = hold;
+              setHeld(hold);
+            }
+          : undefined
+      }
+
       labelError={labelError}
       hideToggle={pods ? "Hide completed" : secrets ? "Hide Helm releases" : undefined}
       metrics={pods || (group === "" && kind === "Node")}
