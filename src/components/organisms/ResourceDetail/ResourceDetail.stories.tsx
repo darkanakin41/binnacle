@@ -87,15 +87,25 @@ const DEPLOYMENT: Detail = {
   object: {
     apiVersion: "apps/v1",
     kind: "Deployment",
-    metadata: { name: "forgejo", namespace: "apps", uid: "9a1b", creationTimestamp: ago(30 * 1440), labels: { app: "forgejo" } },
+    metadata: { name: "forgejo", namespace: "apps", uid: "9a1b", generation: 4, creationTimestamp: ago(30 * 1440), labels: { app: "forgejo" } },
+    spec: { replicas: 2, selector: { matchLabels: { app: "forgejo" } } },
     status: {
+      observedGeneration: 4,
+      replicas: 2,
+      readyReplicas: 2,
+      updatedReplicas: 2,
+      availableReplicas: 2,
       conditions: [
         { type: "Available", status: "True", reason: "MinimumReplicasAvailable", message: "Deployment has minimum availability." },
         { type: "Progressing", status: "True", reason: "NewReplicaSetAvailable" },
       ],
     },
-  },
+  } as Detail["object"],
   ...EXTRA,
+  children: [
+    { namespace: "apps", name: "forgejo-5d8c7b-2xk9p", created: ago(3 * 1440), status: "Running", health: OK },
+    { namespace: "apps", name: "forgejo-5d8c7b-h7q4m", created: ago(3 * 1440), status: "Running", health: OK },
+  ],
   provenance: {
     managedBy: null,
     deployedBy: { kind: "Helm", name: "forgejo", confidence: "med", source: "annotation meta.helm.sh/release-name" },
@@ -274,11 +284,57 @@ export const OomKilledWithoutLogs: Story = {
 
 export const Deployment: Story = {
   args: { kind: "Deployment", name: "forgejo", detail: DEPLOYMENT },
-  play: async ({ canvas }) => {
+  play: async ({ canvas, args }) => {
     await expect(canvas.getByText("Available", { selector: ".pill" })).toBeVisible();
+    await expect(canvas.getByRole("region", { name: "Replicas" })).toHaveTextContent("Desired2Ready2Updated2Available2");
+    await expect(canvas.getByRole("region", { name: "Rollout" })).toHaveTextContent("Complete");
+    await userEvent.click(canvas.getByRole("button", { name: "Pod forgejo-5d8c7b-2xk9p" }));
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "", kind: "Pod", namespace: "apps", name: "forgejo-5d8c7b-2xk9p" });
     await expect(canvas.queryByRole("region", { name: "Related" })).toBeNull();
     await userEvent.click(canvas.getByRole("tab", { name: "Events" }));
     await expect(canvas.getByText("No events.")).toBeVisible();
+  },
+};
+
+/** A rollout past its progress deadline: one new pod of three, which does not get ready. */
+export const StuckRollout: Story = {
+  args: {
+    kind: "Deployment",
+    name: "forgejo",
+    detail: {
+      ...DEPLOYMENT,
+      health: { status: "fail", problem: true },
+      object: {
+        ...DEPLOYMENT.object,
+        spec: { replicas: 3, selector: { matchLabels: { app: "forgejo" } } },
+        status: {
+          observedGeneration: 4,
+          replicas: 4,
+          readyReplicas: 3,
+          updatedReplicas: 1,
+          availableReplicas: 3,
+          conditions: [
+            { type: "Available", status: "True", reason: "MinimumReplicasAvailable" },
+            { type: "Progressing", status: "False", reason: "ProgressDeadlineExceeded", message: 'ReplicaSet "forgejo-7f9d" has timed out progressing.' },
+          ],
+        },
+      } as Detail["object"],
+      children: [
+        { namespace: "apps", name: "forgejo-7f9d-q2w8e", created: ago(12), status: "CrashLoopBackOff", health: { status: "fail", problem: true } },
+        ...DEPLOYMENT.children!,
+      ],
+    },
+    logs: () => <p>The logs of the pods of deployment/forgejo</p>,
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("region", { name: "Replicas" })).toHaveTextContent("Desired3Ready3Updated1Available3");
+    const rollout = canvas.getByRole("region", { name: "Rollout" });
+    await expect(rollout).toHaveTextContent('StuckReplicaSet "forgejo-7f9d" has timed out progressing.');
+    await expect(rollout.querySelector(".pill.fail")).not.toBeNull();
+    await expect(canvas.getByRole("region", { name: "Pods" })).toHaveTextContent("CrashLoopBackOff");
+    // A workload's Logs tab follows the pods its selector matches.
+    await userEvent.click(canvas.getByRole("tab", { name: "Logs" }));
+    await expect(canvas.getByRole("tabpanel", { name: "Logs" })).toHaveTextContent("The logs of the pods of deployment/forgejo");
   },
 };
 

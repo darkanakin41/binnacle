@@ -23,7 +23,7 @@ pub struct Detail {
     pub provenance: Provenance,
     /// Newest first; None when RBAC denies the user a list of the events.
     pub events: Option<Vec<ObjectEvent>>,
-    /// The pods on a Node, the Jobs of a CronJob, the ExternalSecrets that read from a (Cluster)SecretStore, the
+    /// The pods on a Node or that a Deployment, StatefulSet, DaemonSet or ReplicaSet selects, the Jobs of a CronJob, the ExternalSecrets that read from a (Cluster)SecretStore, the
     /// CertificateRequests of a Certificate or the Certificates of an Issuer or ClusterIssuer, newest first; None when
     /// RBAC denies their list. Empty for the other kinds.
     pub children: Option<Vec<Child>>,
@@ -55,7 +55,7 @@ pub struct ArgoApplication {
     pub self_heal: bool,
 }
 
-/// A pod on a Node, a Job of a CronJob or an ExternalSecret of a store, as its list row shows it.
+/// A pod on a Node or of a workload, a Job of a CronJob or an ExternalSecret of a store, as its list row shows it.
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub struct Child {
     pub namespace: String,
@@ -148,6 +148,19 @@ pub async fn read(
             let pods =
                 format!("/api/v1/pods?fieldSelector=spec.nodeName%3D{name}&includeObject=Metadata");
             (rows(client, &pods, "Pod", |_| true).await?, None)
+        }
+        ("apps", "Deployment" | "StatefulSet" | "DaemonSet" | "ReplicaSet") => {
+            match label_selector(&object["spec"]["selector"]) {
+                Some(selector) => {
+                    let selector =
+                        form_urlencoded::byte_serialize(selector.as_bytes()).collect::<String>();
+                    let pods = format!(
+                        "/api/v1/namespaces/{namespace}/pods?labelSelector={selector}&includeObject=Metadata"
+                    );
+                    (rows(client, &pods, "Pod", |_| true).await?, None)
+                }
+                None => (Some(Vec::new()), None),
+            }
         }
         ("batch", "CronJob") => {
             let jobs = format!("/apis/batch/v1/namespaces/{namespace}/jobs?includeObject=Metadata");
@@ -348,6 +361,40 @@ fn children(kind: &str, table: &Value, keep: impl Fn(&Value) -> bool) -> Vec<Chi
     children
 }
 
+/// A LabelSelector as the `labelSelector` parameter writes it, such as `app=web,tier in (a,b),!legacy`; None for an
+/// empty selector, which would match every pod, or an operator it does not know.
+fn label_selector(selector: &Value) -> Option<String> {
+    let labels = selector["matchLabels"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| Some(format!("{key}={}", value.as_str()?)));
+    let expressions = selector["matchExpressions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|expression| {
+            let key = expression["key"].as_str()?;
+            let values = || {
+                let values: Vec<_> = expression["values"]
+                    .as_array()?
+                    .iter()
+                    .map(|value| value.as_str())
+                    .collect::<Option<_>>()?;
+                Some(values.join(","))
+            };
+            match expression["operator"].as_str()? {
+                "In" => Some(format!("{key} in ({})", values()?)),
+                "NotIn" => Some(format!("{key} notin ({})", values()?)),
+                "Exists" => Some(key.to_owned()),
+                "DoesNotExist" => Some(format!("!{key}")),
+                _ => None,
+            }
+        });
+    let parts: Vec<String> = labels.chain(expressions).collect::<Option<_>>()?;
+    (!parts.is_empty()).then(|| parts.join(","))
+}
+
 /// The object without `metadata.managedFields`, which no view shows.
 pub(crate) fn shown(mut object: Value) -> Value {
     if let Some(metadata) = object["metadata"].as_object_mut() {
@@ -441,6 +488,28 @@ mod tests {
                     last: "2026-11-20T10:00:00Z".into(),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn writes_a_label_selector_with_its_expressions() {
+        let selector = json!({
+            "matchLabels": { "app": "web" },
+            "matchExpressions": [
+                { "key": "tier", "operator": "In", "values": ["a", "b"] },
+                { "key": "env", "operator": "NotIn", "values": ["dev"] },
+                { "key": "canary", "operator": "Exists" },
+                { "key": "legacy", "operator": "DoesNotExist" },
+            ],
+        });
+        assert_eq!(
+            label_selector(&selector).as_deref(),
+            Some("app=web,tier in (a,b),env notin (dev),canary,!legacy")
+        );
+        assert_eq!(label_selector(&json!({})), None);
+        assert_eq!(
+            label_selector(&json!({ "matchExpressions": [{ "key": "k", "operator": "Gt" }] })),
+            None
         );
     }
 

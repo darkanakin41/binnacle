@@ -23,7 +23,7 @@ export type ObjectEvent = { type: string; reason: string; message: string; count
 export type Child = { namespace: string; name: string; created: string; status: string; health: Health };
 /**
  * As `resource_detail` returns it; `events` and `children` are null when the user may not list them. `children` holds
- * the pods of a Node, the jobs of a CronJob, the ExternalSecrets of a store, the requests of a Certificate or the
+ * the pods of a Node or a workload, the jobs of a CronJob, the ExternalSecrets of a store, the requests of a Certificate or the
  * Certificates of an Issuer, `nextRun` when a CronJob runs next (RFC 3339), `upstream` the ExternalSecret of a Secret
  * and then its store, or the store of an ExternalSecret, and `certificate` the cert-manager Certificate that issues a
  * Secret. `argoApplication` is null unless Argo CD deployed the object and the user can read its Application. `routes`

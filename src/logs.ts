@@ -53,14 +53,22 @@ export function containersOf(object: KubeObject): string[] {
   return (spec?.containers ?? spec?.template?.spec?.containers ?? []).map(({ name }) => name);
 }
 
+type Expression = { key: string; operator: string; values?: string[] };
+const OPERATORS: Partial<Record<string, (key: string, values: string) => string>> = {
+  In: (key, values) => `${key} in (${values})`,
+  NotIn: (key, values) => `${key} notin (${values})`,
+  Exists: (key) => key,
+  DoesNotExist: (key) => `!${key}`,
+};
+
 /**
- * The label selector of a workload's pods, `a=b,c=d`, or undefined for an object without one.
- * shortcut: matchExpressions are left out, so such a selector matches more pods; add them when a workload needs them.
+ * The label selector of a workload's pods, `a=b,c in (d,e),!f`, or undefined for an object without one, an empty one
+ * or one with an operator it does not know.
  */
 export function selectorOf(object: KubeObject): string | undefined {
-  const labels = (object.spec as { selector?: { matchLabels?: Record<string, string> } } | undefined)?.selector?.matchLabels;
-  if (!labels || Object.keys(labels).length === 0) return undefined;
-  return Object.entries(labels)
-    .map(([key, value]) => `${key}=${value}`)
-    .join(",");
+  const selector = (object.spec as { selector?: { matchLabels?: Record<string, string>; matchExpressions?: Expression[] } } | undefined)?.selector;
+  const expressions = (selector?.matchExpressions ?? []).map(({ key, operator, values = [] }) => OPERATORS[operator]?.(key, values.join(",")));
+  const parts = [...Object.entries(selector?.matchLabels ?? {}).map(([key, value]) => `${key}=${value}`), ...expressions];
+  if (parts.length === 0 || parts.includes(undefined)) return undefined;
+  return parts.join(",");
 }

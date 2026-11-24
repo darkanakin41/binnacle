@@ -77,3 +77,24 @@ test("a CronJob shows its schedule, its next run and its jobs, which open", asyn
   await loaded(jobDetail, "Completions");
   assert.match(await region(jobDetail, "Completions").getAttribute("textContent"), /SuspendedYes/);
 });
+
+// `make e2e` creates the deployment e2e/fixtures/logger.yaml describes: two pods that print numbered lines.
+test("a Deployment shows its replicas and pods, and its Logs tab follows them", async () => {
+  await resetLayout();
+  const detail = await open("e2e-logger", "deployment", "Deployment e2e-logger");
+  await loaded(detail, "Replicas");
+  assert.match(await region(detail, "Replicas").getAttribute("textContent"), /Desired2Ready2Updated2Available2/);
+  assert.equal((await region(detail, "Pods").getAttribute("textContent")).match(/Pod e2e-logger-/g)?.length, 2);
+
+  const tab = await detail.findElement(By.xpath('.//*[@role="tab" and .="Logs"]'));
+  await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", tab);
+  await tab.click();
+  await driver.wait(
+    () =>
+      driver.executeScript(`
+        const tags = [...document.querySelectorAll('section.detail[aria-label="Deployment e2e-logger"] section.logv .logv-tag')].map((tag) => tag.textContent);
+        return tags.includes("A") && tags.includes("B");`),
+    60_000,
+    "lines of both pods",
+  );
+});

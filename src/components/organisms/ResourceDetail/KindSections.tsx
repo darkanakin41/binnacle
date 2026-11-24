@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { PodSections, type OpenLogs, type Pod } from "./Containers";
+import { WorkloadSections } from "./Workload";
 import { age, relative } from "../ResourceList/columns";
 import type { Child, Detail } from "./ResourceDetail";
 import { SecretData } from "./SecretData";
@@ -67,7 +68,7 @@ type IngressRoute = {
 const as = <T,>(object: KubeObject) => object as unknown as T;
 
 /**
- * The sections the Overview of a Pod, an HPA, a Node, a Job, a CronJob, a Secret, an External Secrets Operator kind, a
+ * The sections the Overview of a Pod, a workload, an HPA, a Node, a Job, a CronJob, a Secret, an External Secrets Operator kind, a
  * cert-manager Certificate or issuer, an Argo CD Application or a Traefik IngressRoute shows before the generic ones; none for other kinds.
  */
 export function KindSections({ detail, onOpen, secret, onLogs }: Props) {
@@ -75,6 +76,11 @@ export function KindSections({ detail, onOpen, secret, onLogs }: Props) {
   switch (`${apiGroup(object.apiVersion)}/${object.kind}`) {
     case "/Pod":
       return <PodSections pod={as<Pod>(object)} onLogs={onLogs} />;
+    case "apps/Deployment":
+    case "apps/StatefulSet":
+    case "apps/DaemonSet":
+    case "apps/ReplicaSet":
+      return <WorkloadSections object={object} detail={detail} onOpen={onOpen} />;
     case "autoscaling/HorizontalPodAutoscaler":
       return <HpaSections hpa={as<Hpa>(object)} namespace={object.metadata.namespace ?? ""} onOpen={onOpen} />;
     case "/Node":
@@ -406,7 +412,7 @@ function Issuance({ certificate: { metadata, spec, status }, from, onOpen }: { c
 }
 
 /**
- * The pods on a node, the jobs of a CronJob, the ExternalSecrets of a store, the requests of a Certificate or the
+ * The pods on a node or of a workload, the jobs of a CronJob, the ExternalSecrets of a store, the requests of a Certificate or the
  * Certificates of an issuer, each opening its own detail.
  */
 export function Children({ kind, group, items, onOpen }: { kind: string; group: string; items: Child[] | null; onOpen: (ref: Ref) => void }) {

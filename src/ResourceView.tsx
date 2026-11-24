@@ -76,7 +76,7 @@ const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
 /** Both denials of an action that needs two rights: pending while either is, else the first denial. */
 const either = (a: Denial | null | undefined, b: Denial | null | undefined) => (a === undefined || b === undefined ? undefined : (a ?? b));
 
-/** The detail of one object, read when it opens, and the actions on it; a pod's has its logs, a workload's opens the logs of its pods. */
+/** The detail of one object, read when it opens, and the actions on it; a pod and a workload have the logs of their pods in a tab. */
 export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onForwarded }: Props) {
   const { context, group, kind, namespace, name } = resource;
   const [detail, setDetail] = useState<Detail>();
@@ -266,18 +266,20 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
         logs={
           object && group === "" && kind === "Pod"
             ? (start) => (
-            <PodLogs
-              context={context}
-              namespace={namespace}
-              label={label}
-              pod={name}
-              // Init containers last, so the logs open on the first app container.
-              containers={[...containersOf(object), ...((object.spec as Partial<Pod["spec"]>).initContainers ?? []).map((init) => init.name)]}
-              container={start?.container}
-              settings={start ? { ...settings?.logs, previous: start.previous } : settings?.logs}
-            />
-          )
-            : undefined
+                <PodLogs
+                  context={context}
+                  namespace={namespace}
+                  label={label}
+                  pod={name}
+                  // Init containers last, so the logs open on the first app container.
+                  containers={[...containersOf(object), ...((object.spec as Partial<Pod["spec"]>).initContainers ?? []).map((init) => init.name)]}
+                  container={start?.container}
+                  settings={start ? { ...settings?.logs, previous: start.previous } : settings?.logs}
+                />
+              )
+            : logs
+              ? () => <PodLogs {...logs} settings={settings?.logs} />
+              : undefined
         }
         metrics={
           object &&
