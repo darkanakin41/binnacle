@@ -98,6 +98,12 @@ impl Forward {
     pub fn status(&self) -> Status {
         self.status.lock().unwrap().clone()
     }
+
+    /// Closes the forward and waits until its port is free again, which dropping it does not.
+    pub async fn stop(mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
 }
 
 impl Drop for Forward {
@@ -264,5 +270,23 @@ mod tests {
         assert_ne!(suggested, port);
         assert!(std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, suggested)).is_ok());
         assert!(suggest_port(80) >= 1024, "never a privileged port");
+    }
+
+    #[tokio::test]
+    async fn a_stopped_forward_frees_its_port() {
+        let client =
+            Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap())).unwrap();
+        let target = Target {
+            namespace: "apps".into(),
+            kind: TargetKind::Pod,
+            name: "web".into(),
+            port: 80,
+        };
+        let forward = Forward::start(&client, target, 0).await.unwrap();
+        let port = forward.local_port;
+
+        forward.stop().await;
+
+        assert!(std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok());
     }
 }

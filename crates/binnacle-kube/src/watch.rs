@@ -95,6 +95,8 @@ pub struct Subscription {
     pub updates: mpsc::UnboundedReceiver<Update>,
     manager: Arc<Inner>,
     key: Key,
+    /// The rows of the watch it joined, to tell it from a later watch of the same key.
+    rows: Arc<Mutex<Rows>>,
 }
 
 #[derive(Clone)]
@@ -390,6 +392,7 @@ impl WatchManager {
             updates,
             manager: self.inner.clone(),
             key,
+            rows: watch.rows.clone(),
         })
     }
 
@@ -434,7 +437,11 @@ impl WatchManager {
 impl Drop for Subscription {
     fn drop(&mut self) {
         let mut watches = self.manager.watches.lock().unwrap();
-        let Some(watch) = watches.get_mut(&self.key) else {
+        // A change of identity stops the watch, and a view may open it again before this one leaves.
+        let Some(watch) = watches
+            .get_mut(&self.key)
+            .filter(|watch| Arc::ptr_eq(&watch.rows, &self.rows))
+        else {
             return;
         };
         watch.views -= 1;
@@ -768,6 +775,43 @@ users:
         );
 
         assert!(manager.client("lab").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_view_of_a_stopped_watch_leaves_the_watch_opened_again_alone() {
+        let manager = WatchManager::new(
+            Kubeconfig::default(),
+            HashMap::new(),
+            WatchSettings::default(),
+        );
+        let key = Key {
+            context: "lab".into(),
+            resource: ApiResource::erase::<k8s_openapi::api::core::v1::Pod>(&()),
+            namespace: None,
+        };
+        let watch = || Watch {
+            views: 1,
+            leaves: 0,
+            rows: Default::default(),
+            task: tokio::spawn(async {}).abort_handle(),
+        };
+        let stopped = watch();
+        let old = Subscription {
+            updates: mpsc::unbounded_channel().1,
+            manager: manager.inner.clone(),
+            key: key.clone(),
+            rows: stopped.rows.clone(),
+        };
+        manager
+            .inner
+            .watches
+            .lock()
+            .unwrap()
+            .insert(key.clone(), watch());
+
+        drop(old);
+
+        assert_eq!(manager.inner.watches.lock().unwrap()[&key].views, 1);
     }
 
     #[tokio::test]

@@ -123,6 +123,38 @@ pub fn suggest_port(remote: u16) -> u16 {
     binnacle_kube::forward::suggest_port(remote)
 }
 
+fn message(error: ConnectError) -> String {
+    match error {
+        ConnectError::Login { message }
+        | ConnectError::Failed { message }
+        | ConnectError::Conflict { message } => message,
+    }
+}
+
+/// Starts the forwards of `context` again on their ports, so their connections act as the identity it has now.
+pub async fn restart(app: &AppHandle, context: &str) {
+    let forwards = app.state::<Forwards>();
+    let stopped: Vec<Entry> = {
+        let mut entries = forwards.entries.lock().unwrap();
+        let (stopped, kept) = entries
+            .drain(..)
+            .partition(|entry| entry.context == context);
+        *entries = kept;
+        stopped
+    };
+    for entry in stopped {
+        if let Ok(forward) = entry.forward {
+            forward.stop().await;
+        }
+        let forward = start(app, context, &entry.saved).await.map_err(message);
+        forwards
+            .entries
+            .lock()
+            .unwrap()
+            .push(Entry { forward, ..entry });
+    }
+}
+
 /// Starts the forwards `clusters.json` saves, as the webview saved them under `<context>.forwards`.
 pub fn restore(app: &AppHandle, clusters: serde_json::Value) {
     let app = app.clone();
@@ -134,13 +166,7 @@ pub fn restore(app: &AppHandle, clusters: serde_json::Value) {
             let saved: Vec<Saved> =
                 serde_json::from_value(settings["forwards"].clone()).unwrap_or_default();
             for saved in saved {
-                let forward = start(&app, &context, &saved)
-                    .await
-                    .map_err(|error| match error {
-                        ConnectError::Login { message }
-                        | ConnectError::Failed { message }
-                        | ConnectError::Conflict { message } => message,
-                    });
+                let forward = start(&app, &context, &saved).await.map_err(message);
                 app.state::<Forwards>().add(context.clone(), saved, forward);
             }
         }

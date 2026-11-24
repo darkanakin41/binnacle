@@ -102,6 +102,7 @@ fn list_clusters(
 #[tauri::command]
 async fn connect_cluster(
     app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
     snapshots: State<'_, Snapshots>,
     reviews: State<'_, access::Reviews>,
     context: String,
@@ -109,7 +110,9 @@ async fn connect_cluster(
     reviews.forget(&context);
     let overrides = connection_override(&app, &context)?;
     let kubeconfig = kubeconfig(&app).map_err(|message| ConnectError::Failed { message })?;
-    let client = binnacle_kube::client(&kubeconfig, &context, &overrides).await?;
+    let impersonation = watches.impersonation(&context);
+    let client =
+        binnacle_kube::client_as(&kubeconfig, &context, &overrides, impersonation.as_ref()).await?;
     let snapshot = binnacle_kube::snapshot::snapshot(&client).await?;
     snapshots.update(&app, &context, |all| {
         all.insert(context.clone(), snapshot.clone());
@@ -272,6 +275,7 @@ async fn cluster_identity(
 /// Never saved. When the cluster refuses the impersonation, the context keeps its identity and this says why.
 #[tauri::command]
 async fn impersonate(
+    app: tauri::AppHandle,
     watches: State<'_, WatchManager>,
     reviews: State<'_, access::Reviews>,
     context: String,
@@ -279,6 +283,7 @@ async fn impersonate(
 ) -> Result<Identity, ConnectError> {
     let identity = watches.impersonate(&context, impersonation).await?;
     reviews.forget(&context);
+    forward::restart(&app, &context).await;
     Ok(identity)
 }
 
