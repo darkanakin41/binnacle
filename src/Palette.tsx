@@ -4,7 +4,7 @@ import { CommandPalette, type PaletteGroup, type PaletteItem } from "./component
 import { kindIcon } from "./components/organisms/Sidebar/Sidebar";
 import { findKinds, groupKinds, kindId, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
 import { parseQuery } from "./palette/query";
-import { displayName, environmentOf, type AllClusterSettings } from "./clusters";
+import { DEFAULT_PINNED, displayName, environmentOf, type AllClusterSettings } from "./clusters";
 import type { Status } from "./theme/status";
 import type { ConnectError } from "./App";
 
@@ -26,8 +26,6 @@ type Props = {
   onOpen: (resource: Resource) => void;
 };
 
-// Searched when the query names no kind: the sidebar's default pins.
-const KINDS = ["/Pod", "apps/Deployment", "/Service"];
 const RECENT = "binnacle.palette.recent";
 const RECENT_COUNT = 8;
 
@@ -73,7 +71,9 @@ export function Palette({ open, query: initial = "", onClose, contexts, settings
       return kinds.current.get(context)!;
     };
     const search = async (context: string) => {
-      const wanted = query.kind ? findKinds(await kindsOf(context), query.kind).map((kind) => kind.id) : KINDS;
+      // Without a kind: the cluster's pinned kinds, and always the default pins. Rust skips the kinds it does not serve.
+      const pinned = [...new Set([...(settings?.[context]?.pinned ?? []), ...DEFAULT_PINNED])];
+      const wanted = query.kind ? findKinds(await kindsOf(context), query.kind).map((kind) => kind.id) : pinned;
       if (wanted.length === 0) return [];
       const objects = await invoke<Omit<Found, "context">[]>("search_resources", {
         context,
