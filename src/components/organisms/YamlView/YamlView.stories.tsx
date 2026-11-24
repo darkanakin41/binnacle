@@ -228,3 +228,32 @@ export const EditManaged: Story = {
     await expect(canvas.queryByRole("alert")).toBeNull();
   },
 };
+
+/** Esc closes the edit, except when the search panel of the editor takes it first. */
+export const EscCloses: Story = {
+  args: { ...editArgs, edit: edit() },
+  play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    await expect(canvas.getByText("apps /")).toBeVisible();
+    await userEvent.keyboard("{Control>}f{/Control}");
+    await expect(await canvas.findByRole("textbox", { name: "Find" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(canvas.queryByRole("textbox", { name: "Find" })).toBeNull());
+    await expect(canvas.getByRole("radiogroup", { name: "Mode" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Edit" })).toBeVisible());
+  },
+};
+
+/** The mode control of the head runs the review and goes back to the edit. */
+export const ModeSwitch: Story = {
+  args: { ...editArgs, edit: edit() },
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    change(canvasElement, "replicas: 1", "replicas: 2");
+    await userEvent.click(canvas.getByRole("radio", { name: /Review changes/ }));
+    await expect(await canvas.findByRole("textbox", { name: "YAML of Deployment web, your version" })).toHaveTextContent("replicas: 2");
+    await userEvent.click(canvas.getByRole("radio", { name: "Edit" }));
+    await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web" })).toHaveTextContent("replicas: 2");
+  },
+};

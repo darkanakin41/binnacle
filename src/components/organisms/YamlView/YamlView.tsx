@@ -7,7 +7,7 @@ import type { Denial } from "../../../access";
 import { Button } from "../../atoms/Button/Button";
 import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
 import { yamlEditor } from "./editor";
-import { YamlEdit, type Edit } from "./YamlEdit";
+import { YamlEdit, type Edit, type Named } from "./YamlEdit";
 import "./YamlView.css";
 
 export type { Edit };
@@ -32,7 +32,7 @@ export function YamlView({ object, label, edit, ...controlled }: Props) {
   const editing = controlled.editing ?? own;
   const setEditing = controlled.onEditing ?? setOwn;
   return editing && edit ? (
-    <YamlEdit text={text} label={label} edit={edit} onClose={() => setEditing(false)} />
+    <YamlEdit text={text} object={object as Named} label={label} edit={edit} onClose={() => setEditing(false)} />
   ) : (
     <Reader text={text} label={label} onEdit={edit && (() => setEditing(true))} denied={edit?.denied} />
   );

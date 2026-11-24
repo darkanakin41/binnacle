@@ -3,9 +3,11 @@ import { forceLinting, lintGutter, linter } from "@codemirror/lint";
 import { MergeView } from "@codemirror/merge";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { parse } from "yaml";
 import { Button } from "../../atoms/Button/Button";
+import { Kbd } from "../../atoms/Kbd/Kbd";
+import { Segmented } from "../../molecules/Segmented/Segmented";
 import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
 import type { Denial } from "../../../access";
 import { changedKeys, editedValue, maskedSecret, useRevealed, type SecretAccess, type SecretObject } from "../../../secrets";
@@ -37,14 +39,17 @@ type Review = { text: string; object: unknown; live: string; edited: string; cha
 type Refusal = { kind: string; message: string };
 type Check = { state: "running" | "passed" } | { state: "refused"; refusal: Refusal };
 
-type Props = { text: string; label: string; edit: Edit; onClose: () => void };
+/** The fields of the edited object its head names. */
+export type Named = { kind?: string; metadata?: { name?: string; namespace?: string } };
+
+type Props = { text: string; object: Named; label: string; edit: Edit; onClose: () => void };
 
 /**
  * Edits the YAML `text` of an object with schema checks, then reviews it: the live and the edited version side by
  * side, and a server dry run. Apply is possible only once the dry run passed.
  * shortcut: the edit is lost when the view closes or the detail switches tab; keep drafts when users ask for it.
  */
-export function YamlEdit({ text, label, edit, onClose }: Props) {
+export function YamlEdit({ text, object: named, label, edit, onClose }: Props) {
   const parent = useRef<HTMLDivElement>(null);
   const draft = useRef(text);
   const schema = useRef<OpenApi>(undefined);
@@ -140,8 +145,34 @@ export function YamlEdit({ text, label, edit, onClose }: Props) {
     setCheck(undefined);
   };
 
+  // CodeMirror takes Esc first when it has a use for it, such as closing its search panel, and then prevents it.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    onClose();
+  };
+
+  const { kind, metadata } = named;
   return (
-    <div className="yaml">
+    <div className="yaml" onKeyDown={onKeyDown}>
+      <div className="yaml-head">
+        <span className="yaml-title">
+          {metadata?.namespace && <span className="faint">{metadata.namespace} / </span>}
+          {kind} {metadata?.name}
+        </span>
+        <Segmented
+          label="Mode"
+          value={review ? "review" : "edit"}
+          onChange={(mode) => (mode === "review" ? toReview() : backToEdit())}
+          options={[
+            { value: "edit", label: "Edit" },
+            { value: "review", label: "Review changes" },
+          ]}
+        />
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          Close <Kbd>Esc</Kbd>
+        </Button>
+      </div>
       <div className="yaml-bar">
         {review ? (
           <>
@@ -157,9 +188,6 @@ export function YamlEdit({ text, label, edit, onClose }: Props) {
           <>
             <Button size="sm" variant="primary" onClick={toReview}>
               Review changes
-            </Button>
-            <Button size="sm" variant="ghost" onClick={onClose}>
-              Cancel
             </Button>
             <span className="faint" role="status">
               {hint}

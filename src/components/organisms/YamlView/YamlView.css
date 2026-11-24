@@ -14,6 +14,26 @@
   font-size: var(--t12);
 }
 
+.yaml-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--t12);
+}
+
+.yaml-title {
+  margin-right: auto;
+  font-size: var(--t13);
+  font-weight: 600;
+}
+
+.yaml-title .faint {
+  font-weight: 400;
+}
+
 .yaml-editor {
   flex: 1;
   min-height: 0;
