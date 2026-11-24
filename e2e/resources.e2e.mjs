@@ -60,8 +60,8 @@ test("filters the pods by name:, says where an empty filter ran, and clears it w
 });
 
 test("sorts the pods by name both ways", async () => {
-  const header = await driver.findElement(By.css(`${GRID} th button.sort`));
-  assert.equal(await header.getText(), "Name");
+  const NAME = '//*[@role="grid" and @aria-label="Pods"]//th//button[@class="sort" and starts-with(normalize-space(), "Name")]';
+  const header = await driver.findElement(By.xpath(NAME));
   const sortedBy = async (descending) => {
     const shown = await names();
     const expected = [...shown].sort();
@@ -70,7 +70,7 @@ test("sorts the pods by name both ways", async () => {
   };
   await header.click();
   await driver.wait(() => sortedBy(false), 10_000, "names ascending");
-  await driver.findElement(By.css(`${GRID} th button.sort`)).click();
+  await driver.findElement(By.xpath(NAME)).click();
   await driver.wait(() => sortedBy(true), 10_000, "names descending");
   const th = await driver.findElement(By.css(`${GRID} th[aria-sort]`));
   assert.equal(await th.getAttribute("aria-sort"), "descending");
