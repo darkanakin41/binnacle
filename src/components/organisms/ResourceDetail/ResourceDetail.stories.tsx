@@ -420,16 +420,23 @@ export const RecentEvents: Story = {
   },
 };
 
-/** An HPA at its maximum: the replica range, each metric against its target, and a link to what it scales. */
+/**
+ * An HPA at its maximum: why it stops there, the replicas its metrics want, each metric against its target tick, and a
+ * link to what it scales.
+ */
 export const HorizontalPodAutoscaler: Story = {
   args: { kind: "HorizontalPodAutoscaler", name: "authentik-server", detail: HPA },
   play: async ({ canvas, args }) => {
     await expect(canvas.getByText("At limit", { selector: ".pill" })).toBeVisible();
+    const cause = canvas.getByRole("region", { name: "Scaling cause" });
+    await expect(cause).toHaveTextContent("Capped at 4 replicas, wants 5");
+    await expect(cause).toHaveTextContent("cpu is at 82% against a 70% target.");
     const replicas = canvas.getByRole("region", { name: "Replicas" });
-    await expect(replicas).toHaveTextContent("Minimum1Current4Desired4Maximum4");
+    await expect(replicas).toHaveTextContent("Minimum1Current4Desired45 before the capMaximum4");
     const metrics = canvas.getByRole("region", { name: "Metrics" });
     await expect(metrics).toHaveTextContent("82% / 70% target");
     await expect(metrics).toHaveTextContent("unknown / 80% target");
+    await expect(canvas.getByRole("img", { name: "cpu: 82% of a 70% target" })).toBeVisible();
     await expect(canvas.getByText("TooManyReplicas", { exact: false })).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "Deployment authentik-server" }));
     await expect(args.onOpen).toHaveBeenCalledWith({ group: "apps", kind: "Deployment", namespace: "apps", name: "authentik-server" });

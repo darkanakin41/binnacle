@@ -19,7 +19,7 @@ type Metric = { type: string } & Record<string, unknown>;
 
 type Hpa = {
   spec: { scaleTargetRef: { apiVersion: string; kind: string; name: string }; minReplicas?: number; maxReplicas: number; metrics?: Metric[] };
-  status?: { currentReplicas?: number; desiredReplicas?: number; currentMetrics?: Metric[] | null };
+  status?: { currentReplicas?: number; desiredReplicas?: number; currentMetrics?: Metric[] | null; conditions?: Condition[] };
 };
 type Node = { status?: { capacity?: Record<string, string>; allocatable?: Record<string, string> } };
 type Job = {
@@ -148,27 +148,94 @@ function Rows({ rows }: { rows: [string, string | number | undefined][] }) {
 const shown = (value: MetricValue | undefined) =>
   value?.averageUtilization !== undefined ? `${value.averageUtilization}%` : (value?.averageValue ?? value?.value);
 
-/** Each metric of an HPA, by name, with its current value from the status (if any) and its target. */
+/** Each metric of an HPA, by name, with its current value from the status (if any) and its target; a utilization also as numbers. */
 // The API server sends `currentMetrics: null` before the first reading.
 export function hpaMetrics(metrics: Metric[] = [], current?: Metric[] | null) {
   const source = (metric: Metric) => metric[metric.type.charAt(0).toLowerCase() + metric.type.slice(1)] as MetricSource | undefined;
   const name = (metric: Metric) => source(metric)?.name ?? source(metric)?.metric?.name ?? "";
   return metrics.map((metric) => {
     const now = current?.find((status) => status.type === metric.type && name(status) === name(metric));
-    return { name: name(metric), type: metric.type, current: (now && shown(source(now)?.current)) ?? "unknown", target: shown(source(metric)?.target) ?? "" };
+    return {
+      name: name(metric),
+      type: metric.type,
+      current: (now && shown(source(now)?.current)) ?? "unknown",
+      target: shown(source(metric)?.target) ?? "",
+      currentUtilization: now && source(now)?.current?.averageUtilization,
+      targetUtilization: source(metric)?.target?.averageUtilization,
+    };
   });
 }
 
-function HpaSections({ hpa: { spec, status }, namespace, onOpen }: { hpa: Hpa; namespace: string; onOpen: (ref: Ref) => void }) {
+/** The replicas the utilization metrics ask for before the replica range caps them, as the HPA computes them; undefined without one. */
+export function uncappedReplicas({ spec, status }: Hpa): number | undefined {
+  const replicas = status?.currentReplicas;
+  if (!replicas) return undefined;
+  const wanted = hpaMetrics(spec.metrics, status?.currentMetrics).flatMap(({ currentUtilization: now, targetUtilization: target }) =>
+    now !== undefined && target ? [Math.ceil((replicas * now) / target)] : [],
+  );
+  return wanted.length > 0 ? Math.max(...wanted) : undefined;
+}
+
+type Cause = { status: Status; title: string; text: string };
+
+const sentence = (text = "") => text.charAt(0).toUpperCase() + text.slice(1) + (text && !text.endsWith(".") ? "." : "");
+
+/** Why an HPA does not follow its metrics, from its AbleToScale, ScalingActive and ScalingLimited conditions; undefined when it does. */
+export function hpaCause(hpa: Hpa): Cause | undefined {
+  const { spec, status } = hpa;
+  const condition = (type: string) => status?.conditions?.find((c) => c.type === type);
+  const unable = condition("AbleToScale");
+  if (unable?.status === "False") return { status: "fail", title: `Cannot scale, ${unable.reason}`, text: sentence(unable.message) };
+  const inactive = condition("ScalingActive");
+  // ScalingDisabled: the target has 0 replicas, which the HPA leaves alone.
+  if (inactive?.status === "False")
+    return inactive.reason === "ScalingDisabled"
+      ? { status: "pend", title: "Scaling is off", text: sentence(inactive.message) }
+      : { status: "fail", title: `Cannot read its metrics, ${inactive.reason}`, text: sentence(inactive.message) };
+  const limited = condition("ScalingLimited");
+  if (limited?.status !== "True") return undefined;
+  const min = spec.minReplicas ?? 1;
+  const above = hpaMetrics(spec.metrics, status?.currentMetrics).find(
+    ({ currentUtilization: now, targetUtilization: target }) => now !== undefined && target !== undefined && now > target,
+  );
+  switch (limited.reason) {
+    case "TooManyReplicas": {
+      const wanted = uncappedReplicas(hpa);
+      return {
+        status: "limit",
+        title: `Capped at ${spec.maxReplicas} replicas${wanted && wanted > spec.maxReplicas ? `, wants ${wanted}` : ""}`,
+        text: `${above ? `${above.name} is at ${above.current} against a ${above.target} target. ` : ""}The autoscaler would add pods, but the maximum is ${spec.maxReplicas}.`,
+      };
+    }
+    case "TooFewReplicas":
+      return { status: "limit", title: `Held at the minimum of ${min} replicas`, text: `The metrics ask for fewer pods, but the minimum is ${min}.` };
+    default:
+      return { status: "limit", title: `Limited, ${limited.reason}`, text: sentence(limited.message) };
+  }
+}
+
+function HpaSections({ hpa, namespace, onOpen }: { hpa: Hpa; namespace: string; onOpen: (ref: Ref) => void }) {
+  const { spec, status } = hpa;
   const target = spec.scaleTargetRef;
-  const replicas: [string, number | undefined][] = [
+  const cause = hpaCause(hpa);
+  const wanted = cause?.title.startsWith("Capped") ? uncappedReplicas(hpa) : undefined;
+  const replicas: [string, number | undefined, string?][] = [
     ["Minimum", spec.minReplicas ?? 1],
     ["Current", status?.currentReplicas],
-    ["Desired", status?.desiredReplicas],
+    ["Desired", status?.desiredReplicas, wanted && wanted > spec.maxReplicas ? `${wanted} before the cap` : undefined],
     ["Maximum", spec.maxReplicas],
   ];
   return (
     <>
+      {cause && (
+        <section className={`callout ${cause.status === "fail" ? "fail" : "pend"}`} aria-label="Scaling cause">
+          <StatusIcon status={cause.status} />
+          <div className="c-body">
+            <strong>{cause.title}</strong>
+            <p>{cause.text}</p>
+          </div>
+        </section>
+      )}
       <Section title="Scales">
         <div className="chain">
           <button type="button" className="link" onClick={() => onOpen({ group: apiGroup(target.apiVersion), kind: target.kind, namespace, name: target.name })}>
@@ -178,28 +245,44 @@ function HpaSections({ hpa: { spec, status }, namespace, onOpen }: { hpa: Hpa; n
       </Section>
       <Section title="Replicas">
         <dl className="stats">
-          {replicas.map(([term, value]) => (
-            <div key={term} className="stat">
+          {replicas.map(([term, value, note]) => (
+            <div key={term} className={note ? "stat hl" : "stat"}>
               <dt>{term}</dt>
-              <dd>{value ?? "-"}</dd>
+              <dd>
+                {value ?? "-"}
+                {note && <span className="s">{note}</span>}
+              </dd>
             </div>
           ))}
         </dl>
       </Section>
       {spec.metrics && (
         <Section title="Metrics">
-          <dl className="kv">
-            {hpaMetrics(spec.metrics, status?.currentMetrics).map((metric) => (
-              <div key={`${metric.type}/${metric.name}`} className="kv-row">
-                <dt>
-                  {metric.name} <span className="faint">{metric.type}</span>
-                </dt>
-                <dd>
-                  {metric.current} <span className="faint">/ {metric.target} target</span>
-                </dd>
-              </div>
-            ))}
-          </dl>
+          <div className="metrics">
+            {hpaMetrics(spec.metrics, status?.currentMetrics).map((metric) => {
+              const { currentUtilization: now, targetUtilization: goal } = metric;
+              // A utilization above 100% stretches the scale, so the bar and the target tick still fit.
+              const scale = Math.max(100, now ?? 0, goal ?? 0);
+              return (
+                <div key={`${metric.type}/${metric.name}`} className="metric">
+                  <span>
+                    {metric.name} <span className="faint">{metric.type}</span>
+                  </span>
+                  {goal !== undefined ? (
+                    <span className="mbar" role="img" aria-label={`${metric.name}: ${metric.current} of a ${metric.target} target`}>
+                      {now !== undefined && <i className={now > goal ? "over" : "under"} style={{ width: `${(now / scale) * 100}%` }} />}
+                      <span className="tgt" style={{ left: `${(goal / scale) * 100}%` }} />
+                    </span>
+                  ) : (
+                    <span />
+                  )}
+                  <span className="mono">
+                    {metric.current} <span className="faint">/ {metric.target} target</span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         </Section>
       )}
     </>

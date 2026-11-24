@@ -14,7 +14,7 @@ import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialo
 import { EditGuard } from "./components/molecules/EditGuard/EditGuard";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
 import type { Pod } from "./components/organisms/ResourceDetail/Containers";
-import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
+import { apiGroup, type KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
 import { ResourceMetrics } from "./ResourceMetrics";
@@ -164,6 +164,9 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
   const forwardKind = group === "" && (kind === "Pod" || kind === "Service") ? kind : undefined;
   const forwardDenied = useDenial(forwardKind && "create", { context, group: "", kind: "Pod", namespace, name: forwardKind === "Pod" ? name : "" }, "portforward");
   const forwardReasonId = useId();
+  // An HPA's range has no field-level edit, so it opens the YAML edit; its target scales from its own detail.
+  const scaleTarget =
+    group === "autoscaling" && kind === "HorizontalPodAutoscaler" ? (object?.spec as { scaleTargetRef?: { apiVersion: string; kind: string; name: string } } | undefined)?.scaleTargetRef : undefined;
   const [forwarding, setForwarding] = useState<{ port: number; localPort: number; restore: boolean; busy?: boolean; error?: string }>();
   // Values are read only on reveal or copy, and both need get on the Secret.
   const isSecret = group === "" && kind === "Secret";
@@ -299,7 +302,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
         edit={edit}
         secret={secret}
         actions={(views) =>
-          (done || logs || views.logs || shell || views.editYaml || forwardKind || actions.length > 0) && (
+          (done || logs || views.logs || shell || views.editYaml || scaleTarget || forwardKind || actions.length > 0) && (
             <>
               {done && (
                 <span role="status">
@@ -325,6 +328,16 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
                 </Button>
               )}
               {views.editYaml && done?.action !== "delete" && editDenied && <AccessDenied denial={editDenied} reasonId={editReasonId} />}
+              {scaleTarget && views.editYaml && editDenied !== undefined && done?.action !== "delete" && (
+                <Button size="sm" onClick={views.editYaml} disabled={!!editDenied} aria-describedby={editDenied ? editReasonId : undefined}>
+                  Change replica range
+                </Button>
+              )}
+              {scaleTarget && done?.action !== "delete" && (
+                <Button size="sm" variant="ghost" onClick={() => onOpen({ context, group: apiGroup(scaleTarget.apiVersion), kind: scaleTarget.kind, namespace, name: scaleTarget.name })}>
+                  Scale target
+                </Button>
+              )}
               {forwardKind && object && forwardDenied !== undefined && done?.action !== "delete" && (
                 <Button size="sm" aria-keyshortcuts="f" onClick={openForward} disabled={!!forwardDenied} aria-describedby={forwardDenied ? forwardReasonId : undefined}>
                   Port forward <Kbd>f</Kbd>

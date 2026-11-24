@@ -49,16 +49,22 @@ const section = (label) => driver.wait(until.elementLocated(By.css(`section.deta
 const region = (detail, name) => detail.findElement(By.css(`section[aria-label="${name}"]`));
 const loaded = (detail, name) => driver.wait(async () => (await detail.findElements(By.css(`section[aria-label="${name}"]`))).length > 0, 30_000, `${name} shown`);
 
-test("an HPA shows its replica range and metric, and opens what it scales", async () => {
+test("an HPA shows why it does not scale, its replica range and metric, and opens what it scales", async () => {
   await resetLayout();
   const detail = await open("e2e-scaler", "horizontalpodautoscaler", "HorizontalPodAutoscaler e2e-scaler");
   await loaded(detail, "Replicas");
+  // Its Deployment has no replicas, so the HPA controller turns scaling off.
+  await loaded(detail, "Scaling cause");
+  assert.match(await region(detail, "Scaling cause").getAttribute("textContent"), /Scaling is off.*replica count of the target is zero/);
+  assert.ok(await detail.findElement(By.xpath('.//button[.="Change replica range"]')).isDisplayed());
   const replicas = await region(detail, "Replicas").getAttribute("textContent");
   assert.match(replicas, /Minimum1/);
   assert.match(replicas, /Maximum3/);
   assert.match(await region(detail, "Metrics").getAttribute("textContent"), /cpu Resource.*\/ 50% target/);
 
-  await region(detail, "Scales").findElement(By.xpath('.//button[.="Deployment e2e-web"]')).click();
+  const target = await detail.findElement(By.xpath('.//button[.="Scale target"]'));
+  await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", target);
+  await target.click();
   await section("Deployment e2e-web");
 });
 
