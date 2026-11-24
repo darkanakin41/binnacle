@@ -57,7 +57,7 @@ async function click(element) {
 
 test("the Diff tab shows the field changed on the cluster against Git", async () => {
   const forward = await invoke("start_forward", { context, forward: { namespace: "argocd", kind: "Service", name: "argocd-server", port: 80, localPort: 0 } });
-  assert.equal(forward.error, undefined);
+  assert.ok(forward.localPort, JSON.stringify(forward));
 
   await click(await driver.wait(until.elementLocated(By.css(".settings-toggle")), 10_000));
   await click(await driver.wait(until.elementLocated(By.xpath(`//nav[@aria-label="Settings sections"]//button[.="${context}"]`)), 10_000));
