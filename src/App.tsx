@@ -260,6 +260,7 @@ export default function App() {
               connections={home.connections}
               onConnect={home.open}
               layouts={layouts ?? {}}
+              onSavedForwards={saveForwards}
             />
           ) : keys ? (
             <KeyboardMap groups={KEYMAP} onClose={() => setKeys(false)} />

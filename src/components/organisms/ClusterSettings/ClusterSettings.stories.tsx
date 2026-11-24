@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
+import { PortForwardList } from "../PortForwardList/PortForwardList";
 import { ClusterSettings } from "./ClusterSettings";
 
 // The page only reports changes; the app saves them, so each story keeps them in local state.
@@ -168,6 +169,25 @@ export const Advanced: Story = {
     await expect(linger).toBeVisible();
     await userEvent.type(linger, "60");
     await expect(args.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ advanced: { lingerSeconds: 60 } }));
+  },
+};
+
+/** The forwards of this cluster, listed as the Port forwards view lists them. */
+export const PortForwards: Story = {
+  args: {
+    forwards: (
+      <PortForwardList
+        forwards={[{ id: 1, context: "default", namespace: "monitoring", kind: "Service", name: "grafana", port: 80, localPort: 3000, pod: "grafana-6b7c8d9f5-h2j4k", startedAt: Date.now() }]}
+        settings={{}}
+        onStop={fn()}
+        onRestore={fn()}
+      />
+    ),
+  },
+  play: async ({ canvas }) => {
+    const section = canvas.getByRole("region", { name: "Port forwards" });
+    await expect(within(section).getByRole("row", { name: /127\.0\.0\.1:3000/ })).toBeVisible();
+    await expect(within(section).getByRole("switch", { name: "Restore on launch" })).not.toBeChecked();
   },
 };
 

@@ -138,11 +138,11 @@ test("closes the forward when the app quits, restores it on launch and closes it
   await driver.wait(async () => ((await invoke("load_cluster_settings"))[context].forwards ?? []).length === 0, 10_000, "the forward is no longer saved");
 });
 
-test("lists several forwards, saves one from its toggle and stops them all", async () => {
+test("lists several forwards, saves one from its toggle, shows them in the cluster settings and stops them all", async () => {
   const start = () => invoke("start_forward", { context, forward: { namespace: "default", kind: "Service", name: NAME, port: 80, localPort: 0 } });
   const [first, second] = [await start(), await start()];
   assert.ok(first.localPort && second.localPort, `started: ${JSON.stringify([first, second])}`);
-  const row = (localPort) => `//section[@aria-label="Port forwards"]//tr[td[.="127.0.0.1:${localPort}"]]`;
+  const row = (localPort, list = '//section[@aria-label="Port forwards"]') => `${list}//tr[td[.="127.0.0.1:${localPort}"]]`;
 
   await resetLayout();
   await palette("> show port forwards");
@@ -169,6 +169,14 @@ test("lists several forwards, saves one from its toggle and stops them all", asy
   assert.equal((await search.getAttribute("value")).trim(), ":service");
   await driver.actions().sendKeys(Key.ESCAPE).perform();
   await driver.wait(async () => (await driver.findElements(By.css('dialog[open] [role="combobox"]'))).length === 0, 10_000, "the palette closes");
+
+  // The cluster's settings list its forwards, with the toggle as saved.
+  await driver.findElement(By.css(".settings-toggle")).click();
+  await driver.findElement(By.xpath(`//nav[@aria-label="Settings sections"]//button[.="${context}"]`)).click();
+  const section = '//section[h3[.="Port forwards"]]';
+  await driver.wait(until.elementLocated(By.xpath(row(second.localPort, section))), 10_000);
+  assert.ok(await driver.findElement(By.xpath(`${row(first.localPort, section)}//input[@role="switch"]`)).isSelected());
+  await driver.findElement(By.css(".settings-toggle")).click();
 
   const stopAll = await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Port forwards"]//button[.="Stop all"]')), 10_000);
   await stopAll.click();

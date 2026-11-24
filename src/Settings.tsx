@@ -9,6 +9,7 @@ import type { Theme } from "./theme/theme";
 import type { Rule } from "./provenance";
 import type { Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
 import type { Answer, Detection, Probe } from "./metrics";
+import { PortForwards, type SavedForwards } from "./PortForwards";
 import "./Settings.css";
 
 /** A section of a cluster's settings to open at, such as from a detail that needs a metrics source. */
@@ -25,12 +26,13 @@ type Props = {
   connections: Record<string, Connection>;
   onConnect: (context: string) => void;
   layouts: SavedLayouts;
+  onSavedForwards: (changes: SavedForwards) => void;
 };
 
 let saving = Promise.resolve();
 
 /** Settings > Appearance, then Settings > Clusters with one page per context, its clusters listed by group. */
-export function SettingsView({ at, theme, onTheme, clusters, settings, onChange, connections, onConnect, layouts }: Props) {
+export function SettingsView({ at, theme, onTheme, clusters, settings, onChange, connections, onConnect, layouts, onSavedForwards }: Props) {
   const [page, setPage] = useState(at?.context);
   const [kubeconfig, setKubeconfig] = useState("");
   const [overrides, setOverrides] = useState<Record<string, ConnectionOverride>>({});
@@ -114,6 +116,7 @@ export function SettingsView({ at, theme, onTheme, clusters, settings, onChange,
             groups={groups.filter(Boolean)}
             layouts={layouts[cluster.context]?.layouts.map(({ name }) => name) ?? []}
             builtInRules={builtInRules}
+            forwards={<PortForwards context={cluster.context} settings={settings} onSaved={onSavedForwards} />}
             onTestProvenance={(target) => invoke<Detail>("resource_detail", { context: cluster.context, ...target }).then((detail) => detail.provenance)}
             onDetectMetrics={() => invoke<Detection>("detect_metrics", { context: cluster.context })}
             onTestMetrics={(source, query, variables = {}) => invoke<Answer>("test_metrics_query", { context: cluster.context, source, query, variables })}

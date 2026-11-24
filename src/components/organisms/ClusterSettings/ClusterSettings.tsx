@@ -91,11 +91,13 @@ type Props = {
   onProbeMetrics: (source: HistorySource) => Promise<Probe[]>;
   onSaveMetricsSecret: (secret: string) => Promise<void>;
   onSaveArgoCdToken: (token: string) => Promise<void>;
+  /** The port forwards of the cluster. */
+  forwards?: ReactNode;
 };
 
 /** Settings > Clusters for one context. Every change is reported at once; the app saves as the user goes. */
 export function ClusterSettings(props: Props) {
-  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, onTestProvenance, onDetectMetrics, onTestMetrics, onProbeMetrics, onSaveMetricsSecret, onSaveArgoCdToken } = props;
+  const { cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, onTestProvenance, onDetectMetrics, onTestMetrics, onProbeMetrics, onSaveMetricsSecret, onSaveArgoCdToken, forwards } = props;
   const id = useId();
   const set = (change: Partial<Settings>) => onChange({ ...settings, ...change });
   const setMetrics = (change: Partial<NonNullable<Settings["metrics"]>>) => {
@@ -395,6 +397,13 @@ export function ClusterSettings(props: Props) {
           </Row>
         </div>
       </section>
+
+      {forwards && (
+        <section className="csec" aria-labelledby={`${id}-forwards`}>
+          <h3 id={`${id}-forwards`}>Port forwards</h3>
+          <div className="fcard">{forwards}</div>
+        </section>
+      )}
 
       <details className="csec">
         <summary>
