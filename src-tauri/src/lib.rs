@@ -481,6 +481,23 @@ async fn apply_resource(
     binnacle_kube::actions::replace(&client, &served, &namespace, &name, &object, dry_run).await
 }
 
+/// The fields the edited `object` changes in the object `name` of the `group`/`kind` of a context that another field
+/// manager owns.
+#[tauri::command]
+async fn foreign_fields(
+    watches: State<'_, WatchManager>,
+    context: String,
+    group: String,
+    kind: String,
+    namespace: String,
+    name: String,
+    object: serde_json::Value,
+) -> Result<Vec<binnacle_kube::actions::ForeignField>, ConnectError> {
+    let client = watches.client(&context).await?;
+    let served = served(&watches, &context, &group, &kind).await?;
+    binnacle_kube::actions::foreign_fields(&client, &served, &namespace, &name, &object).await
+}
+
 /// The OpenAPI v3 document that holds the schema of the `group`/`kind` of a context, for the YAML editor.
 #[tauri::command]
 async fn resource_schema(
@@ -862,6 +879,7 @@ pub fn run() {
             built_in_provenance_rules,
             delete_resource,
             apply_resource,
+            foreign_fields,
             resource_schema,
             secrets::reveal_secret,
             secrets::copy_secret,

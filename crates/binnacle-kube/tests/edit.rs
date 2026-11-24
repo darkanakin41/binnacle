@@ -125,3 +125,21 @@ async fn the_schema_document_holds_the_schema_of_the_kind() {
             .is_object()
     );
 }
+
+#[tokio::test]
+#[ignore = "needs the k3d cluster; run make it"]
+async fn a_changed_field_that_its_creator_owns_is_foreign() {
+    let name = "binnacle-it-edit-foreign";
+    let (client, kind) = config_map(name).await;
+    let mut changed = live(&client, &kind, name).await;
+    changed["data"]["key"] = json!("changed");
+    let foreign = actions::foreign_fields(&client, &kind, "default", name, &changed)
+        .await
+        .unwrap();
+    assert!(
+        foreign
+            .iter()
+            .any(|owned| owned.field == "data.key" && owned.manager != "binnacle"),
+        "{foreign:?}"
+    );
+}

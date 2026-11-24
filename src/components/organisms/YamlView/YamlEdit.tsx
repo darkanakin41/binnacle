@@ -25,6 +25,8 @@ export type Edit = {
    * "cancelled" that the user declined the confirm of a managed object.
    */
   save: (object: unknown, dryRun: boolean) => Promise<void>;
+  /** The fields the edited object changes that another field manager owns; a failure shows nothing. */
+  foreignFields?: (object: unknown) => Promise<ForeignField[]>;
   /** Reads the live object again. */
   reload: () => void;
   /** RBAC denies the user an update: Edit shows disabled, with why. */
@@ -37,6 +39,8 @@ export type Edit = {
 
 /** `count` is the changed lines, or for a Secret the changed keys; `schema` whether the schema of the kind checked it. */
 type Review = { text: string; object: unknown; live: string; edited: string; changed: string[]; count: number; schema: boolean };
+
+export type ForeignField = { field: string; manager: string };
 
 type Refusal = { kind: string; message: string };
 type Check = { state: "running" | "passed" } | { state: "refused"; refusal: Refusal };
@@ -70,6 +74,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
   const [check, setCheck] = useState<Check>();
   const [hint, setHint] = useState<string>();
   const [applying, setApplying] = useState(false);
+  const [foreign, setForeign] = useState<ForeignField[]>([]);
 
   useEffect(() => {
     let current = true;
@@ -143,6 +148,10 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
       () => id === checks.current && setCheck({ state: "passed" }),
       (refusal: Refusal) => id === checks.current && setCheck({ state: "refused", refusal }),
     );
+    edit.foreignFields?.(object).then(
+      (fields) => id === checks.current && setForeign(fields),
+      () => {},
+    );
   };
 
   const apply = () => {
@@ -157,6 +166,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
     checks.current++;
     setReview(undefined);
     setCheck(undefined);
+    setForeign([]);
   };
 
   // Captured before CodeMirror, whose default keymap inserts a blank line on Ctrl Enter. The review applies only once
@@ -228,6 +238,12 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
           {review ? (
             <>
               <Outcome check={check} onReload={edit.reload} />
+              {foreign.map(({ field, manager }) => (
+                <span key={`${field} ${manager}`} className="check">
+                  <StatusIcon status="pend" small />
+                  Field <code>{field}</code> belongs to {manager}
+                </span>
+              ))}
               <span className="faint">Applies as an update, field manager binnacle</span>
             </>
           ) : (

@@ -5,7 +5,7 @@ use k8s_openapi::api::core::v1::{Node, Pod};
 use kube::Client;
 use kube::api::{Api, DeleteParams, EvictParams, ListParams, Patch, PatchParams, PostParams};
 use kube::core::{DynamicObject, Request, Resource};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{ConnectError, Kind};
 
@@ -73,6 +73,117 @@ pub async fn replace(
             message: status.message,
         }),
         stored => Ok(crate::secrets::masked(kind, crate::detail::shown(stored?))),
+    }
+}
+
+fn item(list: Option<&Value>, is: impl Fn(&&Value) -> bool) -> Option<&Value> {
+    list?.as_array()?.iter().find(is)
+}
+
+/// A field an edit changes that another field manager owns, so that manager may set it back.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct ForeignField {
+    /// Its path, such as `spec.containers[web].resources.limits.memory`.
+    pub field: String,
+    pub manager: String,
+}
+
+/// The fields `edited` changes in the live object `name` of `kind` that a field manager other than binnacle owns.
+/// A Secret gets its masked values back first, so only the keys the user changed count.
+pub async fn foreign_fields(
+    client: &Client,
+    kind: &Kind,
+    namespace: &str,
+    name: &str,
+    edited: &Value,
+) -> Result<Vec<ForeignField>, ConnectError> {
+    let live = serde_json::to_value(api(client, kind, namespace).get(name).await?)?;
+    let edited = if crate::secrets::is_secret(kind) {
+        &crate::secrets::unmasked(client, namespace, name, edited.clone()).await?
+    } else {
+        edited
+    };
+    Ok(owned_by_others(&live, edited))
+}
+
+fn owned_by_others(live: &Value, edited: &Value) -> Vec<ForeignField> {
+    let mut found = Vec::new();
+    for entry in live["metadata"]["managedFields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let manager = entry["manager"].as_str().unwrap_or_default();
+        let Some(fields) = entry["fieldsV1"].as_object() else {
+            continue;
+        };
+        if manager == "binnacle" {
+            continue;
+        }
+        let mut paths = Vec::new();
+        changed_in(fields, Some(live), Some(edited), "", &mut paths);
+        found.extend(paths.into_iter().map(|field| ForeignField {
+            field,
+            manager: manager.into(),
+        }));
+    }
+    found
+}
+
+/// Pushes to `out` the paths of the `fields` (a FieldsV1 set) where `a` and `b` differ. A list item is found by its
+/// `k:` keys or its `v:` value, so a reordered list changes nothing.
+fn changed_in(
+    fields: &Map<String, Value>,
+    a: Option<&Value>,
+    b: Option<&Value>,
+    path: &str,
+    out: &mut Vec<String>,
+) {
+    if a == b {
+        return;
+    }
+    // An empty set owns the value itself; "." owns a list item or map that is there, so adding or removing it counts.
+    if fields.is_empty() || (fields.contains_key(".") && (a.is_none() || b.is_none())) {
+        out.push(path.into());
+        return;
+    }
+    for (key, child) in fields {
+        let Some(child) = child.as_object() else {
+            continue;
+        };
+        if let Some(field) = key.strip_prefix("f:") {
+            let at = if path.is_empty() {
+                field.to_string()
+            } else {
+                format!("{path}.{field}")
+            };
+            let (a, b) = (a.and_then(|a| a.get(field)), b.and_then(|b| b.get(field)));
+            changed_in(child, a, b, &at, out);
+            continue;
+        }
+        let (by_keys, pattern) = match key.split_once(':') {
+            Some(("k", json)) => (true, json),
+            Some(("v", json)) => (false, json),
+            _ => continue,
+        };
+        let Ok(pattern) = serde_json::from_str::<Value>(pattern) else {
+            continue;
+        };
+        let is = |item: &&Value| match (by_keys, pattern.as_object()) {
+            (true, Some(keys)) => keys.iter().all(|(key, value)| item.get(key) == Some(value)),
+            _ => **item == pattern,
+        };
+        let label = match pattern
+            .as_object()
+            .map(|keys| keys.values().collect::<Vec<_>>())
+        {
+            Some(values) if values.len() == 1 => values[0]
+                .as_str()
+                .map_or(values[0].to_string(), str::to_string),
+            _ => pattern.to_string(),
+        };
+        let (a, b) = (item(a, is), item(b, is));
+        changed_in(child, a, b, &format!("{path}[{label}]"), out);
     }
 }
 
@@ -205,6 +316,72 @@ pub async fn drain(client: &Client, node: &str, patience: Duration) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn managed(manager: &str, fields: Value, object: Value) -> Value {
+        let mut object = object;
+        object["metadata"]["managedFields"] = json!([{ "manager": manager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": fields }]);
+        object
+    }
+
+    fn foreign(field: &str, manager: &str) -> ForeignField {
+        ForeignField {
+            field: field.into(),
+            manager: manager.into(),
+        }
+    }
+
+    #[test]
+    fn a_changed_or_removed_field_of_another_manager_is_foreign() {
+        let live = managed(
+            "kubectl",
+            json!({ "f:data": { ".": {}, "f:a": {}, "f:b": {}, "f:c": {} } }),
+            json!({ "metadata": { "name": "m" }, "data": { "a": "1", "b": "2", "c": "3" } }),
+        );
+        let edited =
+            json!({ "metadata": { "name": "m" }, "data": { "a": "1", "b": "two", "d": "4" } });
+        assert_eq!(
+            owned_by_others(&live, &edited),
+            [foreign("data.b", "kubectl"), foreign("data.c", "kubectl")]
+        );
+        let unchanged =
+            json!({ "metadata": { "name": "m" }, "data": { "a": "1", "b": "2", "c": "3" } });
+        assert_eq!(owned_by_others(&live, &unchanged), []);
+    }
+
+    #[test]
+    fn fields_binnacle_owns_are_not_foreign() {
+        let live = managed(
+            "binnacle",
+            json!({ "f:data": { "f:a": {} } }),
+            json!({ "data": { "a": "1" } }),
+        );
+        assert_eq!(owned_by_others(&live, &json!({ "data": { "a": "2" } })), []);
+    }
+
+    #[test]
+    fn a_list_item_is_found_by_its_key_and_a_set_item_by_its_value() {
+        let fields = json!({ "f:spec": { "f:containers": {
+            "k:{\"name\":\"web\"}": { ".": {}, "f:name": {}, "f:resources": { "f:limits": { "f:memory": {} } } }
+        }, "f:args": { "v:\"-v\"": {} } } });
+        let pod = |memory: &str, args: Value| {
+            json!({ "spec": { "args": args, "containers": [
+                { "name": "side", "image": "x" },
+                { "name": "web", "resources": { "limits": { "memory": memory } } }
+            ] } })
+        };
+        let live = managed("argocd-controller", fields, pod("1Gi", json!(["-v", "-q"])));
+        assert_eq!(
+            owned_by_others(&live, &pod("2Gi", json!(["-q", "-v"]))),
+            [foreign(
+                "spec.containers[web].resources.limits.memory",
+                "argocd-controller"
+            )]
+        );
+        assert_eq!(
+            owned_by_others(&live, &pod("1Gi", json!(["-q"]))),
+            [foreign("spec.args[-v]", "argocd-controller")]
+        );
+    }
 
     fn pod(value: serde_json::Value) -> Pod {
         serde_json::from_value(value).unwrap()

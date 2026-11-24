@@ -187,6 +187,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
         : {
             secret,
             schema: () => invoke("resource_schema", { context, group, kind }),
+            foreignFields: (object) => invoke("foreign_fields", { context, group, kind, namespace, name, object }),
             save: (object, dryRun) => {
               // Read again after an apply, so the health and the related objects follow the change too.
               const apply = () =>

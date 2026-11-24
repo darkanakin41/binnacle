@@ -285,3 +285,17 @@ export const CtrlEnterApplies: Story = {
     await waitFor(() => expect(canvas.getByRole("button", { name: "Edit" })).toBeVisible());
   },
 };
+
+/** A changed field another manager owns shows among the checks, before Apply. */
+export const ForeignField: Story = {
+  args: { ...editArgs, edit: { ...edit(), foreignFields: fn(() => Promise.resolve([{ field: "spec.replicas", manager: "argocd-controller" }])) } },
+  play: async ({ args, canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    change(canvasElement, "replicas: 1", "replicas: 2");
+    await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
+    await expect(await canvas.findByText(/belongs to argocd-controller/)).toHaveTextContent("Field spec.replicas belongs to argocd-controller");
+    await expect(args.edit!.foreignFields).toHaveBeenCalledWith(expect.objectContaining({ spec: expect.objectContaining({ replicas: 2 }) }));
+    await userEvent.click(canvas.getByRole("button", { name: "Back to edit" }));
+    await expect(canvas.queryByText(/belongs to argocd-controller/)).toBeNull();
+  },
+};
