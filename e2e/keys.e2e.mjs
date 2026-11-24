@@ -64,8 +64,8 @@ test("moves through a list with j and k, and filters it with /", async () => {
 });
 
 test("opens the Logs tab of a pod with l", async () => {
-  // Back on the rows; the filter text stays.
-  await press(Key.ESCAPE);
+  // Back on the rows; Esc in the filter would clear it.
+  await press(Key.F6);
   assert.equal(await region(), "list");
   await press(Key.ENTER);
   await driver.wait(panes(2), 10_000, "the detail opens beside the list");
