@@ -43,6 +43,9 @@ export type ClusterSettings = {
 /** A port-forward to restore on launch: `port` of the pod or the Service, on 127.0.0.1:`localPort`. */
 export type SavedForward = { namespace: string; kind: "Pod" | "Service"; name: string; port: number; localPort: number };
 
+export const sameForward = (a: SavedForward, b: SavedForward) =>
+  a.localPort === b.localPort && a.namespace === b.namespace && a.kind === b.kind && a.name === b.name && a.port === b.port;
+
 /** Keyed by context. */
 export type AllClusterSettings = Record<string, ClusterSettings>;
 

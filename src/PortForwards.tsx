@@ -1,28 +1,37 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "./components/atoms/Button/Button";
-import { displayName, type AllClusterSettings, type SavedForward } from "./clusters";
-import "./PortForwards.css";
-
-/** A forward as src-tauri/src/forward.rs lists it; `failed` says why a saved one did not start on launch. */
-export type RunningForward = SavedForward & { id: number; context: string; pod?: string | null; error?: string | null; failed?: string };
+import { sameForward, type AllClusterSettings, type SavedForward } from "./clusters";
+import { PortForwardList, type RunningForward } from "./components/organisms/PortForwardList/PortForwardList";
 
 export const FORWARDS_VIEW = "forwards";
 
-export const sameForward = (a: SavedForward, b: SavedForward) =>
-  a.localPort === b.localPort && a.namespace === b.namespace && a.kind === b.kind && a.name === b.name && a.port === b.port;
+/** The forwards each changed context saves to restore on launch. */
+export type SavedForwards = Record<string, SavedForward[]>;
 
 type Props = {
   settings: AllClusterSettings;
-  /** Stopping a forward stops restoring it on launch. */
-  onStopped: (context: string, forward: SavedForward) => void;
+  /** Lists the forwards of this context only. */
+  context?: string;
+  title?: string;
+  onSaved: (changes: SavedForwards) => void;
+  onNew?: () => void;
 };
 
-/** The forwards of every cluster, which run until stopped or the app quits. */
-export function PortForwards({ settings, onStopped }: Props) {
+const savedForm = ({ namespace, kind, name, port, localPort }: SavedForward): SavedForward => ({ namespace, kind, name, port, localPort });
+
+/** The forwards of every cluster, or of one, which run until stopped or the app quits. */
+export function PortForwards({ settings, context, title, onSaved, onNew }: Props) {
   const [forwards, setForwards] = useState<RunningForward[]>();
   const [error, setError] = useState<string>();
-  const refresh = useCallback(() => invoke<RunningForward[]>("list_forwards").then(setForwards, (reason) => setError(String(reason))), []);
+  const [now, setNow] = useState(Date.now);
+  const refresh = useCallback(
+    () =>
+      invoke<RunningForward[]>("list_forwards").then((all) => {
+        setForwards(context ? all.filter((forward) => forward.context === context) : all);
+        setNow(Date.now());
+      }, (reason) => setError(String(reason))),
+    [context],
+  );
 
   useEffect(() => {
     refresh();
@@ -31,56 +40,24 @@ export function PortForwards({ settings, onStopped }: Props) {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  const stop = (forward: RunningForward) =>
-    invoke("stop_forward", { id: forward.id }).then(() => {
-      onStopped(forward.context, forward);
+  const savedOf = (of: string) => settings[of]?.forwards ?? [];
+
+  // Stopping a forward stops restoring it on launch.
+  const stop = (stopped: RunningForward[]) =>
+    Promise.all(stopped.map(({ id }) => invoke("stop_forward", { id }))).then(() => {
+      const changes: SavedForwards = {};
+      for (const forward of stopped) {
+        const kept = (changes[forward.context] ?? savedOf(forward.context)).filter((saved) => !sameForward(saved, forward));
+        if (kept.length < savedOf(forward.context).length) changes[forward.context] = kept;
+      }
+      if (Object.keys(changes).length > 0) onSaved(changes);
       refresh();
     });
 
-  return (
-    <section className="pfw" aria-label="Port forwards" data-region="list">
-      {error && <p role="alert">{error}</p>}
-      {forwards?.length === 0 ? (
-        <p className="lead">No port forwards. Start one from the header of a pod or a service.</p>
-      ) : (
-        <table className="pfw-table">
-          <thead>
-            <tr>
-              <th>Status</th>
-              <th>Local address</th>
-              <th>Target</th>
-              <th>Namespace</th>
-              <th>Cluster</th>
-              <th>Through pod</th>
-              <th>Restore on launch</th>
-              <th aria-label="Actions" />
-            </tr>
-          </thead>
-          <tbody>
-            {forwards?.map((forward) => {
-              const saved = settings[forward.context]?.forwards?.some((other) => sameForward(other, forward));
-              return (
-                <tr key={forward.id}>
-                  <td className={forward.failed ? "pfw-fail" : forward.error ? "pfw-pend" : "pfw-ok"}>{forward.failed ? "Failed" : forward.error ? "Reconnecting" : "Active"}</td>
-                  <td className="pfw-mono">127.0.0.1:{forward.localPort}</td>
-                  <td className="pfw-mono">
-                    {forward.kind === "Service" ? "svc" : "pod"}/{forward.name}:{forward.port}
-                  </td>
-                  <td>{forward.namespace}</td>
-                  <td>{displayName(forward.context, settings[forward.context])}</td>
-                  <td>{forward.failed ?? forward.error ?? forward.pod ?? "-"}</td>
-                  <td>{saved ? "Yes" : "No"}</td>
-                  <td>
-                    <Button size="sm" onClick={() => stop(forward)}>
-                      Stop
-                    </Button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-    </section>
-  );
+  const restore = (forward: RunningForward, on: boolean) => {
+    const others = savedOf(forward.context).filter((saved) => !sameForward(saved, forward));
+    onSaved({ [forward.context]: on ? [...others, savedForm(forward)] : others });
+  };
+
+  return <PortForwardList forwards={forwards} error={error} settings={settings} title={title} now={now} onStop={stop} onRestore={restore} onNew={onNew} />;
 }

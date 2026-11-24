@@ -24,7 +24,7 @@ import { selectedDetailActions, type DetailActions } from "./detailActions";
 import { ResourceView, resourceView, viewResource } from "./ResourceView";
 import { PodLogs, logsView, viewLogs, type LogTarget } from "./PodLogs";
 import { PodShell, shellView, viewShell, type ShellTarget } from "./PodShell";
-import { FORWARDS_VIEW, PortForwards, sameForward } from "./PortForwards";
+import { FORWARDS_VIEW, PortForwards, type SavedForwards } from "./PortForwards";
 import { Overview } from "./OverviewView";
 import { HELM_VIEW, HelmView } from "./HelmView";
 import "./App.css";
@@ -188,14 +188,23 @@ export default function App() {
     setKeys(false);
     setShow({ view: FORWARDS_VIEW, title: "Port forwards" });
   };
-  const forwardsOf = (context: string) => clusterSettings?.[context]?.forwards ?? [];
+  // One save for every changed context, as stopping them all can change several.
+  const saveForwards = (changes: SavedForwards) => {
+    if (!clusterSettings) return;
+    const all = { ...clusterSettings };
+    for (const [context, forwards] of Object.entries(changes)) all[context] = { ...all[context], forwards };
+    setClusterSettings(all);
+    save("save_cluster_settings", { settings: all });
+  };
   const forwarded = (context: string, forward: SavedForward, restore: boolean) => {
-    if (restore) changeCluster(context, { ...clusterSettings?.[context], forwards: [...forwardsOf(context), forward] });
+    if (restore) saveForwards({ [context]: [...(clusterSettings?.[context]?.forwards ?? []), forward] });
     openForwards();
   };
-  const stopped = (context: string, forward: SavedForward) => {
-    const kept = forwardsOf(context).filter((saved) => !sameForward(saved, forward));
-    if (kept.length < forwardsOf(context).length) changeCluster(context, { ...clusterSettings?.[context], forwards: kept });
+  // Picks the pod or the Service to forward, whose header starts it.
+  const newForward = () => {
+    setPaletteQuery(":service ");
+    setSelectedActions(undefined);
+    setPalette(true);
   };
 
   // shortcut: a plain toggle stands in for the settings view until the workspace can open it as a tab.
@@ -293,7 +302,7 @@ export default function App() {
                           onSettings={(section) => setSettings({ context: resource.context, section })}
                         />,
                       );
-                    if (view === FORWARDS_VIEW) return <PortForwards settings={clusterSettings ?? {}} onStopped={stopped} />;
+                    if (view === FORWARDS_VIEW) return <PortForwards title="Port forwards" settings={clusterSettings ?? {}} onSaved={saveForwards} onNew={newForward} />;
                     const logs = viewLogs(view);
                     if (logs) return asIdentity(logs.context, <PodLogs {...logs} settings={clusterSettings?.[logs.context]?.logs} />);
                     const shell = viewShell(view);

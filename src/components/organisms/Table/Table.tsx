@@ -66,6 +66,8 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
   });
 
   function onKeyDown(e: KeyboardEvent<HTMLTableRowElement>, at: number, key: string) {
+    // A control in a cell, such as a button, keeps its own keys.
+    if (e.target !== e.currentTarget) return;
     const letter = !e.ctrlKey && !e.altKey && !e.metaKey;
     const top = letter && e.key === "g" && g.current;
     g.current = letter && e.key === "g" && !top;

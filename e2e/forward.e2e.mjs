@@ -136,3 +136,46 @@ test("closes the forward when the app quits, restores it on launch and closes it
   // Stopped, it no longer starts on launch.
   await driver.wait(async () => ((await invoke("load_cluster_settings"))[context].forwards ?? []).length === 0, 10_000, "the forward is no longer saved");
 });
+
+test("lists several forwards, saves one from its toggle and stops them all", async () => {
+  const start = () => invoke("start_forward", { context, forward: { namespace: "default", kind: "Service", name: NAME, port: 80, localPort: 0 } });
+  const [first, second] = [await start(), await start()];
+  assert.ok(first.localPort && second.localPort, `started: ${JSON.stringify([first, second])}`);
+  const row = (localPort) => `//section[@aria-label="Port forwards"]//tr[td[.="127.0.0.1:${localPort}"]]`;
+
+  await resetLayout();
+  await palette("> show port forwards");
+  await driver.actions().sendKeys(Key.ENTER).perform();
+  const heading = await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Port forwards"]//h1')), 10_000);
+  await driver.wait(async () => (await heading.getText()).includes(`2 running in ${context}`), 10_000, "the header counts the forwards");
+  const open = await driver.wait(until.elementLocated(By.xpath(`${row(first.localPort)}//a[.="Open"]`)), 10_000);
+  assert.equal(await open.getAttribute("href"), `http://localhost:${first.localPort}/`);
+
+  // Started without saving, the toggle saves it to restore on launch.
+  const toggle = await driver.findElement(By.xpath(`${row(first.localPort)}//input[@role="switch"]`));
+  assert.equal(await toggle.isSelected(), false);
+  await toggle.click();
+  await driver.wait(
+    async () => ((await invoke("load_cluster_settings"))[context].forwards ?? []).some((saved) => saved.localPort === first.localPort),
+    10_000,
+    "the toggle saves the forward",
+  );
+
+  // n starts a new forward from the palette, which lists the services.
+  await driver.findElement(By.xpath(`${row(second.localPort)}/td[4]`)).click();
+  await driver.actions().sendKeys("n").perform();
+  const search = await driver.wait(until.elementLocated(By.css('dialog[open] [role="combobox"]')), 10_000);
+  assert.equal((await search.getAttribute("value")).trim(), ":service");
+  await driver.actions().sendKeys(Key.ESCAPE).perform();
+  await driver.wait(async () => (await driver.findElements(By.css('dialog[open] [role="combobox"]'))).length === 0, 10_000, "the palette closes");
+
+  const stopAll = await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Port forwards"]//button[.="Stop all"]')), 10_000);
+  await stopAll.click();
+  const dialog = await driver.wait(until.elementLocated(By.css("dialog[open]")), 10_000);
+  assert.match(await dialog.getText(), /Stop 2 port forwards\?/);
+  await dialog.findElement(By.xpath('.//button[.="Stop all"]')).click();
+  await driver.wait(async () => (await rows()).every((cells) => cells.length < 2), 10_000, "no forward is listed");
+  await closed(first.localPort, "stopping all closes the first forward");
+  await closed(second.localPort, "stopping all closes the second forward");
+  assert.deepEqual((await invoke("load_cluster_settings"))[context].forwards ?? [], []);
+});

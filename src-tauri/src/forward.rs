@@ -2,6 +2,7 @@
 //! changes nothing on the cluster, and RBAC still needs create on pods/portforward.
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::SystemTime;
 
 use binnacle_kube::forward::{Forward, Target};
 use binnacle_kube::{ConnectError, WatchManager};
@@ -23,6 +24,7 @@ struct Entry {
     saved: Saved,
     /// Err when a saved forward failed to start on launch: it stays listed with why.
     forward: Result<Forward, String>,
+    started: SystemTime,
 }
 
 #[derive(Default)]
@@ -40,6 +42,7 @@ impl Forwards {
             context,
             saved,
             forward,
+            started: SystemTime::now(),
         });
         id
     }
@@ -65,7 +68,13 @@ pub async fn start_forward(
         ..forward
     };
     let id = forwards.add(context.clone(), saved.clone(), Ok(started));
-    Ok(listed(id, &context, &saved, &Ok(Default::default())))
+    Ok(listed(
+        id,
+        &context,
+        &saved,
+        &Ok(Default::default()),
+        SystemTime::now(),
+    ))
 }
 
 fn listed(
@@ -73,6 +82,7 @@ fn listed(
     context: &str,
     saved: &Saved,
     status: &Result<binnacle_kube::forward::Status, String>,
+    started: SystemTime,
 ) -> serde_json::Value {
     let mut value = serde_json::to_value(saved).expect("a forward serialises");
     value["id"] = id.into();
@@ -81,14 +91,18 @@ fn listed(
         Ok(status) => {
             value["pod"] = status.pod.clone().into();
             value["error"] = status.error.clone().into();
+            value["startedAt"] = started
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| since.as_millis() as u64)
+                .into();
         }
         Err(failed) => value["failed"] = failed.clone().into(),
     }
     value
 }
 
-/// Every forward with the pod its last connection went through and why the last one failed, if it did; `failed` says
-/// why a saved forward did not start on launch.
+/// Every forward with the pod its last connection went through, why the last one failed, if it did, and `startedAt` in
+/// ms since the epoch; `failed` says why a saved forward did not start on launch.
 #[tauri::command]
 pub fn list_forwards(forwards: State<Forwards>) -> Vec<serde_json::Value> {
     forwards
@@ -102,7 +116,13 @@ pub fn list_forwards(forwards: State<Forwards>) -> Vec<serde_json::Value> {
                 .as_ref()
                 .map(Forward::status)
                 .map_err(Clone::clone);
-            listed(entry.id, &entry.context, &entry.saved, &status)
+            listed(
+                entry.id,
+                &entry.context,
+                &entry.saved,
+                &status,
+                entry.started,
+            )
         })
         .collect()
 }
@@ -147,11 +167,11 @@ pub async fn restart(app: &AppHandle, context: &str) {
             forward.stop().await;
         }
         let forward = start(app, context, &entry.saved).await.map_err(message);
-        forwards
-            .entries
-            .lock()
-            .unwrap()
-            .push(Entry { forward, ..entry });
+        forwards.entries.lock().unwrap().push(Entry {
+            forward,
+            started: SystemTime::now(),
+            ..entry
+        });
     }
 }
 
