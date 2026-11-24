@@ -22,6 +22,11 @@
   font-weight: 500;
 }
 
+.tabs .n {
+  font-size: var(--t11);
+  color: var(--fg3);
+}
+
 .tabpanel {
   flex: 1;
   min-height: 0;

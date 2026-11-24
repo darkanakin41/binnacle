@@ -49,7 +49,8 @@ export function rollout(workload: Workload): { status: Status; label: string; te
   if (updated < desired) return { status: "pend", label: "In progress", text: `${updated} of ${desired} updated.` };
   if (available < desired) return { status: "pend", label: "In progress", text: `${available} of ${desired} available.` };
   // A Deployment counts its old pods in `replicas` until they are gone.
-  if (workload.kind === "Deployment" && (status.replicas ?? 0) > updated) return { status: "pend", label: "In progress", text: `${(status.replicas ?? 0) - updated} old pods to remove.` };
+  const old = workload.kind === "Deployment" ? (status.replicas ?? 0) - updated : 0;
+  if (old > 0) return { status: "pend", label: "In progress", text: `${old} old pod${old === 1 ? "" : "s"} to remove.` };
   return { status: "ok", label: "Complete" };
 }
 

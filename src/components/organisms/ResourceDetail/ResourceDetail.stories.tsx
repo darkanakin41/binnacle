@@ -385,14 +385,36 @@ export const Yaml: Story = {
   },
 };
 
-/** The Events tab lists the object's events from the same read, warnings marked. */
+/** The Events tab lists the object's events from the same read, warnings marked, and counts them. */
 export const Events: Story = {
   play: async ({ canvas }) => {
-    await expect(canvas.queryByText("BackOff")).toBeNull();
-    await userEvent.click(canvas.getByRole("tab", { name: "Events" }));
+    await userEvent.click(canvas.getByRole("tab", { name: "Events 2" }));
     await expect(canvas.getByText("BackOff")).toBeVisible();
     await expect(canvas.getByRole("img", { name: "Warning" })).toBeVisible();
     await expect(canvas.queryByRole("region", { name: "Metadata" })).toBeNull();
+  },
+};
+
+/** The Overview shows the three newest events, warnings first, and links to all of them. */
+export const RecentEvents: Story = {
+  args: {
+    detail: {
+      ...POD,
+      events: [
+        { type: "Normal", reason: "Pulled", message: "Image already present", count: 15, last: ago(1) },
+        { type: "Normal", reason: "Created", message: "Created container open-webui", count: 15, last: ago(1) },
+        { type: "Warning", reason: "BackOff", message: "Back-off restarting failed container open-webui", count: 61, last: ago(2) },
+        { type: "Normal", reason: "Scheduled", message: "Successfully assigned apps/open-webui to k3s-w-2", count: 1, last: ago(3 * 1440) },
+      ],
+    },
+  },
+  play: async ({ canvas }) => {
+    const recent = canvas.getByRole("region", { name: "Recent events" });
+    const reasons = [...recent.querySelectorAll(".evline b")].map((reason) => reason.textContent);
+    await expect(reasons).toEqual(["BackOff", "Pulled", "Created"]);
+    await userEvent.click(canvas.getByRole("button", { name: "All 4 events" }));
+    await expect(canvas.getByRole("tab", { name: "Events 4" })).toHaveAttribute("aria-selected", "true");
+    await expect(canvas.getByText("Scheduled")).toBeVisible();
   },
 };
 

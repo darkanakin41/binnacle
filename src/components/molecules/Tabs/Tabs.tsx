@@ -3,7 +3,8 @@ import "./Tabs.css";
 
 type Props<T extends string> = {
   label: string;
-  tabs: readonly { value: T; label: ReactNode }[];
+  /** `count`, when above 0, shows after the label, such as the number of events. */
+  tabs: readonly { value: T; label: ReactNode; count?: number }[];
   value: T;
   onChange: (value: T) => void;
   /** The panel of the selected tab. */
@@ -46,6 +47,12 @@ export function Tabs<T extends string>({ label, tabs, value, onChange, children 
             onClick={() => onChange(tab.value)}
           >
             {tab.label}
+            {!!tab.count && (
+              <>
+                {" "}
+                <span className="n">{tab.count}</span>
+              </>
+            )}
           </button>
         ))}
       </div>

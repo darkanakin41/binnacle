@@ -152,7 +152,7 @@ type ViewsProps = {
 /** The views of a loaded object, one tab each: a new view is one more entry. */
 function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metrics, relations, argoCd, edit, secret }: ViewsProps) {
   const views = [
-    { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} onLogs={onLogs} secret={secret} /> },
+    { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} onLogs={onLogs} onEvents={() => onView("events")} secret={secret} /> },
     ...(metrics ? [{ value: "metrics", label: "Metrics", panel: metrics }] : []),
     ...(detail.object.kind === "Node" && detail.object.apiVersion === "v1"
       ? [
@@ -179,7 +179,7 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metric
         </Suspense>
       ),
     },
-    { value: "events", label: "Events", panel: <Events events={detail.events} /> },
+    { value: "events", label: "Events", count: detail.events?.length, panel: <Events events={detail.events} /> },
     ...(argoCd
       ? [
           { value: "diff", label: "Diff", panel: argoCd.diff },
@@ -197,8 +197,13 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metric
   );
 }
 
-function Overview({ detail, refs, onOpen, onLogs, secret }: { detail: Detail; refs: Ref[]; onOpen: (ref: Ref) => void; onLogs?: OpenLogs; secret?: SecretAccess }) {
+type OverviewProps = { detail: Detail; refs: Ref[]; onOpen: (ref: Ref) => void; onLogs?: OpenLogs; onEvents: () => void; secret?: SecretAccess };
+
+function Overview({ detail, refs, onOpen, onLogs, onEvents, secret }: OverviewProps) {
   const { metadata, status } = detail.object;
+  const events = detail.events ?? [];
+  // Newest first from Rust; the sort keeps that order within warnings and within the others.
+  const recent = [...events].sort((a, b) => Number(b.type === "Warning") - Number(a.type === "Warning")).slice(0, 3);
   return (
     // Focusable, so the keyboard reaches and scrolls it.
     <div className="dbody" tabIndex={0}>
@@ -228,6 +233,18 @@ function Overview({ detail, refs, onOpen, onLogs, secret }: { detail: Detail; re
               </button>
             ))}
           </div>
+        </Section>
+      )}
+      {recent.length > 0 && (
+        <Section
+          title="Recent events"
+          more={
+            <button type="button" className="more" aria-label={`All ${events.length} events`} onClick={onEvents}>
+              All {events.length}
+            </button>
+          }
+        >
+          <EventList events={recent} />
         </Section>
       )}
       <Section title="Metadata">
@@ -274,22 +291,28 @@ function Events({ events }: { events: Detail["events"] }) {
         ) : events.length === 0 ? (
           <p className="faint">No events.</p>
         ) : (
-          <ul className="events">
-            {events.map((event, i) => (
-              <li key={i} className="evline">
-                {event.type === "Warning" ? <StatusIcon status="pend" label="Warning" small /> : <span />}
-                <span className="m">
-                  <b>{event.reason}</b> {event.message}
-                </span>
-                <span className="faint">
-                  {age(event.last)}
-                  {event.count > 1 && ` x${event.count}`}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <EventList events={events} />
         )}
       </Section>
     </div>
+  );
+}
+
+function EventList({ events }: { events: ObjectEvent[] }) {
+  return (
+    <ul className="events">
+      {events.map((event, i) => (
+        <li key={i} className="evline">
+          {event.type === "Warning" ? <StatusIcon status="pend" label="Warning" small /> : <span />}
+          <span className="m">
+            <b>{event.reason}</b> {event.message}
+          </span>
+          <span className="faint">
+            {age(event.last)}
+            {event.count > 1 && ` x${event.count}`}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -23,7 +23,7 @@ test("reads how a rollout goes", () => {
   expect(rollout(deployment({ ...done, observedGeneration: 1 }))).toMatchObject({ status: "pend", label: "In progress" });
   expect(rollout(deployment({ ...done, updatedReplicas: 1 }))).toEqual({ status: "pend", label: "In progress", text: "1 of 3 updated." });
   expect(rollout(deployment({ ...done, availableReplicas: 2 }))).toEqual({ status: "pend", label: "In progress", text: "2 of 3 available." });
-  expect(rollout(deployment({ ...done, replicas: 4 }))).toEqual({ status: "pend", label: "In progress", text: "1 old pods to remove." });
+  expect(rollout(deployment({ ...done, replicas: 4 }))).toEqual({ status: "pend", label: "In progress", text: "1 old pod to remove." });
   expect(rollout(deployment(done, 2, { replicas: 3, paused: true }))).toEqual({ status: "pend", label: "Paused" });
   const stuck = { ...done, updatedReplicas: 1, conditions: [{ type: "Progressing", status: "False", reason: "ProgressDeadlineExceeded", message: "timed out" }] };
   expect(rollout(deployment(stuck))).toEqual({ status: "fail", label: "Stuck", text: "timed out" });

@@ -39,6 +39,15 @@ export const Default: Story = {
   },
 };
 
+/** A count after a label, such as the events of an object. */
+export const Count: Story = {
+  args: { tabs: [...TABS, { value: "events", label: "Events", count: 3 }] },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("tab", { name: "Events 3" })).toBeVisible();
+    await expect(canvas.getByRole("tab", { name: "YAML" })).not.toHaveTextContent(/\d/);
+  },
+};
+
 export const Hover: Story = { parameters: { pseudo: { hover: true } } };
 
 export const Chosen: Story = {

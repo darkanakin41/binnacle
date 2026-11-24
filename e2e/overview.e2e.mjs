@@ -66,7 +66,17 @@ test("a crash-looping pod appears in the attention list and opens from it", asyn
   // The detail names why the container fails, and opens the logs of the run that crashed.
   const cause = await driver.wait(until.elementLocated(By.css('section.detail[aria-label="Pod e2e-crashloop"] section[aria-label="Failure cause"]')), 30_000);
   assert.match(await cause.getText(), /Exited with code 1 \(Error\)/);
-  const crashLogs = await cause.findElement(By.xpath('.//button[.="Logs before the crash"]'));
+
+  // The Overview shows the newest events, and links to all of them.
+  const DETAIL = '//section[contains(@class, "detail") and @aria-label="Pod e2e-crashloop"]';
+  const all = await driver.wait(until.elementLocated(By.xpath(`${DETAIL}//section[@aria-label="Recent events"]//button[starts-with(@aria-label, "All ")]`)), 30_000);
+  await driver.executeScript("arguments[0].scrollIntoView({block: 'center'})", all);
+  await all.click();
+  const events = await driver.findElement(By.xpath(`${DETAIL}//*[@role="tab" and starts-with(., "Events")]`));
+  assert.equal(await events.getAttribute("aria-selected"), "true");
+  await driver.findElement(By.xpath(`${DETAIL}//*[@role="tab" and .="Overview"]`)).click();
+
+  const crashLogs = await driver.wait(until.elementLocated(By.xpath(`${DETAIL}//section[@aria-label="Failure cause"]//button[.="Logs before the crash"]`)), 10_000);
   await driver.executeScript("arguments[0].scrollIntoView({block: 'center'})", crashLogs);
   await crashLogs.click();
   await driver.wait(
