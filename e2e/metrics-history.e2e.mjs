@@ -35,12 +35,8 @@ async function settings() {
   await click(await driver.findElement(By.xpath(`//nav[@aria-label="Settings sections"]//button[.="${process.env.E2E_CONTEXT}"]`)));
 }
 
-test("the Metrics tab of a pod draws its history from the cluster's Prometheus, against its CPU limit", async () => {
-  await settings();
-  await click(await driver.wait(until.elementLocated(By.xpath('//button[.="Detect sources"]')), 10_000));
-  await click(await driver.wait(until.elementLocated(By.css('button[aria-label="Use monitoring/prometheus:9090"]')), 30_000));
-  await driver.findElement(By.css(".settings-toggle")).click();
-
+/** Opens the Prometheus pod through the palette, then its Metrics tab, and returns its detail. */
+async function openPrometheusMetrics() {
   const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 30_000);
   await connect.click();
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
@@ -51,6 +47,26 @@ test("the Metrics tab of a pod draws its history from the cluster's Prometheus, 
   await driver.actions().sendKeys(Key.ENTER).perform();
   const detail = await driver.wait(until.elementLocated(By.css('section.detail[aria-label^="Pod prometheus-"]')), 10_000);
   await click(await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//*[@role="tab" and .="Metrics"]')), 30_000));
+  return detail;
+}
+
+test("without a PromQL source, the Metrics tab of a pod opens the metrics settings of its cluster", async () => {
+  const context = process.env.E2E_CONTEXT;
+  await openPrometheusMetrics();
+  await click(await driver.wait(until.elementLocated(By.xpath(`//section[contains(@class, "detail")]//button[.="Set up metrics for ${context}"]`)), 30_000));
+  await driver.wait(until.elementLocated(By.xpath(`//nav[@aria-label="Settings sections"]//button[@aria-current="page" and .="${context}"]`)), 10_000);
+  await driver.wait(until.elementLocated(By.xpath('//button[.="Detect sources"]')), 10_000);
+  await driver.findElement(By.css(".settings-toggle")).click();
+  await driver.findElement(By.css('button[popovertarget="ws-layouts"]')).click();
+  await driver.findElement(By.xpath('//button[normalize-space()="Reset to default"]')).click();
+});
+
+test("the Metrics tab of a pod draws its history from the cluster's Prometheus, against its CPU limit", async () => {
+  await settings();
+  await click(await driver.wait(until.elementLocated(By.xpath('//button[.="Detect sources"]')), 10_000));
+  await click(await driver.wait(until.elementLocated(By.css('button[aria-label="Use monitoring/prometheus:9090"]')), 30_000));
+  await driver.findElement(By.css(".settings-toggle")).click();
+  const detail = await openPrometheusMetrics();
 
   // Read in one snapshot, as the panels re-render when their queries answer.
   const drawn = () =>

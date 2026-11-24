@@ -26,8 +26,8 @@ const settingsPath = (cluster: string) => `Settings > Clusters > ${cluster} > Me
 /** Without a PromQL source a pod or a node still has its live values, an HPA nothing. */
 export const noSource = (cluster: string, live: boolean): Problem => ({
   tone: "unk",
-  title: live ? "Live values only" : "No history",
-  text: `No PromQL source is set for ${cluster}, so there is no history${live ? ": the values below are sampled while this view is open" : ""}. Connect one in ${settingsPath(cluster)}.`,
+  title: live ? "Connect a PromQL source for history" : "No history",
+  text: `No PromQL source is set for ${cluster}, so there is no history${live ? ": the values above are sampled while this view is open" : ""}. Connect one in ${settingsPath(cluster)}.`,
 });
 
 /** Why a query of `source` failed, from the error it gave. */

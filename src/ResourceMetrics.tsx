@@ -3,24 +3,33 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { ConnectError } from "./App";
 import { displayName, type ClusterSettings } from "./clusters";
 import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
+import { Button } from "./components/atoms/Button/Button";
 import { LiveMetrics } from "./components/organisms/LiveMetrics/LiveMetrics";
 import { MetricsHistory, Pressure, ProblemCard } from "./components/organisms/MetricsHistory/MetricsHistory";
 import { historyPanels, noSource, packQueries, queryProblem, topPods, type Eviction, type Problem, type QueryOf, type Run } from "./history";
 import { bounds, duration, useLiveMetrics, windowOf, type HistorySource, type Probe, type Series } from "./metrics";
 
-type Props = { context: string; object: KubeObject; settings?: ClusterSettings };
+type Props = { context: string; object: KubeObject; settings?: ClusterSettings; onSetUp: () => void };
 type Metrics = NonNullable<ClusterSettings["metrics"]>;
 
-/** The Metrics tab of a node, a pod or an HPA: the history from the cluster's PromQL source, else the live use. */
-export function ResourceMetrics({ context, object, settings }: Props) {
+/** The Metrics tab of a node, a pod or an HPA: the history from the cluster's PromQL source, else the live use then a way to set up one. */
+export function ResourceMetrics({ context, object, settings, onSetUp }: Props) {
   const cluster = displayName(context, settings);
   const metrics = settings?.metrics;
   const live = object.kind !== "HorizontalPodAutoscaler" && <Live context={context} object={object} />;
   if (!metrics?.history) {
     return (
       <div className="dbody" tabIndex={0}>
-        <ProblemCard title="History" problem={noSource(cluster, !!live)} />
         {live}
+        <ProblemCard
+          title="History"
+          problem={noSource(cluster, !!live)}
+          action={
+            <Button size="sm" onClick={onSetUp}>
+              Set up metrics for {cluster}
+            </Button>
+          }
+        />
       </div>
     );
   }

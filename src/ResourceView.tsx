@@ -306,7 +306,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
         metrics={
           object &&
           ((group === "" && (kind === "Pod" || kind === "Node")) || (group === "autoscaling" && kind === "HorizontalPodAutoscaler")) && (
-            <ResourceMetrics context={context} object={object} settings={settings} />
+            <ResourceMetrics context={context} object={object} settings={settings} onSetUp={() => onSettings("metrics")} />
           )
         }
         relations={onPath(group, kind) && <Relations resource={resource} onOpen={onOpen} />}

@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, userEvent, waitFor } from "storybook/test";
+import { expect, fn, userEvent, waitFor } from "storybook/test";
+import { Button } from "../../atoms/Button/Button";
 import { historyPanels, noSource, packQueries, queryProblem, topPods, type QueryOf, type Run } from "../../../history";
 import type { HistorySource, Probe, Series } from "../../../metrics";
 import type { KubeObject } from "../ResourceDetail/summary";
@@ -221,16 +222,28 @@ export const TimedOut: Story = {
   },
 };
 
-/** Without a PromQL source, a pod or a node keeps its live values; an HPA has nothing to show. */
+/** Without a PromQL source, a pod or a node keeps its live values, then offers to set one up; an HPA has nothing to show. */
+const setUp = fn();
+
 export const NoSource: Story = {
   render: () => (
     <>
-      <ProblemCard title="History" problem={noSource("work-prod", true)} />
+      <ProblemCard
+        title="History"
+        problem={noSource("work-prod", true)}
+        action={
+          <Button size="sm" onClick={setUp}>
+            Set up metrics for work-prod
+          </Button>
+        }
+      />
       <ProblemCard title="HPA history" problem={noSource("work-prod", false)} />
     </>
   ),
   play: async ({ canvas }) => {
-    await expect(canvas.getByText("Live values only")).toBeVisible();
+    await expect(canvas.getByText("Connect a PromQL source for history")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Set up metrics for work-prod" }));
+    await expect(setUp).toHaveBeenCalled();
     await expect(canvas.getAllByText(/Connect one in Settings > Clusters > work-prod > Metrics/)).toHaveLength(2);
   },
 };
