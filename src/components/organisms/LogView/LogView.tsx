@@ -12,6 +12,8 @@ type Props = {
   lines: LogLine[];
   offset: number;
   total: number;
+  /** The columns of the widest of the `total` lines. */
+  width: number;
   loading?: boolean;
   error?: string;
   search: string;
@@ -68,7 +70,7 @@ function marked(text: string, search: string): ReactNode {
 
 /** A virtual log of one or more pods: Rust keeps the lines and filters them, and sends the window the view shows. */
 export function LogView(props: Props) {
-  const { label, streams, lines, offset, total, loading, error, search, onSearch, following, onFollow, timestamps, onTimestamps } = props;
+  const { label, streams, lines, offset, total, width, loading, error, search, onSearch, following, onFollow, timestamps, onTimestamps } = props;
   const { previous, onPrevious, containers, container, onContainer, onDownload, picker } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const live = useRef({ onRange: props.onRange, onFollow, following });
@@ -187,7 +189,9 @@ export function LogView(props: Props) {
           </p>
         ) : (
           <>
-            <div aria-hidden="true" style={{ height: offset * LINE_HEIGHT }} />
+            <div className="logv-spacer" aria-hidden="true" style={{ height: offset * LINE_HEIGHT }}>
+              <span style={{ width: `${width}ch` }} />
+            </div>
             {lines.map((line, i) => (
               <div key={offset + i} className="logv-line">
                 {several && <Tag stream={line.stream} />}

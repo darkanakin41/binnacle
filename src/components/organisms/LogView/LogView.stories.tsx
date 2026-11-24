@@ -31,6 +31,7 @@ const meta = {
     lines: LINES,
     offset: 0,
     total: LINES.length,
+    width: Math.max(...TEXTS.map((text) => text.length)),
     search: "",
     onSearch: fn(),
     following: true,
@@ -57,6 +58,20 @@ export const SeveralPods: Story = {
     await expect(canvas.getByText("level=error", { exact: false })).toBeVisible();
     await expect(canvas.getAllByText("B", { selector: ".logv-tag" })).toHaveLength(4);
     await expect(canvas.getByText("14:06:40.112")).toBeVisible();
+  },
+};
+
+const LONG = `level=error msg="request failed" trace=${"0123456789abcdef".repeat(12)} end-of-line`;
+
+/** A line wider than the pane scrolls sideways to its end instead of being cut. */
+export const LongLine: Story = {
+  args: { lines: [...LINES, { stream: 0, time: time(6), text: LONG }], total: LINES.length + 1, width: LONG.length },
+  play: async ({ canvas }) => {
+    const log = canvas.getByRole("log");
+    await expect(log.scrollWidth).toBeGreaterThan(log.clientWidth);
+    const end = canvas.getByText(LONG);
+    log.scrollLeft = log.scrollWidth;
+    await expect(end.getBoundingClientRect().right).toBeLessThanOrEqual(log.getBoundingClientRect().right + 1);
   },
 };
 

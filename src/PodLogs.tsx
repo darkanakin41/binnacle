@@ -25,7 +25,7 @@ export function viewLogs(view: string): LogTarget | undefined {
   return view.startsWith(PREFIX) ? JSON.parse(view.slice(PREFIX.length)) : undefined;
 }
 
-type Shown = { total: number; offset: number; lines: LogLine[]; streams: StreamState[] };
+type Shown = { total: number; width: number; offset: number; lines: LogLine[]; streams: StreamState[] };
 
 /** `container` is the one shown first, the first of `containers` by default. */
 type Props = LogTarget & { container?: string; settings?: ClusterSettings["logs"] };
@@ -41,7 +41,7 @@ export function PodLogs({ context, namespace, label, containers, container: firs
   const [following, setFollowing] = useState(true);
   const [range, setRange] = useState({ offset: 0, limit: 0 });
   const [view, setView] = useState<number>();
-  const [shown, setShown] = useState<Shown>({ total: 0, offset: 0, lines: [], streams: [] });
+  const [shown, setShown] = useState<Shown>({ total: 0, width: 0, offset: 0, lines: [], streams: [] });
   const [error, setError] = useState<string>();
   const [order, setOrder] = useState<PickOrder>("newest");
   const [candidates, setCandidates] = useState<LogPod[]>();
@@ -69,7 +69,7 @@ export function PodLogs({ context, namespace, label, containers, container: firs
     if (followed.length === 0) return;
     let closed = false;
     let opened: number | undefined;
-    setShown({ total: 0, offset: 0, lines: [], streams: [] });
+    setShown({ total: 0, width: 0, offset: 0, lines: [], streams: [] });
     openLogs(context, namespace, followed, { container, previous, tail: settings.tail ?? 500, maxStreams: max }, (update) =>
       setShown((before) => ({ ...before, ...update })),
     ).then(
@@ -102,6 +102,7 @@ export function PodLogs({ context, namespace, label, containers, container: firs
       lines={shown.lines}
       offset={shown.offset}
       total={shown.total}
+      width={shown.width}
       loading={!error && view === undefined && candidates?.length !== 0}
       error={error}
       search={search}

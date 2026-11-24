@@ -86,27 +86,39 @@
   overflow: auto;
   contain: strict;
   font: var(--t12) / var(--logline) var(--mono);
+  --logtext: max-content;
+}
+
+.logv-lines.several {
+  --logcols: 16px var(--logtext);
+}
+
+.logv-lines.stamped {
+  --logcols: 92px var(--logtext);
+}
+
+.logv-lines.several.stamped {
+  --logcols: 16px 92px var(--logtext);
+}
+
+/* Lines keep their full width so the pane scrolls sideways; the spacer is as wide as the widest line, in view or not. */
+.logv-line,
+.logv-spacer {
+  display: grid;
+  grid-template-columns: var(--logcols, var(--logtext));
+  gap: var(--s3);
+  min-width: 100%;
+  width: max-content;
+  padding: 0 var(--s3);
 }
 
 .logv-line {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--s3);
   height: var(--logline);
-  padding: 0 var(--s3);
   white-space: pre;
 }
 
-.logv-lines.several .logv-line {
-  grid-template-columns: 16px minmax(0, 1fr);
-}
-
-.logv-lines.stamped .logv-line {
-  grid-template-columns: 92px minmax(0, 1fr);
-}
-
-.logv-lines.several.stamped .logv-line {
-  grid-template-columns: 16px 92px minmax(0, 1fr);
+.logv-spacer > span {
+  grid-column: -2;
 }
 
 .logv-line:hover {
@@ -118,8 +130,6 @@
 }
 
 .logv-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
   color: var(--fg);
 }
 

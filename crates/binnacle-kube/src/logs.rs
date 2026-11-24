@@ -120,6 +120,8 @@ struct Line {
     /// The time the container runtime stamped, RFC 3339 with 9 fraction digits so times sort as text.
     time: String,
     text: String,
+    /// The columns the text takes in a monospace font, see `columns`.
+    width: usize,
 }
 
 #[derive(Debug, Default)]
@@ -161,6 +163,8 @@ pub struct StreamState<'a> {
 #[derive(Debug, PartialEq, Serialize)]
 pub struct LogWindow<'a> {
     pub total: usize,
+    /// The columns of the widest line that contains the search, so the view scrolls sideways to the end of any line.
+    pub width: usize,
     pub offset: usize,
     pub lines: Vec<LogLine<'a>>,
     pub streams: Vec<StreamState<'a>>,
@@ -199,10 +203,12 @@ impl LogStore {
             stream.lines.pop_front();
         }
         self.seq += 1;
+        let text = &text[..end];
         stream.lines.push_back(Line {
             seq: self.seq,
             time: sortable_time(time),
-            text: text[..end].to_owned(),
+            text: text.to_owned(),
+            width: columns(text),
         });
         (stream.error, stream.ended) = (None, false);
         self.rev += 1;
@@ -245,6 +251,7 @@ impl LogStore {
         let offset = offset.unwrap_or(total.saturating_sub(limit)).min(total);
         LogWindow {
             total,
+            width: lines.iter().map(|(_, line)| line.width).max().unwrap_or(0),
             offset,
             lines: lines[offset..(offset + limit).min(total)]
                 .iter()
@@ -281,6 +288,13 @@ impl LogStore {
             })
             .collect()
     }
+}
+
+/// The columns `text` takes: a tab as 8, the most it advances, and any other character as 1.
+/// shortcut: wide characters such as CJK count as 1, so such lines may need more room; count their width when users
+/// read such logs.
+fn columns(text: &str) -> usize {
+    text.chars().map(|c| if c == '\t' { 8 } else { 1 }).sum()
 }
 
 /// RFC 3339 with the fraction padded to 9 digits; the runtime trims trailing zeros, which breaks sorting as text.
@@ -461,6 +475,7 @@ mod tests {
             .collect();
         assert_eq!(texts, [(0, "second a"), (1, "only b"), (0, "third a")]);
         assert_eq!(window.lines[1].time, "2026-01-01T00:00:04.125000000Z");
+        assert_eq!(window.width, "second a".len());
 
         let found = store.window(Some(0), 1, "THIRD");
         assert_eq!((found.total, found.lines[0].text), (1, "third a"));

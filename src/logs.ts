@@ -9,8 +9,11 @@ export type LogLine = { stream: number; time: string; text: string };
 /** `error` is why the last request failed, and the stream retries; `ended` means it read the end of the log. */
 export type StreamState = { pod: string; error?: string; ended: boolean };
 
-/** `lines` from `offset` of the `total` that contain the search. Updates of a view that does not follow leave them out. */
-export type LogWindow = { total: number; offset?: number; lines?: LogLine[]; streams: StreamState[] };
+/**
+ * `lines` from `offset` of the `total` that contain the search, the widest `width` columns wide. Updates of a view that
+ * does not follow leave the lines out.
+ */
+export type LogWindow = { total: number; width: number; offset?: number; lines?: LogLine[]; streams: StreamState[] };
 
 export type LogPod = { name: string; created: string; node: string; status: Status; problem: boolean };
 

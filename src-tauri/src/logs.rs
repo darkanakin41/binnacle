@@ -52,10 +52,14 @@ impl LogViews {
             let json = match offset {
                 None => serde_json::to_string(&store.window(None, *limit, search)),
                 // A view the user scrolled keeps its lines; it learns how many there are now.
-                Some(_) => serde_json::to_string(&serde_json::json!({
-                    "total": store.window(Some(0), 0, search).total,
-                    "streams": store.states(),
-                })),
+                Some(_) => {
+                    let window = store.window(Some(0), 0, search);
+                    serde_json::to_string(&serde_json::json!({
+                        "total": window.total,
+                        "width": window.width,
+                        "streams": window.streams,
+                    }))
+                }
             };
             // A failed send means the webview is gone; close_logs drops the view.
             let _ = view.updates.send(json.expect("a window serializes").into());
