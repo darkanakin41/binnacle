@@ -176,7 +176,7 @@ export default function App() {
     setKeys(false);
     const view = resourceView(resource);
     // Without a tab, an open detail keeps its tab, and one opened later starts at its Overview.
-    setStarts((all) => ({ ...all, [view]: { tab, n: (all[view]?.n ?? 0) + (tab ? 1 : 0) } }));
+    setStarts((all) => (tab ? { ...all, [view]: { tab, n: (all[view]?.n ?? 0) + 1 } } : all[view] ? { ...all, [view]: { n: all[view].n } } : all));
     setShow({ view, title: `${resource.kind} ${resource.name}`, beside });
   };
 
