@@ -79,7 +79,7 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
   const [view, setView] = useState("overview");
   const [logStart, setLogStart] = useState<LogStart>();
   // The version in edit: a new version of the object ends the edit.
-  const [editing, setEditing] = useState<string>();
+  const [editing, setEditing] = useState<{ version?: string }>();
   const object = detail?.object;
   const version = object?.metadata.resourceVersion;
   const showView = (next: string) => {
@@ -93,7 +93,7 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
       edit &&
       (() => {
         setView("yaml");
-        setEditing(version);
+        setEditing({ version });
       }),
   };
 
@@ -158,8 +158,8 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
           relations={relations}
           argoCd={argoCd}
           edit={edit}
-          editing={!!version && editing === version}
-          onEditing={(on) => setEditing(on ? version : undefined)}
+          editing={!!editing && editing.version === version}
+          onEditing={(on) => setEditing(on ? { version } : undefined)}
           secret={secret}
         />
       )}

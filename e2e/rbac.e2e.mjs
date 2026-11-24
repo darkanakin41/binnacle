@@ -66,7 +66,7 @@ test("Delete, Shell and Edit YAML of a pod are disabled with the reason RBAC giv
   const remove = await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Pod ${POD}"]//button[.="Delete"]`)), 30_000);
   assert.equal(await remove.isEnabled(), false);
   assert.match(await description(remove), new RegExp(`may not delete pods/${POD} in default`));
-  const shell = await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Pod ${POD}"]//button[.="Shell"]`)), 30_000);
+  const shell = await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Pod ${POD}"]//button[.="Shell s"]`)), 30_000);
   assert.equal(await shell.isEnabled(), false);
   assert.match(await description(shell), new RegExp(`may not create pods/${POD}/exec in default`));
 

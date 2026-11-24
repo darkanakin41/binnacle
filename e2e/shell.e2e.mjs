@@ -35,7 +35,7 @@ async function openShell() {
   await driver.actions().sendKeys(`${POD} :pod`).perform();
   await driver.wait(until.elementLocated(By.xpath(`//*[@role="option" and @aria-selected="true" and contains(., "${POD}")]`)), 30_000);
   await driver.actions().sendKeys(Key.ENTER).perform();
-  const button = await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Pod ${POD}"]//button[.="Shell"]`)), 30_000);
+  const button = await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Pod ${POD}"]//button[.="Shell s"]`)), 30_000);
   await button.click();
   await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Shell in pod/${POD}"]//*[@role="status" and .="Connected"]`)), 30_000);
   await driver.findElement(By.css(`${SHELL} .shv-tty`)).click();

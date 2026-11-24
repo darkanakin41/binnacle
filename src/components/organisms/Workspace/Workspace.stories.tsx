@@ -46,6 +46,26 @@ export const ShowView: Story = {
   },
 };
 
+/** Ctrl \ splits right, Ctrl - splits down, Ctrl Shift arrows move between the panes and Ctrl Shift W closes the tab. */
+export const PaneKeys: Story = {
+  args: { views: { pods: { title: "Pods", content: <button type="button">Pods pane</button> } } },
+  play: async ({ canvas, canvasElement }) => {
+    const first = await canvas.findByRole("button", { name: "Pods pane" });
+    first.focus();
+    await userEvent.keyboard("{Control>}\\{/Control}");
+    await waitFor(() => expect(groups(canvasElement)).toHaveLength(2));
+    await userEvent.keyboard("{Control>}-{/Control}");
+    await waitFor(() => expect(groups(canvasElement)).toHaveLength(3));
+    // The split below is in the right column; left of it is the first pane.
+    await userEvent.keyboard("{Control>}{Shift>}{ArrowLeft}{/Shift}{/Control}");
+    await expect(first).toHaveFocus();
+    await userEvent.keyboard("{Control>}{Shift>}{ArrowRight}{/Shift}{/Control}");
+    await expect(first).not.toHaveFocus();
+    await userEvent.keyboard("{Control>}{Shift>}W{/Shift}{/Control}");
+    await waitFor(() => expect(groups(canvasElement)).toHaveLength(2));
+  },
+};
+
 /** A tab dragged over the bottom of a pane: the overlay shows where it will land. */
 export const DropZoneOverlay: Story = {
   play: async ({ canvas, canvasElement, args }) => {

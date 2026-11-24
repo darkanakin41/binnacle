@@ -39,7 +39,7 @@ test("follows the logs of a deployment's two pods, wraps, filters and searches t
   const cell = await driver.wait(until.elementLocated(By.xpath('//*[@role="grid" and @aria-label="Deployments"]//td[.="e2e-logger"]')), 30_000);
   await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", cell);
   await cell.click();
-  const open = await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Deployment e2e-logger"]//button[.="Logs"]')), 30_000);
+  const open = await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Deployment e2e-logger"]//button[.="Logs l"]')), 30_000);
   await open.click();
 
   await driver.wait(until.elementLocated(By.css(LOG)), 10_000);

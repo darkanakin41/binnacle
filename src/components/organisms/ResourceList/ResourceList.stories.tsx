@@ -108,6 +108,24 @@ export const Default: Story = {
   },
 };
 
+/** On the rows, / goes to the filter; Esc back on the rows closes the detail and clears the filter. */
+export const FilterKeys: Story = {
+  args: { onClose: fn() },
+  play: async ({ canvas, args }) => {
+    await userEvent.click(canvas.getByRole("row", { name: /plex-transcode/ }));
+    await userEvent.keyboard("/");
+    const filter = canvas.getByRole("searchbox", { name: "Filter Pods" });
+    await expect(filter).toHaveFocus();
+    await userEvent.keyboard("plex");
+    await expect(filter).toHaveValue("plex");
+    // Typed in the filter, the letters do not move the rows.
+    await userEvent.click(canvas.getByRole("row", { name: /plex-transcode/ }));
+    await userEvent.keyboard("{Escape}");
+    await expect(args.onClose).toHaveBeenCalled();
+    await expect(filter).toHaveValue("");
+  },
+};
+
 /** The Managed by filter offers the kinds of all the rows; Rust filters. */
 export const ManagedByFilter: Story = {
   play: async ({ canvas, args }) => {

@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor } from "storybook/test";
 import { denial } from "../../../access";
+import { Button } from "../../atoms/Button/Button";
+import { Kbd } from "../../atoms/Kbd/Kbd";
 import { MASK } from "../../../secrets";
 import { ResourceDetail, type Detail } from "./ResourceDetail";
 
@@ -799,5 +801,45 @@ export const IngressRoute: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Secret open-webui-tls" }));
     await expect(args.onOpen).toHaveBeenLastCalledWith({ group: "", kind: "Secret", namespace: "apps", name: "open-webui-tls" });
     await expect(canvas.getByRole("region", { name: "Entry points" })).toHaveTextContent("websecure");
+  },
+};
+
+const onDelete = fn();
+
+/** The header actions run with their keys while the focus is in the detail, but not while typing in the YAML editor. */
+export const HeaderKeys: Story = {
+  args: {
+    logs: () => <p>The logs of the pod</p>,
+    edit: { schema: () => Promise.resolve({}), save: fn(() => Promise.resolve()), reload: fn() },
+    actions: (views) => (
+      <>
+        <Button size="sm" aria-keyshortcuts="l" onClick={views.logs}>
+          Logs <Kbd>l</Kbd>
+        </Button>
+        <Button size="sm" aria-keyshortcuts="e" onClick={views.editYaml}>
+          Edit YAML <Kbd>e</Kbd>
+        </Button>
+        {/* Denied: its key does nothing. */}
+        <Button size="sm" variant="danger" aria-keyshortcuts="Control+D" disabled onClick={onDelete}>
+          Delete
+        </Button>
+      </>
+    ),
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("button", { name: "Logs l" })).toHaveAttribute("aria-keyshortcuts", "l");
+    await userEvent.click(canvas.getByRole("tab", { name: "Overview" }));
+    await userEvent.keyboard("l");
+    await expect(canvas.getByRole("tabpanel", { name: "Logs" })).toHaveTextContent("The logs of the pod");
+    await userEvent.keyboard("{Control>}d{/Control}");
+    await expect(onDelete).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("e");
+    const editor = await canvas.findByRole("textbox", { name: "YAML of Pod open-webui-6c8d9b7f4-q7m2x" });
+    await expect(editor).not.toHaveAttribute("aria-readonly");
+    await userEvent.click(editor);
+    await userEvent.keyboard("l");
+    await expect(canvas.getByRole("tab", { name: "YAML" })).toHaveAttribute("aria-selected", "true");
+    await expect(editor).toHaveTextContent(/l/);
   },
 };

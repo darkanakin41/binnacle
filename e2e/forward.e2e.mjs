@@ -84,7 +84,7 @@ test("forwards a service from its detail and fetches through it", async () => {
   await palette(`${NAME} :service`);
   await driver.wait(until.elementLocated(By.xpath(`//*[@role="option" and @aria-selected="true" and contains(., "${NAME}")]`)), 30_000);
   await driver.actions().sendKeys(Key.ENTER).perform();
-  const forward = await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Service ${NAME}"]//button[.="Forward"]`)), 30_000);
+  const forward = await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Service ${NAME}"]//button[.="Port forward f"]`)), 30_000);
   await driver.wait(until.elementIsEnabled(forward), 10_000);
   await forward.click();
 

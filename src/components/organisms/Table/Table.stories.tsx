@@ -88,6 +88,24 @@ export const Focus: Story = {
   },
 };
 
+/** j and k move the row cursor like the arrows, g g goes to the first row and G to the last. */
+export const VimKeys: Story = {
+  play: async ({ canvas }) => {
+    await userEvent.tab();
+    await userEvent.keyboard("jj");
+    await expect(canvas.getByRole("row", { name: /paperless-ngx/ })).toHaveFocus();
+    await userEvent.keyboard("k");
+    await expect(canvas.getByRole("row", { name: /plex-transcode/ })).toHaveFocus();
+    await userEvent.keyboard("G");
+    await expect(canvas.getByRole("row", { name: /grafana/ })).toHaveFocus();
+    // One g does nothing; the second goes to the top.
+    await userEvent.keyboard("g");
+    await expect(canvas.getByRole("row", { name: /grafana/ })).toHaveFocus();
+    await userEvent.keyboard("g");
+    await expect(canvas.getByRole("row", { name: /open-webui/ })).toHaveFocus();
+  },
+};
+
 export const Loading: Story = {
   args: { loading: true },
   play: async ({ canvas }) => {
