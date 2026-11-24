@@ -497,7 +497,7 @@ export const Logs: Story = {
 export const Metrics: Story = {
   args: { metrics: <p>The live metrics of the pod</p> },
   play: async ({ canvas }) => {
-    await expect(canvas.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Metrics", "YAML", "Events"]);
+    await expect(canvas.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Metrics", "YAML", "Events 2"]);
     await userEvent.click(canvas.getByRole("tab", { name: "Metrics" }));
     await expect(canvas.getByRole("tabpanel", { name: "Metrics" })).toHaveTextContent("The live metrics of the pod");
   },
