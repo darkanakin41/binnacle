@@ -36,9 +36,10 @@ export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
   ],
   "list-toolbar": [{ keys: ["Esc"], label: "Clear filter" }],
   list: [
-    { keys: ["Up", "Down"], label: "Move" },
+    { keys: ["j", "k"], label: "Move" },
     { keys: ["Enter"], label: "Open" },
-    { keys: ["Alt", "1-9"], label: "Layout" },
+    { keys: ["/"], label: "Filter" },
+    { keys: ["Esc"], label: "Close detail, clear filter" },
   ],
   logs: [
     { keys: ["n", "N"], label: "Next match" },
@@ -47,6 +48,9 @@ export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
     { keys: ["w"], label: "Wrap" },
   ],
   detail: [
+    { keys: ["l"], label: "Logs" },
+    { keys: ["s"], label: "Shell" },
+    { keys: ["e"], label: "Edit YAML" },
     { keys: ["Left", "Right"], label: "On the tabs: switch view" },
     { keys: ["Ctrl", "F"], label: "In the YAML: search" },
     { keys: ["Esc"], label: "Back to the list" },
@@ -100,10 +104,23 @@ export const KEYMAP: ShortcutGroup[] = [
   {
     title: "Resource list",
     shortcuts: [
-      { keys: ["Up", "Down"], label: "Move the row cursor" },
-      { keys: ["Home", "End"], label: "First or last row" },
+      { keys: ["j", "k"], label: "Move the row cursor down, up; the arrows too" },
+      { keys: ["g", "g"], label: "First row; Home too" },
+      { keys: ["G"], label: "Last row; End too" },
+      { keys: ["/"], label: "Filter the list" },
       { keys: ["Enter"], label: "Open the detail of the row beside the list" },
-      { keys: ["Esc"], label: "In the filter: clear it" },
+      { keys: ["Space"], label: "Select the row and open its detail" },
+      { keys: ["Esc"], label: "In the filter: clear it. On the rows: close the detail and clear the filter" },
+    ],
+  },
+  {
+    title: "On a resource",
+    shortcuts: [
+      { keys: ["l"], label: "Logs" },
+      { keys: ["s"], label: "Shell" },
+      { keys: ["e"], label: "Edit YAML, review the diff, then apply" },
+      { keys: ["f"], label: "Port forward" },
+      { keys: ["Ctrl", "D"], label: "Delete (always asks; on production, type the resource name)" },
     ],
   },
   {
@@ -137,6 +154,10 @@ export const KEYMAP: ShortcutGroup[] = [
     title: "Tabs, panes and layouts",
     shortcuts: [
       { keys: ["Ctrl", "1-9"], label: "Go to a cluster tab" },
+      { keys: ["Ctrl", "\\"], label: "Split right" },
+      { keys: ["Ctrl", "-"], label: "Split down" },
+      { keys: ["Ctrl", "Shift", "Arrows"], label: "Move between panes" },
+      { keys: ["Ctrl", "Shift", "W"], label: "Close tab" },
       { keys: ["Alt", "1-9"], label: "Go to a layout" },
     ],
   },
@@ -144,3 +165,14 @@ export const KEYMAP: ShortcutGroup[] = [
 
 export const editable = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+
+/**
+ * The `aria-keyshortcuts` value of a key press, such as "l" or "Control+D", for the single keys and Ctrl keys a button
+ * offers; undefined while typing (an input, the YAML editor, the terminal) or with another modifier.
+ */
+export const shortcutOf = (event: Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey" | "target">) =>
+  event.altKey || event.metaKey || event.shiftKey || event.key.length !== 1 || editable(event.target)
+    ? undefined
+    : event.ctrlKey
+      ? `Control+${event.key.toUpperCase()}`
+      : event.key;

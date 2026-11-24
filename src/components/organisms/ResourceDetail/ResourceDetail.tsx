@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type KeyboardEvent, type ReactNode } from "react";
+import { shortcutOf } from "../../../keyboard/keys";
 import { provenanceRows, type ArgoApplication, type Provenance } from "../../../provenance";
 import type { SecretAccess } from "../../../secrets";
 import type { Health } from "../../../table";
@@ -43,6 +44,8 @@ export type Detail = {
 };
 
 export type LogStart = { container: string; previous: boolean };
+/** Shows a view of the detail from its header: the Logs tab, or the YAML tab in edit mode; absent when the detail has none. */
+export type DetailViews = { logs?: () => void; editYaml?: () => void };
 
 type Props = {
   kind: string;
@@ -52,8 +55,11 @@ type Props = {
   error?: string;
   /** Opens the detail of an object this one links to. */
   onOpen: (ref: Ref) => void;
-  /** The buttons of the actions the user may run on the object, such as the logs of a workload's pods. */
-  actions?: ReactNode;
+  /**
+   * The buttons of the actions the user may run on the object, such as the logs of a workload's pods. A button with
+   * `aria-keyshortcuts`, such as "l" or "Control+D", also runs with that key while the focus is in the detail.
+   */
+  actions?: ReactNode | ((views: DetailViews) => ReactNode);
   /** The panel of a Logs tab, for a pod or a workload; `start` names the container and run the Overview asked for. */
   logs?: (start?: LogStart) => ReactNode;
   /** The panel of a Metrics tab, for a node, a pod or an HPA. */
@@ -72,7 +78,33 @@ type Props = {
 export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs, metrics, relations, argoCd, edit, secret }: Props) {
   const [view, setView] = useState("overview");
   const [logStart, setLogStart] = useState<LogStart>();
+  // The version in edit: a new version of the object ends the edit.
+  const [editing, setEditing] = useState<string>();
   const object = detail?.object;
+  const version = object?.metadata.resourceVersion;
+  const showView = (next: string) => {
+    if (next === view) return;
+    setView(next);
+    setEditing(undefined);
+  };
+  const views: DetailViews = {
+    logs: logs && (() => showView("logs")),
+    editYaml:
+      edit &&
+      (() => {
+        setView("yaml");
+        setEditing(version);
+      }),
+  };
+
+  // A disabled or hidden action takes no key; a disabled one says why beside it.
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const shortcut = !event.defaultPrevented && shortcutOf(event.nativeEvent);
+    const button = shortcut && [...event.currentTarget.querySelectorAll<HTMLButtonElement>(".dactions button[aria-keyshortcuts]")].find((b) => b.getAttribute("aria-keyshortcuts") === shortcut);
+    if (!button) return;
+    event.preventDefault();
+    button.click();
+  };
   // The list's health shows when the object reports no status of its own, such as an HPA at its maximum, or when it
   // finds a problem the status misses, such as a Ready Certificate that is late to renew.
   const health = detail?.health.status;
@@ -83,7 +115,7 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
   const meta = [object?.metadata.namespace, object?.spec?.nodeName, object?.status?.podIP, created && `created ${age(created)} ago`];
 
   return (
-    <section className="detail" aria-label={`${kind} ${name}`} data-region="detail">
+    <section className="detail" aria-label={`${kind} ${name}`} data-region="detail" onKeyDown={onKeyDown}>
       <DetailHeader
         kind={kind}
         name={name}
@@ -91,7 +123,7 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
         status={summary?.status}
         reason={summary?.reason}
         meta={meta.filter((m): m is string => !!m)}
-        actions={actions}
+        actions={typeof actions === "function" ? actions(views) : actions}
         provenance={
           detail && (
             <ManagedBy
@@ -112,20 +144,22 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
           label={`${kind} ${name}`}
           refs={refs}
           view={view}
-          onView={setView}
+          onView={showView}
           onOpen={onOpen}
           logs={logs?.(logStart)}
           onLogs={
             logs &&
             ((container, previous) => {
               setLogStart({ container, previous });
-              setView("logs");
+              showView("logs");
             })
           }
           metrics={metrics}
           relations={relations}
           argoCd={argoCd}
           edit={edit}
+          editing={!!version && editing === version}
+          onEditing={(on) => setEditing(on ? version : undefined)}
           secret={secret}
         />
       )}
@@ -146,11 +180,13 @@ type ViewsProps = {
   relations?: ReactNode;
   argoCd?: Props["argoCd"];
   edit?: Edit;
+  editing: boolean;
+  onEditing: (editing: boolean) => void;
   secret?: SecretAccess;
 };
 
 /** The views of a loaded object, one tab each: a new view is one more entry. */
-function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metrics, relations, argoCd, edit, secret }: ViewsProps) {
+function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metrics, relations, argoCd, edit, editing, onEditing, secret }: ViewsProps) {
   const views = [
     { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} onLogs={onLogs} onEvents={() => onView("events")} secret={secret} /> },
     ...(metrics ? [{ value: "metrics", label: "Metrics", panel: metrics }] : []),
@@ -175,7 +211,7 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metric
       panel: (
         <Suspense>
           {/* A new version of the object ends an edit. */}
-          <YamlView key={detail.object.metadata.resourceVersion} object={detail.object} label={`YAML of ${label}`} edit={edit} />
+          <YamlView key={detail.object.metadata.resourceVersion} object={detail.object} label={`YAML of ${label}`} edit={edit} editing={editing} onEditing={onEditing} />
         </Suspense>
       ),
     },

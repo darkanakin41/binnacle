@@ -19,13 +19,18 @@ type Props = {
   label: string;
   /** Lets the user edit the object; absent, the YAML stays read-only. */
   edit?: Edit;
+  /** Controls the edit mode from outside, such as the Edit YAML action of the detail header. */
+  editing?: boolean;
+  onEditing?: (editing: boolean) => void;
 };
 
 /** The object as read-only YAML: highlighted, with folding, search (Ctrl F) and copy, and Edit when `edit` is given. */
-export function YamlView({ object, label, edit }: Props) {
+export function YamlView({ object, label, edit, ...controlled }: Props) {
   // No line width: long values such as annotations stay on one line, as kubectl prints them.
   const text = useMemo(() => stringify(object, { lineWidth: 0 }), [object]);
-  const [editing, setEditing] = useState(false);
+  const [own, setOwn] = useState(false);
+  const editing = controlled.editing ?? own;
+  const setEditing = controlled.onEditing ?? setOwn;
   return editing && edit ? (
     <YamlEdit text={text} label={label} edit={edit} onClose={() => setEditing(false)} />
   ) : (

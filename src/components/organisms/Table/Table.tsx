@@ -45,12 +45,14 @@ const SKELETON_ROWS = 5;
 /** The height of a row; a virtual table sets `--row` to it, so the spacers match the rows. */
 export const ROW_HEIGHT = 28;
 
-// Arrow keys move a row cursor and Enter or Space selects, as in the prototypes' keyboard model.
+// Arrow keys, j, k, g g and G move a row cursor and Enter or Space selects, as in the prototypes' keyboard model.
 export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, loading, error, empty, sort, onSort, expanded, offset = 0, total }: Props<T>) {
   const body = useRef<HTMLTableSectionElement>(null);
   const [cursor, setCursor] = useState(0);
   // A row the keyboard moved to before its window arrived; it takes the focus once rendered.
   const pending = useRef<number>(undefined);
+  // The first g of g g.
+  const g = useRef(false);
   const count = total ?? rows.length;
   const rowAt = (index: number) => body.current?.querySelector<HTMLElement>(`tr[aria-rowindex="${index + 2}"]`);
 
@@ -64,7 +66,12 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
   });
 
   function onKeyDown(e: KeyboardEvent<HTMLTableRowElement>, at: number, key: string) {
-    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: count - 1 }[e.key];
+    const letter = !e.ctrlKey && !e.altKey && !e.metaKey;
+    const top = letter && e.key === "g" && g.current;
+    g.current = letter && e.key === "g" && !top;
+    const keys: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: count - 1 };
+    if (letter) Object.assign(keys, { j: at + 1, k: at - 1, G: count - 1 });
+    const next = top ? 0 : keys[e.key];
     if (next !== undefined) {
       e.preventDefault();
       const to = Math.max(0, Math.min(count - 1, next));

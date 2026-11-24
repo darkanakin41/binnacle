@@ -50,7 +50,7 @@ export default function App() {
   const [keys, setKeys] = useState(false);
   const [palette, setPalette] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState<string>();
-  const [show, setShow] = useState<{ view: string; title?: string; beside?: boolean }>();
+  const [show, setShow] = useState<{ view: string; title?: string; beside?: boolean } | { closeBeside: true }>();
   const region = useFocusRegions();
   // The contexts whose list watch is down, which makes them read-only.
   // shortcut: only an open kind list detects an outage, and the last list to report wins; track it per context in Rust if an object view alone must turn read-only.
@@ -302,6 +302,7 @@ export default function App() {
                           label={title}
                           namespace={namespaceOf(connected)}
                           onOpen={(resource) => openResource(resource, true)}
+                          onClose={() => setShow({ closeBeside: true })}
                           onOutage={reportOutage}
                           onSearch={(query) => {
                             setPaletteQuery(query);

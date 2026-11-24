@@ -20,6 +20,8 @@ type Props = {
   /** The namespace of the context bar for a namespaced kind; undefined for all. */
   namespace?: string;
   onOpen: (resource: Resource) => void;
+  /** Closes the detail `onOpen` opened. */
+  onClose: () => void;
   /** Tells whether the watch of the list is down, and that it no longer is when the list closes. */
   onOutage: (context: string, outage?: Outage) => void;
   /** Opens the palette on this query, which searches every cluster. */
@@ -30,7 +32,7 @@ type Props = {
  * The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust; for a kind
  * the sidebar locks, why the user may not list it. While its watch is down, it keeps the rows and says why.
  */
-export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onOutage, onSearch }: Props) {
+export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onSearch }: Props) {
   const slash = id.lastIndexOf("/");
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
@@ -163,6 +165,10 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
       grouped={pods ? grouping !== undefined : undefined}
       onGrouped={pods ? (grouped) => setGrouping(grouped ? { expanded: [] } : undefined) : undefined}
       selectedKey={selected}
+      onClose={() => {
+        setSelected(undefined);
+        onClose();
+      }}
       onSelect={(key) => {
         const entry = shown.rows.find((entry) => entryKey(entry) === key);
         if (!entry) return;

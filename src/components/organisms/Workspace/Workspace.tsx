@@ -12,6 +12,7 @@ import {
 import "dockview-react/dist/styles/dockview.css";
 import { LayoutPicker, type NamedLayout } from "../../molecules/LayoutPicker/LayoutPicker";
 import { ErrorBoundary } from "../../molecules/ErrorBoundary/ErrorBoundary";
+import { editable } from "../../../keyboard/keys";
 import "./Workspace.css";
 
 export type View = { title: string; content: ReactNode };
@@ -29,8 +30,9 @@ type Props = {
   /**
    * Shows the tab of this view, and opens one if none is open, titled `title` or after `views`. A new object asks again.
    * `beside` opens it in a pane right of the active one, in place of the view the last `beside` request opened.
+   * `closeBeside` closes the view the last `beside` request opened.
    */
-  show?: { view: string; title?: string; beside?: boolean };
+  show?: { view: string; title?: string; beside?: boolean } | { closeBeside: true };
   /** Renders the views that are not in `views`, such as the ones `show` opens, with the title they opened with. */
   render?: (view: string, title: string) => ReactNode;
   /** Where the layout picker goes, such as the context bar; above the panes when absent. */
@@ -87,17 +89,48 @@ function Tab({ api }: IDockviewPanelHeaderProps) {
   );
 }
 
-function SplitRight({ containerApi, activePanel, group }: IDockviewHeaderActionsProps) {
+/** Opens a copy of the active view of `group` in a new pane on its right or below it. */
+function split(api: DockviewApi, group: DockviewApi["activeGroup"], views: Record<string, View>, direction: "right" | "below") {
+  const panel = group?.activePanel;
+  if (!panel) return;
+  const { view, title } = panel.params as ViewParams;
+  openView(api, view, title ?? views[view]?.title ?? view, { referenceGroup: group, direction });
+}
+
+const ARROWS: Record<string, (from: DOMRect, to: DOMRect) => number | undefined> = {
+  ArrowRight: (from, to) => (to.left >= from.right - 1 ? to.left - from.right : undefined),
+  ArrowLeft: (from, to) => (to.right <= from.left + 1 ? from.left - to.right : undefined),
+  ArrowDown: (from, to) => (to.top >= from.bottom - 1 ? to.top - from.bottom : undefined),
+  ArrowUp: (from, to) => (to.bottom <= from.top + 1 ? from.top - to.bottom : undefined),
+};
+
+/** Activates the nearest pane in the direction of `arrow` and moves the focus into it. */
+function movePane(api: DockviewApi, arrow: string) {
+  const from = api.activeGroup?.element.getBoundingClientRect();
+  if (!from) return;
+  const distance = ARROWS[arrow];
+  const next = api.groups
+    .map((group) => ({ group, gap: distance(from, group.element.getBoundingClientRect()) }))
+    .filter((candidate): candidate is { group: (typeof api.groups)[number]; gap: number } => candidate.gap !== undefined)
+    .sort((a, b) => a.gap - b.gap)[0]?.group;
+  if (!next) return;
+  next.activePanel?.api.setActive();
+  // The row cursor or the selected tab of the pane, else its first control.
+  const content = next.element.querySelector(".dv-content-container");
+  content?.querySelector<HTMLElement>('[tabindex="0"], button, input')?.focus();
+}
+
+function SplitRight({ containerApi, group }: IDockviewHeaderActionsProps) {
   const { views } = useContext(ViewsContext);
-  if (!activePanel) return null;
-  const { view, title } = activePanel.params as ViewParams;
+  if (!group.activePanel) return null;
   return (
     <button
       type="button"
       className="ws-action"
       aria-label="Split right"
-      title="Split right"
-      onClick={() => openView(containerApi, view, title ?? views[view]?.title ?? view, { referenceGroup: group, direction: "right" })}
+      title="Split right (Ctrl \)"
+      aria-keyshortcuts="Control+\"
+      onClick={() => split(containerApi, group, views, "right")}
     >
       <svg className="ico sm" viewBox="0 0 16 16" aria-hidden="true">
         <rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
@@ -160,6 +193,11 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
   useEffect(() => {
     if (!api || !show || shown.has(show)) return;
     shown.add(show);
+    if ("closeBeside" in show) {
+      if (beside.current) api.getPanel(beside.current)?.api.close();
+      beside.current = undefined;
+      return;
+    }
     // A view asked for beside the active pane is not shown in it, where it would cover what the user selected it in.
     const open = api.panels.find(
       (panel) => (panel.params as ViewParams | undefined)?.view === show.view && !(show.beside && panel.group === api.activeGroup),
@@ -178,9 +216,19 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const digit = /^Digit([1-9])$/.exec(e.code);
-      if (!e.altKey || e.ctrlKey || e.metaKey || !digit) return;
+      if (e.altKey && !e.ctrlKey && !e.metaKey && digit) {
+        e.preventDefault();
+        select(Number(digit[1]) - 1);
+        return;
+      }
+      // Alt is not checked: on some layouts \ needs AltGr.
+      if (!api || !e.ctrlKey || e.metaKey) return;
+      if (!e.shiftKey && (e.key === "\\" || e.key === "-")) split(api, api.activeGroup, live.current.views, e.key === "-" ? "below" : "right");
+      else if (e.shiftKey && e.key.toLowerCase() === "w") api.activePanel?.api.close();
+      // Ctrl Shift arrows select words while typing.
+      else if (e.shiftKey && ARROWS[e.key] && !editable(e.target)) movePane(api, e.key);
+      else return;
       e.preventDefault();
-      select(Number(digit[1]) - 1);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

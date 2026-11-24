@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { editable } from "../../../keyboard/keys";
 import { entryKey, type Entry, type Column as ServerColumn, type Filter, type Sort } from "../../../table";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
@@ -54,6 +55,8 @@ type Props = {
   onSelect: (key: string) => void;
   /** The Managed by kinds of all the rows, "" for none, which the Managed by filter offers. */
   managers?: string[];
+  /** Esc on the rows: closes the detail of the selected row. */
+  onClose?: () => void;
   /** The rows the list shows next: the visible ones plus overscan. */
   onRange: (offset: number, limit: number) => void;
 };
@@ -65,7 +68,7 @@ const STEP = 10;
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
   const { label, columns, rows, offset, total, count, hidden = 0, loading, error, notice, sort, onSort, filter, onFilter, warningFilter, labelError } = props;
-  const { grouped, onGrouped, hideToggle, selectedKey, onSelect, managers = [], metrics, kind, cluster, namespace, all = 0, onSearch } = props;
+  const { grouped, onGrouped, hideToggle, selectedKey, onSelect, managers = [], metrics, kind, cluster, namespace, all = 0, onSearch, onClose } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const onRange = useRef(props.onRange);
   onRange.current = props.onRange;
@@ -140,7 +143,20 @@ export function ResourceList(props: Props) {
   );
 
   return (
-    <section className={grouped ? "rlist grouped" : "rlist"} aria-label={label}>
+    <section
+      className={grouped ? "rlist grouped" : "rlist"}
+      aria-label={label}
+      onKeyDown={(e) => {
+        if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || editable(e.target)) return;
+        if (e.key === "/") {
+          e.preventDefault();
+          e.currentTarget.querySelector<HTMLInputElement>(".rlist-text")?.focus();
+        } else if (e.key === "Escape") {
+          onClose?.();
+          if (narrowed) clear();
+        }
+      }}
+    >
       <div className="rlist-bar" data-region="list-toolbar">
         <Input
           type="search"

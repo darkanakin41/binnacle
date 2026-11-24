@@ -8,6 +8,7 @@ import { actionCheck, externalSecretOf, objectActions, type ObjectAction } from 
 import { Button } from "./components/atoms/Button/Button";
 import { TAGS } from "./components/atoms/EnvTag/EnvTag";
 import { Input } from "./components/atoms/Input/Input";
+import { Kbd } from "./components/atoms/Kbd/Kbd";
 import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
 import { EditGuard } from "./components/molecules/EditGuard/EditGuard";
@@ -153,6 +154,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
 
   const readOnly = settings?.safety?.readOnly;
   const editDenied = useDenial(readOnly ? undefined : "update", resource);
+  const editReasonId = useId();
   // A shell can change anything, so read-only mode has none; Rust refuses it too.
   const pod = !readOnly && group === "" && kind === "Pod";
   const shellDenied = useDenial(pod ? "create" : undefined, resource, "exec");
@@ -295,8 +297,8 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
         }
         edit={edit}
         secret={secret}
-        actions={
-          (done || logs || shell || forwardKind || actions.length > 0) && (
+        actions={(views) =>
+          (done || logs || views.logs || shell || views.editYaml || forwardKind || actions.length > 0) && (
             <>
               {done && (
                 <span role="status">
@@ -304,20 +306,27 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
                   {done.action === "scale" && ` to ${done.replicas}`}
                 </span>
               )}
-              {logs && done?.action !== "delete" && (
-                <Button size="sm" onClick={() => onLogs(logs)}>
-                  Logs
+              {(logs || views.logs) && done?.action !== "delete" && (
+                // A workload's logs open in a tab beside the detail; a pod's in the Logs tab of the detail.
+                <Button size="sm" aria-keyshortcuts="l" onClick={logs ? () => onLogs(logs) : views.logs}>
+                  Logs <Kbd>l</Kbd>
                 </Button>
               )}
               {shell && done?.action !== "delete" && (
-                <Button size="sm" onClick={() => onShell(shell)} disabled={!!shellDenied} aria-describedby={shellDenied ? shellReasonId : undefined}>
-                  Shell
+                <Button size="sm" aria-keyshortcuts="s" onClick={() => onShell(shell)} disabled={!!shellDenied} aria-describedby={shellDenied ? shellReasonId : undefined}>
+                  Shell <Kbd>s</Kbd>
                 </Button>
               )}
               {shell && done?.action !== "delete" && shellDenied && <AccessDenied denial={shellDenied} reasonId={shellReasonId} />}
+              {views.editYaml && editDenied !== undefined && done?.action !== "delete" && (
+                <Button size="sm" aria-keyshortcuts="e" onClick={views.editYaml} disabled={!!editDenied} aria-describedby={editDenied ? editReasonId : undefined}>
+                  Edit YAML <Kbd>e</Kbd>
+                </Button>
+              )}
+              {views.editYaml && done?.action !== "delete" && editDenied && <AccessDenied denial={editDenied} reasonId={editReasonId} />}
               {forwardKind && object && forwardDenied !== undefined && done?.action !== "delete" && (
-                <Button size="sm" onClick={openForward} disabled={!!forwardDenied} aria-describedby={forwardDenied ? forwardReasonId : undefined}>
-                  Forward
+                <Button size="sm" aria-keyshortcuts="f" onClick={openForward} disabled={!!forwardDenied} aria-describedby={forwardDenied ? forwardReasonId : undefined}>
+                  Port forward <Kbd>f</Kbd>
                 </Button>
               )}
               {forwardKind && done?.action !== "delete" && forwardDenied && <AccessDenied denial={forwardDenied} reasonId={forwardReasonId} />}
@@ -329,6 +338,8 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
                       key={action}
                       size="sm"
                       variant={action === "delete" || action === "drain" ? "danger" : undefined}
+                      aria-keyshortcuts={action === "delete" ? "Control+D" : undefined}
+                      title={action === "delete" ? `Delete ${what} (Ctrl D)` : undefined}
                       onClick={() => setRunning({ action, replicas: object?.spec?.replicas ?? 1 })}
                       disabled={!!denied}
                       aria-describedby={denied ? `${reasonId}-${action}` : undefined}
