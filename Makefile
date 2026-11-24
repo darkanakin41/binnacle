@@ -119,9 +119,10 @@ e2e: dev-image cluster eso cert-manager argo-cd promql ## Run the end-to-end tes
 
 # A view left open for MINUTES on the built app, with the memory of the web process and of the app printed every 30 s
 # (#94). VIEW is logs, pods, overview, metrics, shell or idle. For pods, a deployment scales between 1 and 8 replicas
-# meanwhile. Not part of `make ci`.
+# meanwhile. DEV=1 serves the frontend from the Vite dev server, as `make dev` does. Not part of `make ci`.
 VIEW ?= logs
 MINUTES ?= 20
+SOAK_BUILD = $(if $(DEV),($(PNPM) dev >/dev/null 2>&1 &) && cargo build -p binnacle --locked,$(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol)
 soak: dev-image cluster ## Leave one VIEW of the app open for MINUTES on the k3d cluster and print its memory over time
 	@mkdir -p node_modules $(dir $(E2E_KUBECONFIG))
 	(umask 077 && k3d kubeconfig get $(CLUSTER) \
@@ -136,7 +137,7 @@ soak: dev-image cluster ## Leave one VIEW of the app open for MINUTES on the k3d
 	fi; \
 	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig -e BINNACLE_APP=/cargo-target/debug/binnacle \
 		-e VIEW=$(VIEW) -e MINUTES=$(MINUTES) e2e \
-		sh -c '$(INSTALL) && $(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol \
+		sh -c '$(INSTALL) && $(SOAK_BUILD) \
 		&& echo "e2e:x:$$(id -u):$$(id -g)::/tmp:/bin/sh" >> /etc/passwd && xvfb-run -a dbus-run-session -- sh -ec "printf e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null; node e2e/soak.mjs"'; \
 	status=$$?; [ -z "$$churn" ] || kill $$churn; docker exec k3d-$(CLUSTER)-server-0 kubectl scale deploy/e2e-scale-me --replicas=1 >/dev/null; exit $$status
 
