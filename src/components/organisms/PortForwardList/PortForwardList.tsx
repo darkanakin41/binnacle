@@ -63,7 +63,7 @@ export function PortForwardList({ forwards, error, settings, title, now = Date.n
         );
       },
     },
-    { key: "local", header: "Local address", width: 140, name: true, render: (forward) => `127.0.0.1:${forward.localPort}` },
+    { key: "local", header: "Local address", width: 140, name: true, render: (forward) => `localhost:${forward.localPort}` },
     { key: "target", header: "Target", width: 210, name: true, render: (forward) => `${forward.kind === "Service" ? "svc" : "pod"}/${forward.name}:${forward.port}` },
     { key: "namespace", header: "Namespace", width: 110, render: (forward) => forward.namespace },
     { key: "cluster", header: "Cluster", width: 120, render: (forward) => displayName(forward.context, settings[forward.context]) },

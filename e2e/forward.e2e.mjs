@@ -101,7 +101,7 @@ test("forwards a service from its detail and fetches through it", async () => {
   await dialog.findElement(By.xpath('.//button[.="Start forward"]')).click();
 
   await driver.wait(
-    async () => (await rows()).some((cells) => cells[0] === "Active" && cells[1] === `127.0.0.1:${port}` && cells[2] === `svc/${NAME}:80`),
+    async () => (await rows()).some((cells) => cells[0] === "Active" && cells[1] === `localhost:${port}` && cells[2] === `svc/${NAME}:80`),
     10_000,
     "the forward is listed",
   );
@@ -128,11 +128,11 @@ test("closes the forward when the app quits, restores it on launch and closes it
   await palette("> show port forwards");
   await driver.actions().sendKeys(Key.ENTER).perform();
   const stop = await driver.wait(
-    until.elementLocated(By.xpath(`//section[@aria-label="Port forwards"]//tr[td[.="127.0.0.1:${port}"]]//button[.="Stop"]`)),
+    until.elementLocated(By.xpath(`//section[@aria-label="Port forwards"]//tr[td[.="localhost:${port}"]]//button[.="Stop"]`)),
     10_000,
   );
   await stop.click();
-  await driver.wait(async () => (await rows()).every((cells) => cells[1] !== `127.0.0.1:${port}`), 10_000, "the forward is gone");
+  await driver.wait(async () => (await rows()).every((cells) => cells[1] !== `localhost:${port}`), 10_000, "the forward is gone");
   await closed(port, "stopping closes the forward");
   // Stopped, it no longer starts on launch.
   await driver.wait(async () => ((await invoke("load_cluster_settings"))[context].forwards ?? []).length === 0, 10_000, "the forward is no longer saved");
@@ -142,7 +142,7 @@ test("lists several forwards, saves one from its toggle, shows them in the clust
   const start = () => invoke("start_forward", { context, forward: { namespace: "default", kind: "Service", name: NAME, port: 80, localPort: 0 } });
   const [first, second] = [await start(), await start()];
   assert.ok(first.localPort && second.localPort, `started: ${JSON.stringify([first, second])}`);
-  const row = (localPort, list = '//section[@aria-label="Port forwards"]') => `${list}//tr[td[.="127.0.0.1:${localPort}"]]`;
+  const row = (localPort, list = '//section[@aria-label="Port forwards"]') => `${list}//tr[td[.="localhost:${localPort}"]]`;
 
   await resetLayout();
   await palette("> show port forwards");

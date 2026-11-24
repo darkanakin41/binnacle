@@ -186,7 +186,7 @@ export const PortForwards: Story = {
   },
   play: async ({ canvas }) => {
     const section = canvas.getByRole("region", { name: "Port forwards" });
-    await expect(within(section).getByRole("row", { name: /127\.0\.0\.1:3000/ })).toBeVisible();
+    await expect(within(section).getByRole("row", { name: /localhost:3000/ })).toBeVisible();
     await expect(within(section).getByRole("switch", { name: "Restore on launch" })).not.toBeChecked();
   },
 };

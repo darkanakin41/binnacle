@@ -38,12 +38,12 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {
   play: async ({ canvas, args }) => {
     await expect(canvas.getByRole("heading", { name: "Port forwards 3 running, 1 failed in homelab" })).toBeVisible();
-    const grafana = canvas.getByRole("row", { name: /127\.0\.0\.1:3000/ });
+    const grafana = canvas.getByRole("row", { name: /localhost:3000/ });
     await expect(within(grafana).getByRole("link", { name: "Open" })).toHaveAttribute("href", "http://localhost:3000");
     await expect(within(grafana).getByText("2h")).toBeVisible();
     await expect(within(grafana).getByRole("switch", { name: "Restore on launch" })).toBeChecked();
     // A failed forward has no port to open.
-    const failed = canvas.getByRole("row", { name: /127\.0\.0\.1:9090/ });
+    const failed = canvas.getByRole("row", { name: /localhost:9090/ });
     await expect(within(failed).queryByRole("link", { name: "Open" })).toBeNull();
     await expect(within(failed).getByText("Failed")).toBeVisible();
 
@@ -58,7 +58,7 @@ export const NewWithN: Story = {
   play: async ({ canvas, args }) => {
     await expect(canvas.getByRole("button", { name: "New port forward n" })).toHaveAttribute("aria-keyshortcuts", "n");
     // The row cursor keeps the focus in the list, where n starts a new forward.
-    await userEvent.click(canvas.getByRole("row", { name: /127\.0\.0\.1:8080/ }));
+    await userEvent.click(canvas.getByRole("row", { name: /localhost:8080/ }));
     await userEvent.keyboard("n");
     await expect(args.onNew).toHaveBeenCalledOnce();
   },
