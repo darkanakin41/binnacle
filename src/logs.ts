@@ -3,17 +3,20 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 import type { Status } from "./theme/status";
 
-/** `stream` indexes the streams of the window; `time` is RFC 3339 in UTC with 9 fraction digits. */
-export type LogLine = { stream: number; time: string; text: string };
+/** `stream` indexes the streams of the window; `time` is RFC 3339 in UTC with 9 fraction digits; `rows` is more than 1 when the line wraps. */
+export type LogLine = { stream: number; time: string; text: string; rows: number };
 
 /** `error` is why the last request failed, and the stream retries; `ended` means it read the end of the log. */
 export type StreamState = { pod: string; error?: string; ended: boolean };
 
 /**
- * `lines` from `offset` of the `total` that contain the search, the widest `width` columns wide. Updates of a view that
- * does not follow leave the lines out.
+ * `lines` from `offset` of the `total` that contain the search, the widest `width` columns wide. The lines take `rows`
+ * rows, and the first shown starts at `row`. Updates of a view that does not follow leave the lines out.
  */
-export type LogWindow = { total: number; width: number; offset?: number; lines?: LogLine[]; streams: StreamState[] };
+export type LogWindow = { total: number; rows: number; width: number; offset?: number; row?: number; lines?: LogLine[]; streams: StreamState[] };
+
+/** `cols` is the columns a wrapped line fills before the next row, 0 when lines do not wrap. */
+export type LogQuery = { search: string; cols: number };
 
 export type LogPod = { name: string; created: string; node: string; status: Status; problem: boolean };
 
@@ -34,9 +37,9 @@ export function openLogs(context: string, namespace: string, pods: string[], opt
   return invoke("open_logs", { context, namespace, pods, options, updates });
 }
 
-/** An `offset` of null asks for the last `limit` lines, and keeps sending them as lines arrive. */
-export function logWindow(view: number, offset: number | null, limit: number, search: string): Promise<LogWindow> {
-  return invoke("log_window", { view, offset, limit, search });
+/** `limit` lines from the one that holds `row`; a `row` of null asks for the last ones, and keeps sending them as lines arrive. */
+export function logWindow(view: number, row: number | null, limit: number, query: LogQuery): Promise<LogWindow> {
+  return invoke("log_window", { view, row, limit, query });
 }
 
 /** Asks where to save the lines that contain `search`; false when the user cancels. */

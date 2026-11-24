@@ -112,6 +112,16 @@ pub struct LogOptions {
     pub max_streams: Option<usize>,
 }
 
+/// Which lines a view shows, and how.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogQuery {
+    /// Only the lines that contain it, ignoring ASCII case.
+    pub search: String,
+    /// The columns a wrapped line fills before the next row; 0 when lines do not wrap.
+    pub cols: usize,
+}
+
 /// One line of a stream.
 #[derive(Debug, Clone, PartialEq)]
 struct Line {
@@ -147,6 +157,8 @@ pub struct LogLine<'a> {
     pub stream: usize,
     pub time: &'a str,
     pub text: &'a str,
+    /// The rows the line takes, more than one when it wraps.
+    pub rows: usize,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -159,10 +171,13 @@ pub struct StreamState<'a> {
     pub ended: bool,
 }
 
-/// The lines that contain the search, from `offset`, at most `limit` of them, of the `total` that do.
+/// The lines that contain the search, from `offset`, at most `limit` of them, of the `total` that do. The lines take
+/// `rows` rows in all, and the first one starts at `row`.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct LogWindow<'a> {
     pub total: usize,
+    pub rows: usize,
+    pub row: usize,
     /// The columns of the widest line that contains the search, so the view scrolls sideways to the end of any line.
     pub width: usize,
     pub offset: usize,
@@ -244,21 +259,38 @@ impl LogStore {
         lines
     }
 
-    /// The window from `offset`, or the last `limit` lines when `offset` is None.
-    pub fn window(&self, offset: Option<usize>, limit: usize, search: &str) -> LogWindow<'_> {
-        let lines = self.matching(search);
+    /// The window from the line that holds `row`, or the last `limit` lines when `row` is None.
+    pub fn window(&self, row: Option<usize>, limit: usize, query: &LogQuery) -> LogWindow<'_> {
+        let lines = self.matching(&query.search);
         let total = lines.len();
-        let offset = offset.unwrap_or(total.saturating_sub(limit)).min(total);
+        let rows_of = |(_, line): &(usize, &Line)| rows(line.width, query.cols);
+        let offset = match row {
+            None => total.saturating_sub(limit),
+            Some(row) => {
+                let mut end = 0;
+                lines
+                    .iter()
+                    .position(|line| {
+                        end += rows_of(line);
+                        end > row
+                    })
+                    .unwrap_or(total)
+            }
+        };
+        let shown = &lines[offset..(offset + limit).min(total)];
         LogWindow {
             total,
+            rows: lines.iter().map(rows_of).sum(),
+            row: lines[..offset].iter().map(rows_of).sum(),
             width: lines.iter().map(|(_, line)| line.width).max().unwrap_or(0),
             offset,
-            lines: lines[offset..(offset + limit).min(total)]
+            lines: shown
                 .iter()
-                .map(|(stream, line)| LogLine {
-                    stream: *stream,
-                    time: &line.time,
-                    text: &line.text,
+                .map(|line| LogLine {
+                    stream: line.0,
+                    time: &line.1.time,
+                    text: &line.1.text,
+                    rows: rows_of(line),
                 })
                 .collect(),
             streams: self.states(),
@@ -295,6 +327,14 @@ impl LogStore {
 /// read such logs.
 fn columns(text: &str) -> usize {
     text.chars().map(|c| if c == '\t' { 8 } else { 1 }).sum()
+}
+
+/// The rows a line `width` columns wide takes when lines wrap at `cols` columns, or 1 when `cols` is 0.
+fn rows(width: usize, cols: usize) -> usize {
+    match cols {
+        0 => 1,
+        cols => width.div_ceil(cols).max(1),
+    }
 }
 
 /// RFC 3339 with the fraction padded to 9 digits; the runtime trims trailing zeros, which breaks sorting as text.
@@ -434,6 +474,13 @@ async fn follow(
 mod tests {
     use super::*;
 
+    fn query(search: &str) -> LogQuery {
+        LogQuery {
+            search: search.into(),
+            ..LogQuery::default()
+        }
+    }
+
     fn pod(name: &str, created: &str, problem: bool) -> LogPod {
         LogPod {
             name: name.into(),
@@ -467,7 +514,7 @@ mod tests {
         // The runtime trims trailing zeros: .25 is after .125.
         store.push(1, "2026-01-01T00:00:04.125Z only b");
 
-        let window = store.window(None, 10, "");
+        let window = store.window(None, 10, &query(""));
         let texts: Vec<_> = window
             .lines
             .iter()
@@ -477,9 +524,9 @@ mod tests {
         assert_eq!(window.lines[1].time, "2026-01-01T00:00:04.125000000Z");
         assert_eq!(window.width, "second a".len());
 
-        let found = store.window(Some(0), 1, "THIRD");
+        let found = store.window(Some(0), 1, &query("THIRD"));
         assert_eq!((found.total, found.lines[0].text), (1, "third a"));
-        assert_eq!(store.window(None, 2, "").offset, 1);
+        assert_eq!(store.window(None, 2, &query("")).offset, 1);
         assert_eq!(
             store.text("only"),
             "b 2026-01-01T00:00:04.125000000Z only b\n"
@@ -490,6 +537,43 @@ mod tests {
     fn cuts_long_lines_on_a_character_boundary() {
         let mut store = LogStore::new(&["a".into()], 1);
         store.push(0, &format!("2026-01-01T00:00:00Z {}", "é".repeat(MAX_LINE)));
-        assert_eq!(store.window(None, 1, "").lines[0].text.len(), MAX_LINE);
+        assert_eq!(
+            store.window(None, 1, &query("")).lines[0].text.len(),
+            MAX_LINE
+        );
+    }
+
+    #[test]
+    fn wraps_lines_into_rows_and_finds_the_line_of_a_row() {
+        let mut store = LogStore::new(&["a".into()], 10);
+        store.push(0, "2026-01-01T00:00:01Z aaaaaaaaaa");
+        store.push(0, "2026-01-01T00:00:02Z bb");
+        // A tab takes up to 8 columns.
+        store.push(0, "2026-01-01T00:00:03Z c\td");
+        let wrapped = LogQuery {
+            cols: 4,
+            ..LogQuery::default()
+        };
+        let at = |row| {
+            let window = store.window(row, 10, &wrapped);
+            (window.offset, window.row, window.rows)
+        };
+        assert_eq!(at(Some(0)), (0, 0, 7));
+        assert_eq!(at(Some(2)), (0, 0, 7));
+        assert_eq!(at(Some(3)), (1, 3, 7));
+        assert_eq!(at(Some(4)), (2, 4, 7));
+        assert_eq!(at(Some(100)), (3, 7, 7));
+        let rows: Vec<_> = store
+            .window(Some(0), 10, &wrapped)
+            .lines
+            .iter()
+            .map(|line| line.rows)
+            .collect();
+        assert_eq!(rows, [3, 1, 3]);
+        let last = store.window(None, 1, &wrapped);
+        assert_eq!((last.offset, last.row), (2, 4));
+
+        let unwrapped = store.window(Some(1), 10, &query(""));
+        assert_eq!((unwrapped.offset, unwrapped.row, unwrapped.rows), (1, 1, 3));
     }
 }

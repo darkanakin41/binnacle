@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use binnacle_kube::logs::{LogOptions, LogPod, LogStreams, Order};
+use binnacle_kube::logs::{LogOptions, LogPod, LogQuery, LogStreams, Order};
 use binnacle_kube::{ConnectError, WatchManager};
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
 use tauri::{AppHandle, Manager, State};
@@ -13,12 +13,12 @@ use tauri_plugin_dialog::DialogExt;
 
 const BATCH: Duration = Duration::from_millis(100);
 
-/// The window a view shows: from `offset`, or the last lines while it follows.
+/// The window a view shows: from `row`, or the last lines while it follows.
 #[derive(Default)]
 struct Query {
-    offset: Option<usize>,
+    row: Option<usize>,
     limit: usize,
-    search: String,
+    query: LogQuery,
 }
 
 struct View {
@@ -44,18 +44,15 @@ impl LogViews {
                 continue;
             }
             view.flushed_rev = store.rev();
-            let Query {
-                offset,
-                limit,
-                search,
-            } = &view.query;
-            let json = match offset {
-                None => serde_json::to_string(&store.window(None, *limit, search)),
+            let Query { row, limit, query } = &view.query;
+            let json = match row {
+                None => serde_json::to_string(&store.window(None, *limit, query)),
                 // A view the user scrolled keeps its lines; it learns how many there are now.
                 Some(_) => {
-                    let window = store.window(Some(0), 0, search);
+                    let window = store.window(Some(0), 0, query);
                     serde_json::to_string(&serde_json::json!({
                         "total": window.total,
+                        "rows": window.rows,
                         "width": window.width,
                         "streams": window.streams,
                     }))
@@ -116,28 +113,24 @@ pub async fn open_logs(
     Ok(id)
 }
 
-/// The lines that contain `search`, from `offset`, or the last ones when `offset` is null, which makes the view
+/// The lines `query` picks, from the one that holds `row`, or the last ones when `row` is null, which makes the view
 /// follow: later updates send the last lines again.
 #[tauri::command]
 pub fn log_window(
     views: State<LogViews>,
     view: u32,
-    offset: Option<usize>,
+    row: Option<usize>,
     limit: usize,
-    search: String,
+    query: LogQuery,
 ) -> Result<Response, String> {
     let mut views = views.views.lock().unwrap();
     let view = views.get_mut(&view).ok_or("no such log view")?;
     let store = view.streams.store.lock().unwrap();
     view.flushed_rev = store.rev();
     let json =
-        serde_json::to_string(&store.window(offset, limit, &search)).map_err(|e| e.to_string())?;
+        serde_json::to_string(&store.window(row, limit, &query)).map_err(|e| e.to_string())?;
     drop(store);
-    view.query = Query {
-        offset,
-        limit,
-        search,
-    };
+    view.query = Query { row, limit, query };
     Ok(Response::new(json))
 }
 

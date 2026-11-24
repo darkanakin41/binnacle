@@ -2,15 +2,18 @@ import { useEffect, useLayoutEffect, useRef, type CSSProperties, type KeyboardEv
 import type { LogLine, StreamState } from "../../../logs";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
+import { editable } from "../../../keyboard/keys";
 import "./LogView.css";
 
 type Props = {
   /** What the logs are of, such as `pod/web-1` or `deploy/web`. */
   label: string;
   streams: StreamState[];
-  /** The lines from `offset` of the `total` that contain the search. */
+  /** The lines from `offset` of the `total` that contain the search; the first starts at `row` of `rows`. */
   lines: LogLine[];
   offset: number;
+  row: number;
+  rows: number;
   total: number;
   /** The columns of the widest of the `total` lines. */
   width: number;
@@ -21,6 +24,9 @@ type Props = {
   /** Shows the last lines as they arrive; scrolling up stops it. */
   following: boolean;
   onFollow: (following: boolean) => void;
+  /** Long lines wrap instead of scrolling sideways. */
+  wrap: boolean;
+  onWrap: (wrap: boolean) => void;
   timestamps: boolean;
   onTimestamps: (timestamps: boolean) => void;
   previous: boolean;
@@ -30,13 +36,15 @@ type Props = {
   container?: string;
   onContainer: (container: string) => void;
   onDownload: () => void;
-  /** The lines the view shows next: the visible ones plus overscan. */
-  onRange: (offset: number, limit: number) => void;
+  /** The lines the view shows next, from the one that holds `row`: the visible ones plus overscan. `cols` is the
+   * columns a wrapped line fills, 0 when lines do not wrap. */
+  onRange: (row: number, limit: number, cols: number) => void;
   /** The pods followed, and how to change them, for the logs of several pods. */
   picker?: ReactNode;
 };
 
-/** The height of a line; lines do not wrap, so the spacers stand in for the lines out of the window. */
+/** The height of a row. Rust counts the rows of each line from its width, so the spacers stand in for the lines out
+ * of the window even when lines wrap. */
 export const LINE_HEIGHT = 20;
 const OVERSCAN = 40;
 const STEP = 20;
@@ -70,19 +78,26 @@ function marked(text: string, search: string): ReactNode {
 
 /** A virtual log of one or more pods: Rust keeps the lines and filters them, and sends the window the view shows. */
 export function LogView(props: Props) {
-  const { label, streams, lines, offset, total, width, loading, error, search, onSearch, following, onFollow, timestamps, onTimestamps } = props;
+  const { label, streams, lines, offset, row, rows, total, width, loading, error, search, onSearch, following, onFollow, wrap, onWrap } = props;
+  const { timestamps, onTimestamps } = props;
   const { previous, onPrevious, containers, container, onContainer, onDownload, picker } = props;
   const scroller = useRef<HTMLDivElement>(null);
+  const ruler = useRef<HTMLSpanElement>(null);
   const live = useRef({ onRange: props.onRange, onFollow, following });
   live.current = { onRange: props.onRange, onFollow, following };
   const several = streams.length > 1;
 
   useEffect(() => {
     const element = scroller.current!;
+    // The ruler spans the text column, and its child is 10ch wide.
+    const cols = () => {
+      const column = ruler.current!;
+      return wrap ? Math.max(1, Math.floor((column.clientWidth * 10) / column.firstElementChild!.getBoundingClientRect().width)) : 0;
+    };
     const report = () => {
       const first = Math.floor(element.scrollTop / LINE_HEIGHT);
       const start = Math.max(0, Math.floor(first / STEP) * STEP - OVERSCAN);
-      live.current.onRange(start, first - start + Math.ceil(element.clientHeight / LINE_HEIGHT) + STEP + OVERSCAN);
+      live.current.onRange(start, first - start + Math.ceil(element.clientHeight / LINE_HEIGHT) + STEP + OVERSCAN, cols());
     };
     // Scrolling up from the end stops following; the scroll that keeps the end in view does not.
     const scrolled = () => {
@@ -98,7 +113,7 @@ export function LogView(props: Props) {
       element.removeEventListener("scroll", scrolled);
       resize.disconnect();
     };
-  }, []);
+  }, [wrap]);
 
   useLayoutEffect(() => {
     const element = scroller.current!;
@@ -106,17 +121,18 @@ export function LogView(props: Props) {
   }, [following, lines, total]);
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "End") {
-      event.preventDefault();
-      onFollow(true);
-    }
+    if (editable(event.target) || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.key === "End") onFollow(true);
+    else if (event.key === "w") onWrap(!wrap);
+    else return;
+    event.preventDefault();
   };
 
   const failed = streams.filter((stream) => stream.error);
-  const after = Math.max(0, total - offset - lines.length);
+  const after = Math.max(0, rows - row - lines.reduce((sum, line) => sum + line.rows, 0));
 
   return (
-    <section className="logv" aria-label={`Logs of ${label}`} style={{ "--logline": `${LINE_HEIGHT}px` } as CSSProperties}>
+    <section className="logv" aria-label={`Logs of ${label}`} style={{ "--logline": `${LINE_HEIGHT}px` } as CSSProperties} onKeyDown={onKeyDown}>
       <div className="logv-bar" data-region="list-toolbar">
         <span className="logv-title">{label}</span>
         {picker}
@@ -150,6 +166,9 @@ export function LogView(props: Props) {
           <Button size="sm" variant="ghost" aria-pressed={timestamps} onClick={() => onTimestamps(!timestamps)}>
             Timestamps
           </Button>
+          <Button size="sm" variant="ghost" aria-pressed={wrap} onClick={() => onWrap(!wrap)}>
+            Wrap
+          </Button>
           <Button size="sm" variant="ghost" onClick={onDownload}>
             Download
           </Button>
@@ -166,15 +185,19 @@ export function LogView(props: Props) {
       {/* aria-live off: a busy pod would read out every line. */}
       <div
         ref={scroller}
-        className={["logv-lines", several && "several", timestamps && "stamped"].filter(Boolean).join(" ")}
+        className={["logv-lines", several && "several", timestamps && "stamped", wrap && "wrap"].filter(Boolean).join(" ")}
         role="log"
         aria-live="off"
         aria-label={`Lines of ${label}`}
         aria-busy={loading || undefined}
         tabIndex={0}
-        onKeyDown={onKeyDown}
         data-region="list"
       >
+        <div className="logv-spacer" aria-hidden="true" style={{ height: row * LINE_HEIGHT }}>
+          <span ref={ruler} style={wrap ? undefined : { width: `${width}ch` }}>
+            <i />
+          </span>
+        </div>
         {lines.length === 0 ? (
           <p className="logv-empty">
             {loading
@@ -189,11 +212,8 @@ export function LogView(props: Props) {
           </p>
         ) : (
           <>
-            <div className="logv-spacer" aria-hidden="true" style={{ height: offset * LINE_HEIGHT }}>
-              <span style={{ width: `${width}ch` }} />
-            </div>
             {lines.map((line, i) => (
-              <div key={offset + i} className="logv-line">
+              <div key={offset + i} className="logv-line" style={{ minHeight: line.rows * LINE_HEIGHT }}>
                 {several && <Tag stream={line.stream} />}
                 {timestamps && (
                   <time className="logv-time" dateTime={line.time} title={line.time}>

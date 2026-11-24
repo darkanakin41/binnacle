@@ -25,7 +25,9 @@ export function viewLogs(view: string): LogTarget | undefined {
   return view.startsWith(PREFIX) ? JSON.parse(view.slice(PREFIX.length)) : undefined;
 }
 
-type Shown = { total: number; width: number; offset: number; lines: LogLine[]; streams: StreamState[] };
+type Shown = { total: number; rows: number; width: number; offset: number; row: number; lines: LogLine[]; streams: StreamState[] };
+
+const EMPTY: Shown = { total: 0, rows: 0, width: 0, offset: 0, row: 0, lines: [], streams: [] };
 
 /** `container` is the one shown first, the first of `containers` by default. */
 type Props = LogTarget & { container?: string; settings?: ClusterSettings["logs"] };
@@ -39,9 +41,10 @@ export function PodLogs({ context, namespace, label, containers, container: firs
   const [timestamps, setTimestamps] = useState(settings.timestamps ?? true);
   const [search, setSearch] = useState("");
   const [following, setFollowing] = useState(true);
-  const [range, setRange] = useState({ offset: 0, limit: 0 });
+  const [wrap, setWrap] = useState(false);
+  const [range, setRange] = useState({ row: 0, limit: 0, cols: 0 });
   const [view, setView] = useState<number>();
-  const [shown, setShown] = useState<Shown>({ total: 0, width: 0, offset: 0, lines: [], streams: [] });
+  const [shown, setShown] = useState<Shown>(EMPTY);
   const [error, setError] = useState<string>();
   const [order, setOrder] = useState<PickOrder>("newest");
   const [candidates, setCandidates] = useState<LogPod[]>();
@@ -69,7 +72,7 @@ export function PodLogs({ context, namespace, label, containers, container: firs
     if (followed.length === 0) return;
     let closed = false;
     let opened: number | undefined;
-    setShown({ total: 0, width: 0, offset: 0, lines: [], streams: [] });
+    setShown(EMPTY);
     openLogs(context, namespace, followed, { container, previous, tail: settings.tail ?? 500, maxStreams: max }, (update) =>
       setShown((before) => ({ ...before, ...update })),
     ).then(
@@ -89,7 +92,7 @@ export function PodLogs({ context, namespace, label, containers, container: firs
 
   useEffect(() => {
     if (view === undefined || range.limit === 0) return;
-    logWindow(view, following ? null : range.offset, range.limit, search).then(
+    logWindow(view, following ? null : range.row, range.limit, { search, cols: range.cols }).then(
       (window) => setShown((before) => ({ ...before, ...window })),
       (reason) => setError(String(reason)),
     );
@@ -101,6 +104,8 @@ export function PodLogs({ context, namespace, label, containers, container: firs
       streams={shown.streams}
       lines={shown.lines}
       offset={shown.offset}
+      row={shown.row}
+      rows={shown.rows}
       total={shown.total}
       width={shown.width}
       loading={!error && view === undefined && candidates?.length !== 0}
@@ -109,6 +114,8 @@ export function PodLogs({ context, namespace, label, containers, container: firs
       onSearch={setSearch}
       following={following}
       onFollow={setFollowing}
+      wrap={wrap}
+      onWrap={setWrap}
       timestamps={timestamps}
       onTimestamps={setTimestamps}
       previous={previous}
@@ -117,7 +124,9 @@ export function PodLogs({ context, namespace, label, containers, container: firs
       container={container}
       onContainer={setContainer}
       onDownload={() => view !== undefined && saveLogs(view, search, label.replace("/", "-")).catch((reason) => setError(String(reason)))}
-      onRange={(offset, limit) => setRange((before) => (before.offset === offset && before.limit === limit ? before : { offset, limit }))}
+      onRange={(row, limit, cols) =>
+        setRange((before) => (before.row === row && before.limit === limit && before.cols === cols ? before : { row, limit, cols }))
+      }
       picker={
         selector && (
           <PodPicker

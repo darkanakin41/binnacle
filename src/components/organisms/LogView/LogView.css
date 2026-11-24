@@ -121,6 +121,31 @@
   grid-column: -2;
 }
 
+.logv-spacer i {
+  display: block;
+  width: 10ch;
+}
+
+/* Rust counts a line's rows as its width over the columns, so a row breaks at any character, not only between words. */
+.logv-lines.wrap {
+  --logtext: minmax(0, 1fr);
+}
+
+.logv-lines.wrap :is(.logv-line, .logv-spacer) {
+  width: auto;
+}
+
+.logv-lines.wrap .logv-line {
+  height: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.logv-lines.wrap .logv-tag {
+  align-self: start;
+  margin-top: 2px;
+}
+
 .logv-line:hover {
   background: var(--bg2);
 }

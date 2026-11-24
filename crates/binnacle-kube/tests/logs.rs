@@ -4,7 +4,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use binnacle_kube::logs::{LogOptions, LogStreams, MAX_STREAMS, Order, pods};
+use binnacle_kube::logs::{LogOptions, LogQuery, LogStreams, MAX_STREAMS, Order, pods};
 use binnacle_kube::{Kubeconfig, client};
 use futures::FutureExt;
 use k8s_openapi::api::apps::v1::Deployment;
@@ -232,12 +232,18 @@ async fn follows_new_lines_until_the_view_closes() {
     })
     .await;
     wait_until(Duration::from_secs(60), "10 lines", async || {
-        streams.store.lock().unwrap().window(None, 100, "").total >= 10
+        streams
+            .store
+            .lock()
+            .unwrap()
+            .window(None, 100, &LogQuery::default())
+            .total
+            >= 10
     })
     .await;
     {
         let store = streams.store.lock().unwrap();
-        let window = store.window(None, 100, "");
+        let window = store.window(None, 100, &LogQuery::default());
         let numbers: Vec<u32> = window
             .lines
             .iter()
@@ -250,7 +256,14 @@ async fn follows_new_lines_until_the_view_closes() {
         assert!(window.lines[0].time.ends_with('Z'));
         // The last line: any other line that contains its text has a higher number, so it is not here yet.
         let last = window.lines.last().unwrap().text;
-        let found = store.window(None, 100, &last.to_uppercase());
+        let found = store.window(
+            None,
+            100,
+            &LogQuery {
+                search: last.to_uppercase(),
+                ..LogQuery::default()
+            },
+        );
         assert_eq!(
             found.lines.iter().map(|line| line.text).collect::<Vec<_>>(),
             [last]

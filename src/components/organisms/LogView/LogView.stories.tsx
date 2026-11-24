@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent } from "storybook/test";
+import { expect, fn, mocked, userEvent } from "storybook/test";
 import type { LogLine, StreamState } from "../../../logs";
 import { LogView } from "./LogView";
 
@@ -16,7 +16,7 @@ const TEXTS = [
   '10.0.100.23 - - "GET /api/ping HTTP/1.1" 200 2 0ms',
 ];
 
-const LINES: LogLine[] = TEXTS.map((text, i) => ({ stream: i % 2, time: time(i), text }));
+const LINES: LogLine[] = TEXTS.map((text, i) => ({ stream: i % 2, time: time(i), text, rows: 1 }));
 const TWO: StreamState[] = [
   { pod: "traefik-6d8f9c7b5-abq4z", ended: false },
   { pod: "traefik-6d8f9c7b5-kd8wm", ended: false },
@@ -30,12 +30,16 @@ const meta = {
     streams: TWO,
     lines: LINES,
     offset: 0,
+    row: 0,
+    rows: LINES.length,
     total: LINES.length,
     width: Math.max(...TEXTS.map((text) => text.length)),
     search: "",
     onSearch: fn(),
     following: true,
     onFollow: fn(),
+    wrap: false,
+    onWrap: fn(),
     timestamps: true,
     onTimestamps: fn(),
     previous: false,
@@ -65,13 +69,33 @@ const LONG = `level=error msg="request failed" trace=${"0123456789abcdef".repeat
 
 /** A line wider than the pane scrolls sideways to its end instead of being cut. */
 export const LongLine: Story = {
-  args: { lines: [...LINES, { stream: 0, time: time(6), text: LONG }], total: LINES.length + 1, width: LONG.length },
-  play: async ({ canvas }) => {
+  args: { lines: [...LINES, { stream: 0, time: time(6), text: LONG, rows: 1 }], rows: LINES.length + 1, total: LINES.length + 1, width: LONG.length },
+  play: async ({ canvas, args }) => {
     const log = canvas.getByRole("log");
     await expect(log.scrollWidth).toBeGreaterThan(log.clientWidth);
     const end = canvas.getByText(LONG);
     log.scrollLeft = log.scrollWidth;
     await expect(end.getBoundingClientRect().right).toBeLessThanOrEqual(log.getBoundingClientRect().right + 1);
+    log.focus();
+    await userEvent.keyboard("w");
+    await expect(args.onWrap).toHaveBeenCalledWith(true);
+  },
+};
+
+/** Wrapped, the long line takes the rows Rust counted for it, and nothing scrolls sideways. */
+export const Wrapped: Story = {
+  args: { ...LongLine.args, wrap: true, lines: [...LINES, { stream: 0, time: time(6), text: LONG, rows: 4 }], rows: LINES.length + 4 },
+  play: async ({ canvas, args }) => {
+    const log = canvas.getByRole("log");
+    await expect(log.scrollWidth).toBeLessThanOrEqual(log.clientWidth);
+    const line = canvas.getByText(LONG).closest(".logv-line")!;
+    await expect(line.getBoundingClientRect().height).toBeGreaterThanOrEqual(4 * 20);
+    // The columns a row holds, measured in the pane.
+    const cols = mocked(args.onRange).mock.lastCall![2];
+    await expect(cols).toBeGreaterThan(40);
+    await expect(LONG.length / cols).toBeLessThanOrEqual(4);
+    await userEvent.click(canvas.getByRole("button", { name: "Wrap" }));
+    await expect(args.onWrap).toHaveBeenCalledWith(false);
   },
 };
 
@@ -148,7 +172,7 @@ export const Paused: Story = {
 
 /** A window far into a long log: spacers stand in for the lines out of view. */
 export const Virtual: Story = {
-  args: { offset: 1000, total: 5000, following: false },
+  args: { offset: 1000, row: 1000, rows: 5000, total: 5000, following: false },
   play: async ({ canvas, args }) => {
     const log = canvas.getByRole("log");
     await expect(log.scrollHeight).toBeGreaterThan(5000 * 20 - 1);
