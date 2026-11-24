@@ -146,14 +146,14 @@ export const Edit: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web" })).not.toHaveAttribute("aria-readonly");
     change(canvasElement, "replicas: 1", "replicas: 3");
-    await userEvent.click(canvas.getByRole("button", { name: "Review changes" }));
+    await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
 
-    await expect(await canvas.findByText("Server dry run passed.")).toBeVisible();
+    await expect(await canvas.findByText("Server dry run passed")).toBeVisible();
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web, on the cluster" })).toHaveTextContent("replicas: 1");
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web, your version" })).toHaveTextContent("replicas: 3");
     const object = expect.objectContaining({ spec: expect.objectContaining({ replicas: 3 }) });
     await expect(args.edit!.save).toHaveBeenCalledWith(object, true);
-    await userEvent.click(canvas.getByRole("button", { name: "Apply" }));
+    await userEvent.click(canvas.getByRole("button", { name: /^Apply/ }));
     await expect(args.edit!.save).toHaveBeenLastCalledWith(object, false);
     // Applied, the view is read-only again.
     await waitFor(() => expect(canvas.getByRole("button", { name: "Edit" })).toBeVisible());
@@ -164,10 +164,10 @@ export const EditProblems: Story = {
   args: { ...editArgs, edit: edit() },
   play: async ({ args, canvas, canvasElement }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
-    await userEvent.click(canvas.getByRole("button", { name: "Review changes" }));
+    await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
     await expect(canvas.getByRole("status")).toHaveTextContent("Nothing changed yet.");
     change(canvasElement, "replicas: 1", "replicas: three");
-    await userEvent.click(canvas.getByRole("button", { name: "Review changes" }));
+    await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
     await expect(canvas.getByRole("status")).toHaveTextContent("Fix 1 problem first.");
     await expect(args.edit!.save).not.toHaveBeenCalled();
     // The linter marks the field in the editor too.
@@ -180,9 +180,9 @@ export const DryRunRefused: Story = {
   play: async ({ canvas, canvasElement }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
     change(canvasElement, "replicas: 1", "replicas: -1");
-    await userEvent.click(canvas.getByRole("button", { name: "Review changes" }));
+    await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
     await expect(await canvas.findByRole("alert")).toHaveTextContent("spec.replicas: Invalid value: -1");
-    await expect(canvas.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await expect(canvas.getByRole("button", { name: /^Apply/ })).toBeDisabled();
     await userEvent.click(canvas.getByRole("button", { name: "Back to edit" }));
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web" })).toHaveTextContent("replicas: -1");
   },
@@ -193,9 +193,9 @@ export const Conflict: Story = {
   play: async ({ args, canvas, canvasElement }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
     change(canvasElement, "replicas: 1", "replicas: 2");
-    await userEvent.click(canvas.getByRole("button", { name: "Review changes" }));
+    await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
     await expect(await canvas.findByRole("alert")).toHaveTextContent("Changed on the cluster since you opened it, so nothing was applied.");
-    await expect(canvas.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await expect(canvas.getByRole("button", { name: /^Apply/ })).toBeDisabled();
     await userEvent.click(canvas.getByRole("button", { name: "Reload" }));
     await expect(args.edit!.reload).toHaveBeenCalled();
   },
@@ -220,11 +220,14 @@ export const EditManaged: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
     await expect(canvas.getByRole("note")).toHaveTextContent("This Deployment is deployed by Argo CD app web");
     change(canvasElement, "replicas: 1", "replicas: 2");
-    await userEvent.click(canvas.getByRole("button", { name: "Review changes" }));
-    await expect(await canvas.findByText("Server dry run passed.")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
+    await expect(await canvas.findByText("Server dry run passed")).toBeVisible();
     await expect(canvas.getByRole("note")).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "Apply anyway..." }));
-    await waitFor(() => expect(canvas.getByRole("button", { name: "Apply anyway..." })).toBeEnabled());
+    const apply = canvas.getByRole("button", { name: /^Apply anyway\u2026/ });
+    // The guarded apply is the neutral button, not the primary one.
+    await expect(apply).not.toHaveClass("primary");
+    await userEvent.click(apply);
+    await waitFor(() => expect(apply).toBeEnabled());
     await expect(canvas.queryByRole("alert")).toBeNull();
   },
 };
@@ -255,5 +258,21 @@ export const ModeSwitch: Story = {
     await expect(await canvas.findByRole("textbox", { name: "YAML of Deployment web, your version" })).toHaveTextContent("replicas: 2");
     await userEvent.click(canvas.getByRole("radio", { name: "Edit" }));
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web" })).toHaveTextContent("replicas: 2");
+  },
+};
+
+/** Ctrl Enter goes from the edit to the review, then applies once the dry run passed. */
+export const CtrlEnterApplies: Story = {
+  args: { ...editArgs, edit: edit() },
+  play: async ({ args, canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    change(canvasElement, "replicas: 1", "replicas: 4");
+    await userEvent.click(editor(canvasElement));
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect(await canvas.findByText("Server dry run passed")).toBeVisible();
+    await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web, your version" })).toHaveFocus();
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect(args.edit!.save).toHaveBeenLastCalledWith(expect.objectContaining({ spec: expect.objectContaining({ replicas: 4 }) }), false);
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Edit" })).toBeVisible());
   },
 };

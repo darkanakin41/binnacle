@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { parse } from "yaml";
 import { Button } from "../../atoms/Button/Button";
 import { Kbd } from "../../atoms/Kbd/Kbd";
+import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { Segmented } from "../../molecules/Segmented/Segmented";
 import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
 import type { Denial } from "../../../access";
@@ -85,6 +86,8 @@ export function YamlEdit({ text, object: named, label, edit, onClose }: Props) {
         b: { doc: review.edited, extensions: side("your version") },
         collapseUnchanged: {},
       });
+      // The editor that had the focus is gone; the diff takes it, so Ctrl Enter applies from the keyboard.
+      if (document.activeElement === document.body) merge.b.focus();
       return () => merge.destroy();
     }
     const view = new EditorView({
@@ -145,6 +148,16 @@ export function YamlEdit({ text, object: named, label, edit, onClose }: Props) {
     setCheck(undefined);
   };
 
+  // Captured before CodeMirror, whose default keymap inserts a blank line on Ctrl Enter. The review applies only once
+  // the dry run passed; the edit goes to the review, so a change is never applied unseen.
+  const onKeyDownCapture = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!review) toReview();
+    else if (check?.state === "passed" && !applying) apply();
+  };
+
   // CodeMirror takes Esc first when it has a use for it, such as closing its search panel, and then prevents it.
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -154,7 +167,7 @@ export function YamlEdit({ text, object: named, label, edit, onClose }: Props) {
 
   const { kind, metadata } = named;
   return (
-    <div className="yaml" onKeyDown={onKeyDown}>
+    <div className="yaml" onKeyDown={onKeyDown} onKeyDownCapture={onKeyDownCapture}>
       <div className="yaml-head">
         <span className="yaml-title">
           {metadata?.namespace && <span className="faint">{metadata.namespace} / </span>}
@@ -173,28 +186,6 @@ export function YamlEdit({ text, object: named, label, edit, onClose }: Props) {
           Close <Kbd>Esc</Kbd>
         </Button>
       </div>
-      <div className="yaml-bar">
-        {review ? (
-          <>
-            <Button size="sm" variant="ghost" onClick={backToEdit}>
-              Back to edit
-            </Button>
-            <Button size="sm" variant="primary" disabled={check?.state !== "passed"} loading={applying} onClick={apply}>
-              {edit.guard ? "Apply anyway..." : "Apply"}
-            </Button>
-            <Outcome check={check} onReload={edit.reload} />
-          </>
-        ) : (
-          <>
-            <Button size="sm" variant="primary" onClick={toReview}>
-              Review changes
-            </Button>
-            <span className="faint" role="status">
-              {hint}
-            </span>
-          </>
-        )}
-      </div>
       {edit.guard}
       {review && edit.secret && review.changed.length > 0 && <ChangedValues keys={review.changed} live={parse(text)} edited={(review.object ?? {}) as SecretObject} access={edit.secret} />}
       {review && (
@@ -204,6 +195,38 @@ export function YamlEdit({ text, object: named, label, edit, onClose }: Props) {
         </div>
       )}
       <div className="yaml-editor" ref={parent} />
+      <div className="applybar">
+        <div className="checks">
+          {review ? (
+            <>
+              <Outcome check={check} onReload={edit.reload} />
+              <span className="faint">Applies as an update, field manager binnacle</span>
+            </>
+          ) : (
+            <span className="faint" role="status">
+              {hint}
+            </span>
+          )}
+        </div>
+        <div className="right">
+          {review ? (
+            <>
+              <Button variant="ghost" onClick={backToEdit}>
+                Back to edit
+              </Button>
+              <Button variant={edit.guard ? "default" : "primary"} aria-keyshortcuts="Control+Enter" disabled={check?.state !== "passed"} loading={applying} onClick={apply}>
+                {edit.guard ? "Apply anyway\u2026" : "Apply"} <Kbd>Ctrl</Kbd>
+                <Kbd>Enter</Kbd>
+              </Button>
+            </>
+          ) : (
+            <Button aria-keyshortcuts="Control+Enter" onClick={toReview}>
+              Review changes <Kbd>Ctrl</Kbd>
+              <Kbd>Enter</Kbd>
+            </Button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -211,20 +234,23 @@ export function YamlEdit({ text, object: named, label, edit, onClose }: Props) {
 function Outcome({ check, onReload }: { check?: Check; onReload: () => void }) {
   if (check?.state !== "refused")
     return (
-      <span className="faint" role="status">
-        {check?.state === "passed" ? "Server dry run passed." : "Server dry run..."}
+      <span className="check" role="status">
+        <StatusIcon status={check?.state === "passed" ? "ok" : "pend"} small />
+        {check?.state === "passed" ? "Server dry run passed" : "Server dry run..."}
       </span>
     );
   const { kind, message } = check.refusal;
   return kind === "conflict" ? (
-    <span className="yaml-refused" role="alert">
+    <span className="check yaml-refused" role="alert">
+      <StatusIcon status="fail" small />
       Changed on the cluster since you opened it, so nothing was applied.{" "}
       <Button size="sm" onClick={onReload}>
         Reload
       </Button>
     </span>
   ) : (
-    <span className="yaml-refused" role="alert">
+    <span className="check yaml-refused" role="alert">
+      <StatusIcon status="fail" small />
       {message}
     </span>
   );

@@ -63,10 +63,10 @@ test("editing a Secret an ExternalSecret owns warns, asks before an apply and li
   const line = await driver.wait(until.elementLocated(By.xpath('//*[contains(@class, "cm-line") and normalize-space()="binnacle.dev/e2e: before"]')), 10_000);
   await click(line);
   await driver.actions().sendKeys(Key.END, ...Array(6).fill(Key.BACK_SPACE), "after").perform();
-  await click(await detail.findElement(By.xpath('.//button[.="Review changes"]')));
-  await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Server dry run passed."]')), 30_000);
+  await click(await detail.findElement(By.xpath('.//button[starts-with(normalize-space(), "Review changes")]')));
+  await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Server dry run passed"]')), 30_000);
 
-  await click(await detail.findElement(By.xpath('.//button[.="Apply anyway..."]')));
+  await click(await detail.findElement(By.xpath('.//button[starts-with(normalize-space(), "Apply anyway")]')));
   const dialog = await driver.wait(until.elementLocated(By.css("dialog[open]")), 10_000);
   assert.match(await dialog.getText(), /Apply to a managed secret\?/);
   assert.match(await dialog.getText(), new RegExp(`ExternalSecret ${NAME} reconciles it`));

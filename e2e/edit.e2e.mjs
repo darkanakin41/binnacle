@@ -53,16 +53,16 @@ test("editing the replicas of a deployment shows the diff, passes the dry run an
   const line = await driver.wait(until.elementLocated(By.xpath('(//*[contains(@class, "cm-line") and normalize-space()="replicas: 1"])[1]')), 10_000);
   await line.click();
   await driver.actions().sendKeys(Key.END, Key.BACK_SPACE, "2").perform();
-  await detail.findElement(By.xpath('.//button[.="Review changes"]')).click();
+  await detail.findElement(By.xpath('.//button[starts-with(normalize-space(), "Review changes")]')).click();
 
   const live = await driver.wait(until.elementLocated(By.css('[role="textbox"][aria-label$=", on the cluster"]')), 10_000);
   const edited = await detail.findElement(By.css('[role="textbox"][aria-label$=", your version"]'));
   assert.match(await live.getText(), /replicas: 1/);
   assert.match(await edited.getText(), /replicas: 2/);
-  await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Server dry run passed."]')), 30_000);
+  await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Server dry run passed"]')), 30_000);
   assert.equal(await liveReplicas(), 1, "the dry run stores nothing");
 
-  await detail.findElement(By.xpath('.//button[.="Apply"]')).click();
+  await detail.findElement(By.xpath('.//button[starts-with(normalize-space(), "Apply")]')).click();
   // Applied, the YAML is read-only again and shows the stored object.
   await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//button[.="Edit"]')), 30_000);
   assert.equal(await liveReplicas(), 2);

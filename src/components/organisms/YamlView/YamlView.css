@@ -57,6 +57,36 @@
   padding: var(--s1) var(--s4);
 }
 
+.applybar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  border-top: 1px solid var(--line);
+  background: var(--bg1);
+  font-size: var(--t12);
+}
+
+.applybar .checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s4);
+}
+
+.applybar .check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.applybar .right {
+  margin-left: auto;
+  display: flex;
+  gap: var(--s2);
+}
+
 .yaml-refused {
   color: var(--fail);
 }
