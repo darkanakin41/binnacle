@@ -52,7 +52,7 @@ test("editing a Secret an ExternalSecret owns warns, asks before an apply and li
   await driver.wait(until.elementLocated(By.css('dialog[open] [role="combobox"]')), 10_000);
   await driver.actions().sendKeys(`${NAME} :secret`).perform();
   // ":secret" matches the ExternalSecret kind too, and both objects share the name.
-  await click(await driver.wait(until.elementLocated(By.xpath(`//*[@role="option" and contains(., "${NAME}") and .//small[starts-with(., "Secret in")]]`)), 30_000));
+  await click(await driver.wait(until.elementLocated(By.xpath(`//*[@role="option" and contains(., "${NAME}") and .//small[starts-with(., "Secret \u00b7")]]`)), 30_000));
   const detail = await driver.wait(until.elementLocated(By.css(`section.detail[aria-label="Secret ${NAME}"]`)), 10_000);
   await click(await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//*[@role="tab" and .="YAML"]')), 30_000));
   await click(await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//button[.="Edit"]')), 10_000));
