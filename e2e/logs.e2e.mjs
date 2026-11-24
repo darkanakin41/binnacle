@@ -53,7 +53,7 @@ test("follows the logs of a deployment's two pods, wraps, filters and searches t
   );
   // The header names the container and shows each pod by its suffix.
   assert.equal(await driver.findElement(By.css(`${LOG} .logv-faint`)).getText(), "2 pods, container logger");
-  const pods = await driver.executeScript(`return [...document.querySelectorAll('${LOG} ul[aria-label="Pods"] li')].map((pod) => pod.textContent)`);
+  const pods = await driver.executeScript(`return [...document.querySelectorAll('${LOG} ul[aria-label="Pods"] .logv-pod')].map((pod) => pod.textContent)`);
   assert.equal(pods.filter((pod) => pod.startsWith("e2e-logger-")).length, 2, String(pods));
   assert.match(await driver.findElement(By.css(`${LOG} .capchip`)).getText(), /Following 2 of 2 pods/);
 
@@ -120,11 +120,11 @@ test("shows the log of the previous container with when and how it ended", async
     30_000,
   );
   assert.match(await ended.getText(), /^Ended \d\d:\d\d:\d\d, exit 1$/);
+  // The line is "starting", or the kubelet's note that the log is gone once it collected the container.
   await driver.wait(
-    async () =>
-      (await driver.executeScript(`return [...document.querySelectorAll('section[aria-label="Logs of pod/e2e-crashloop"] .logv-text')].map((text) => text.textContent)`)).includes("starting"),
+    async () => (await driver.findElements(By.css('section[aria-label="Logs of pod/e2e-crashloop"] .logv-text'))).length > 0,
     30_000,
-    "the line of the previous container",
+    "the log of the previous container",
   );
   await resetLayout();
 });
