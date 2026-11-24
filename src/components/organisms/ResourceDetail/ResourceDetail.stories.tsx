@@ -841,8 +841,9 @@ export const HeaderKeys: Story = {
     await userEvent.keyboard("l");
     await expect(canvas.getByRole("tab", { name: "YAML" })).toHaveAttribute("aria-selected", "true");
     await expect(editor).toHaveTextContent(/l/);
-    // Esc goes back to the read-only view, as the YAML edit stories end.
+    // Esc goes back to the read-only view, as the YAML edit stories end, once the typed change is discarded.
     await userEvent.keyboard("{Escape}");
+    await userEvent.click(await canvas.findByRole("button", { name: "Discard" }));
     await expect(await canvas.findByRole("button", { name: "Edit" })).toBeVisible();
   },
 };

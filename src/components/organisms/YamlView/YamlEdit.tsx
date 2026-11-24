@@ -10,6 +10,7 @@ import { Kbd } from "../../atoms/Kbd/Kbd";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { Segmented } from "../../molecules/Segmented/Segmented";
 import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
+import { ConfirmDialog } from "../../molecules/ConfirmDialog/ConfirmDialog";
 import type { Denial } from "../../../access";
 import { changedKeys, editedValue, maskedSecret, useRevealed, type SecretAccess, type SecretObject } from "../../../secrets";
 import { yamlEditor } from "./editor";
@@ -76,6 +77,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
   const [hint, setHint] = useState<string>();
   const [applying, setApplying] = useState(false);
   const [foreign, setForeign] = useState<ForeignField[]>([]);
+  const [discarding, setDiscarding] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -176,18 +178,22 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
   // Captured before CodeMirror, whose default keymap inserts a blank line on Ctrl Enter. The review applies only once
   // the dry run passed; the edit goes to the review, so a change is never applied unseen.
   const onKeyDownCapture = (event: KeyboardEvent) => {
-    if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+    if (discarding || event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
     event.preventDefault();
     event.stopPropagation();
     if (!review) toReview();
     else if (check?.state === "passed" && !applying) apply();
   };
 
-  // CodeMirror takes Esc first when it has a use for it, such as closing its search panel, and then prevents it.
+  // One key press must not lose an edit: a changed draft asks first.
+  const close = () => (draft.current === text ? onClose() : setDiscarding(true));
+
+  // CodeMirror takes Esc first when it has a use for it, such as closing its search panel, and then prevents it. The
+  // discard dialog, rendered inside, handles its own Esc.
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (event.key !== "Escape" || event.defaultPrevented || discarding) return;
     event.preventDefault();
-    onClose();
+    close();
   };
 
   const { kind, metadata } = named;
@@ -214,7 +220,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
             },
           ]}
         />
-        <Button size="sm" variant="ghost" onClick={onClose}>
+        <Button size="sm" variant="ghost" onClick={close}>
           Close <Kbd>Esc</Kbd>
         </Button>
       </div>
@@ -275,6 +281,23 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
           )}
         </div>
       </div>
+      <ConfirmDialog
+        open={discarding}
+        title={`Discard your changes to ${kind} ${metadata?.name}?`}
+        where={
+          <span>
+            {kind} {metadata?.namespace && <>in <b>{metadata.namespace}</b></>}
+          </span>
+        }
+        env=""
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        focusCancel
+        onConfirm={onClose}
+        onCancel={() => setDiscarding(false)}
+      >
+        The edited YAML is lost; the object on the cluster stays as it is.
+      </ConfirmDialog>
     </div>
   );
 }

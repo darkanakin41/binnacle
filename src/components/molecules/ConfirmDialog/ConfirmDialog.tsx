@@ -14,6 +14,10 @@ type Props = {
   /** What the action does. */
   children: ReactNode;
   confirmLabel: string;
+  /** Names the way out when "Cancel" does not say it, such as "Keep editing". */
+  cancelLabel?: string;
+  /** Starts on the way out, as production does, so a stray Enter does nothing. */
+  focusCancel?: boolean;
   /** Primary for an action that destroys nothing, such as starting a port-forward. */
   confirmVariant?: "primary" | "danger";
   /** The name the user must type before the action is allowed. */
@@ -25,7 +29,7 @@ type Props = {
 };
 
 export function ConfirmDialog(props: Props) {
-  const { open, title, where, env, prod, children, confirmLabel, confirmVariant = "danger", typeToConfirm, busy, error, onConfirm, onCancel } =
+  const { open, title, where, env, prod, children, confirmLabel, cancelLabel = "Cancel", focusCancel, confirmVariant = "danger", typeToConfirm, busy, error, onConfirm, onCancel } =
     props;
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -41,11 +45,11 @@ export function ConfirmDialog(props: Props) {
       setTyped("");
       d.showModal();
       // Production starts on Cancel so a stray Enter does nothing; elsewhere the action is one key away.
-      (prod ? cancel : confirm).current?.focus();
+      (prod || focusCancel ? cancel : confirm).current?.focus();
     } else if (!open && d.open) {
       d.close();
     }
-  }, [open, prod]);
+  }, [open, prod, focusCancel]);
 
   return (
     <dialog
@@ -89,7 +93,7 @@ export function ConfirmDialog(props: Props) {
         )}
         <div className="dlg-acts">
           <Button ref={cancel} variant="ghost" onClick={onCancel}>
-            Cancel
+            {cancelLabel}
           </Button>
           <Button ref={confirm} type="submit" variant={confirmVariant} disabled={!allowed} loading={busy}>
             {confirmLabel}

@@ -258,8 +258,32 @@ export const EscCloses: Story = {
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(canvas.queryByRole("textbox", { name: "Find" })).toBeNull());
     await expect(canvas.getByRole("radiogroup", { name: "Mode" })).toBeVisible();
+    // Nothing changed, so Esc closes at once.
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(canvas.getByRole("button", { name: "Edit" })).toBeVisible());
+    await expect(canvas.queryByRole("dialog")).toBeNull();
+  },
+};
+
+/** Esc on a changed draft asks first: Keep editing (the default) keeps it, Discard closes. */
+export const EscAsksOnChanges: Story = {
+  args: { ...editArgs, edit: edit() },
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    change(canvasElement, "replicas: 1", "replicas: 5");
+    await userEvent.click(editor(canvasElement));
+    await userEvent.keyboard("{Escape}");
+    const dialog = await canvas.findByRole("dialog", { name: "Discard your changes to Deployment web?" });
+    const keep = canvas.getByRole("button", { name: "Keep editing" });
+    await expect(keep).toHaveFocus();
+    await userEvent.click(keep);
+    await waitFor(() => expect(dialog).not.toBeVisible());
+    await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web" })).toHaveTextContent("replicas: 5");
+
+    await userEvent.click(canvas.getByRole("button", { name: /^Close/ }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Edit" })).toBeVisible());
+    await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web" })).toHaveTextContent("replicas: 1");
   },
 };
 
