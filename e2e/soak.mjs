@@ -30,10 +30,11 @@ try {
   const samples = [];
   for (;;) {
     const minute = (Date.now() - started) / 60_000;
-    const dom = await driver.executeScript("return document.getElementsByTagName('*').length");
+    // The DOM nodes, and the IPC callbacks still registered: a channel or a call never answered stays among them.
+    const [dom, callbacks] = await driver.executeScript("return [document.getElementsByTagName('*').length, window.__TAURI_INTERNALS__.callbacks.size]");
     const sample = { minute, web: rss("WebKitWebProcess"), app: rss("binnacle"), dom };
     samples.push(sample);
-    console.log(`soak ${VIEW} t=${minute.toFixed(1)}m web=${sample.web}MB app=${sample.app}MB dom=${dom}`);
+    console.log(`soak ${VIEW} t=${minute.toFixed(1)}m web=${sample.web}MB app=${sample.app}MB dom=${dom} callbacks=${callbacks}`);
     if (minute >= MINUTES) break;
     await driver.sleep(30_000);
   }
@@ -79,12 +80,17 @@ async function openView() {
       await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", cell);
       await cell.click();
       await (await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Deployment e2e-soak-logger"]//button[.="Logs l"]')), 30_000)).click();
-      const log = await driver.wait(until.elementLocated(By.css('section.logv[aria-label="Logs of deployment/e2e-soak-logger"] [role="log"]')), 30_000);
+      // New lines re-render the log, so it is found again before each key rather than held.
+      const log = 'section.logv[aria-label="Logs of deployment/e2e-soak-logger"] [role="log"]';
+      const press = async (key) => {
+        await driver.executeScript(`document.querySelector('${log}').focus()`);
+        await driver.actions().sendKeys(key).perform();
+      };
       await driver.wait(async () => (await driver.findElements(By.css(".logv-line"))).length > 0, 60_000, "log lines");
-      await log.sendKeys("w");
+      await press("w");
       await driver.findElement(By.css('input[aria-label="Search the logs"]')).sendKeys("needle");
       // The search pauses following at its match; End follows again, with the search kept.
-      await log.sendKeys(Key.END);
+      await press(Key.END);
       return;
     }
     case "pods":
