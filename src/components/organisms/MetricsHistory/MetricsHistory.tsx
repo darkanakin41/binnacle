@@ -174,7 +174,7 @@ export function ProblemCard({ title, problem, action, onSettings }: { title: str
   const run = (fix: Fix) =>
     "copy" in fix
       ? navigator.clipboard.writeText(fix.copy).then(
-          () => setCopied(`${fix.label.replace(/^Copy /, "")} copied`),
+          () => setCopied(`${fix.label.replace(/^Copy (.)/, (_, first: string) => first.toUpperCase())} copied`),
           () => setCopied("Copy failed"),
         )
       : onSettings?.(fix.settings);
