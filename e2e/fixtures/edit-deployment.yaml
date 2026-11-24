@@ -1,4 +1,13 @@
-# The deployment the edit e2e test scales from 1 to 2 replicas; `make e2e` sets it back to 1 before each run.
+# The deployment the edit e2e test scales from 1 to 2 replicas, and the ConfigMap it edits with Ctrl Enter; `make e2e`
+# sets both back before each run.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: e2e-edit-config
+  namespace: default
+data:
+  key: before
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

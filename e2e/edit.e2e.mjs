@@ -29,6 +29,14 @@ async function resetLayout() {
   await driver.wait(async () => (await driver.findElements(By.css(".dv-groupview"))).length === 1, 10_000, "one pane after the reset");
 }
 
+/** WebDriver scrolls a control to the top, under the cluster tabs, which then take the click. */
+async function click(element) {
+  await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", element);
+  await element.click();
+}
+
+const ctrlEnter = () => driver.actions().keyDown(Key.CONTROL).sendKeys(Key.ENTER).keyUp(Key.CONTROL).perform();
+
 /** The replicas of the deployment, as the API server has them. */
 const liveReplicas = () =>
   driver.executeAsyncScript(
@@ -66,4 +74,41 @@ test("editing the replicas of a deployment shows the diff, passes the dry run an
   // Applied, the YAML is read-only again and shows the stored object.
   await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//button[.="Edit"]')), 30_000);
   assert.equal(await liveReplicas(), 2);
+});
+
+test("Ctrl Enter reviews an edit of a ConfigMap, names the manager of the changed field, then applies it", async () => {
+  const name = "e2e-edit-config";
+  const config = { context, group: "", kind: "ConfigMap", namespace: "default", name };
+  const liveKey = () =>
+    driver.executeAsyncScript(
+      `const done = arguments[arguments.length - 1];
+       window.__TAURI_INTERNALS__.invoke("resource_detail", arguments[0]).then((detail) => done(detail.object.data.key), (error) => done(error.message));`,
+      config,
+    );
+  await resetLayout();
+  assert.equal(await liveKey(), "before");
+  await driver.actions().keyDown(Key.CONTROL).sendKeys("k").keyUp(Key.CONTROL).perform();
+  await driver.wait(until.elementLocated(By.css('dialog[open] [role="combobox"]')), 10_000);
+  await driver.actions().sendKeys(`${name} :configmap`).perform();
+  await driver.wait(until.elementLocated(By.xpath(`//*[@role="option" and @aria-selected="true" and contains(., "${name}")]`)), 30_000);
+  await driver.actions().sendKeys(Key.ENTER).perform();
+  const detail = await driver.wait(until.elementLocated(By.css(`section.detail[aria-label="ConfigMap ${name}"]`)), 10_000);
+  await click(await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//*[@role="tab" and .="YAML"]')), 30_000));
+  await click(await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//button[.="Edit"]')), 10_000));
+
+  await click(await driver.wait(until.elementLocated(By.xpath('//*[contains(@class, "cm-line") and normalize-space()="key: before"]')), 10_000));
+  await driver.actions().sendKeys(Key.END, ...Array(6).fill(Key.BACK_SPACE), "after").perform();
+  await ctrlEnter();
+  await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Server dry run passed"]')), 30_000);
+  // `make e2e` creates the ConfigMap with kubectl apply, so kubectl owns the field.
+  const owned = await driver.wait(until.elementLocated(By.xpath('//span[contains(@class, "check") and contains(., "Field data.key belongs to kubectl")]')), 30_000);
+  assert.ok(await owned.isDisplayed());
+  assert.equal(await liveKey(), "before", "the dry run stores nothing");
+
+  // The diff has the focus, so a second Ctrl Enter applies.
+  await ctrlEnter();
+  await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//button[.="Edit"]')), 30_000);
+  await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//*[contains(@class, "cm-line") and normalize-space()="key: after"]')), 30_000);
+  assert.equal(await liveKey(), "after");
+  assert.ok(await detail.isDisplayed());
 });
