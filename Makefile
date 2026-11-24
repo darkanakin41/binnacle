@@ -178,14 +178,15 @@ cert-manager: cluster
 # controller, which the tests need not. Its controller reconciles only the Applications in `argocd`, so the e2e
 # Applications elsewhere keep the status the fixtures write. e2e/fixtures/argo-cd.yaml goes first: the settings the
 # pods read at start, and the Helm chart repository the Applications deploy from. Server-side, as the CRDs are too
-# large for the last-applied annotation. The install is skipped once argocd-server runs this version.
+# large for the last-applied annotation; the install applies as a field manager of its own, so its ConfigMaps, which
+# carry no data, do not remove the keys the settings set. The install is skipped once argocd-server runs this version.
 ARGO_CD_VERSION := v3.6.2
 ARGO_CD_SKIPPED := argocd-dex-server,argocd-notifications-controller,argocd-applicationset-controller
 argo-cd: cluster
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply --server-side --force-conflicts -f - < e2e/fixtures/argo-cd.yaml >/dev/null
 	docker exec k3d-$(CLUSTER)-server-0 kubectl -n argocd get deploy argocd-server -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null \
 		| grep -q ':$(ARGO_CD_VERSION)$$' \
-	|| docker exec -i k3d-$(CLUSTER)-server-0 kubectl -n argocd apply --server-side --force-conflicts \
+	|| docker exec -i k3d-$(CLUSTER)-server-0 kubectl -n argocd apply --server-side --force-conflicts --field-manager=argo-cd-install \
 		-l 'app.kubernetes.io/name notin ($(ARGO_CD_SKIPPED))' -f - < $(VENDOR)/argo-cd-$(ARGO_CD_VERSION).yaml >/dev/null
 	for workload in deploy/argocd-redis deploy/argocd-repo-server deploy/argocd-server statefulset/argocd-application-controller deploy/e2e-charts; do \
 		docker exec k3d-$(CLUSTER)-server-0 kubectl -n argocd rollout status $$workload --timeout=300s || exit 1; \
