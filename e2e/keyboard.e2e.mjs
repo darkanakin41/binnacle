@@ -40,7 +40,7 @@ test("resets the layout and connects the cluster", async () => {
   await press(Key.F6);
   assert.equal(await region(), "list");
   // Start from one pane whatever an earlier run saved; the layout menu comes before the panes.
-  await pressUntil(() => pressShift(Key.TAB), "Layout Default");
+  await pressUntil(() => pressShift(Key.TAB), /^Layout Default/);
   await press(Key.ENTER);
   await pressUntil(() => press(Key.TAB), "Reset to default");
   await press(Key.ENTER);
@@ -57,6 +57,8 @@ test("moves to the sidebar with F6 and picks a kind", async () => {
   // From the list, F6 wraps to the first region: the cluster tabs.
   await press(Key.F6);
   assert.equal(await region(), "cluster-tabs");
+  await press(Key.F6);
+  assert.equal(await region(), "context");
   await press(Key.F6);
   assert.equal(await region(), "sidebar");
   await press(":");
