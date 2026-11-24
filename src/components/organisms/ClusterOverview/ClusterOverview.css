@@ -233,3 +233,8 @@
 .overview .mono {
   font-family: var(--mono);
 }
+
+.ov-acts {
+  display: flex;
+  gap: var(--s2);
+}

@@ -1,5 +1,5 @@
 import { formatCpu, formatMemory } from "../../../metrics";
-import type { Capacity, Concern, Heavy, Overview } from "../../../overview";
+import { concernActions, type Capacity, type Concern, type ConcernView, type Heavy, type Overview } from "../../../overview";
 import { STATUS } from "../../../theme/status";
 import { Button } from "../../atoms/Button/Button";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
@@ -14,7 +14,8 @@ type Props = {
   notes?: string[];
   refreshing?: boolean;
   onRefresh: () => void;
-  onOpen: (concern: Concern) => void;
+  /** Opens the object of a concern at a tab of its detail. */
+  onOpen: (concern: Concern, view: ConcernView) => void;
 };
 
 const CHECKED = "pods, nodes, PVCs, jobs, HPAs, certificates and Argo CD apps";
@@ -59,9 +60,13 @@ export function ClusterOverview({ cluster, overview, notes = [], refreshing, onR
                   {concern.cause && <span className="ov-cause">{concern.cause}</span>}
                   <span className="ov-next">{concern.next}</span>
                 </div>
-                <Button size="sm" aria-label={`Open ${concern.kind} ${concern.name}`} onClick={() => onOpen(concern)}>
-                  Open
-                </Button>
+                <div className="ov-acts">
+                  {concernActions(concern).map(({ label, view }) => (
+                    <Button key={view} size="sm" aria-label={`${label}: ${concern.kind} ${concern.name}`} onClick={() => onOpen(concern, view)}>
+                      {label}
+                    </Button>
+                  ))}
+                </div>
               </li>
             ))}
           </ul>

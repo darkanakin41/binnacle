@@ -31,6 +31,21 @@ export type Overview = {
   workloads: Heavy[];
 };
 
+/** A tab of the object's detail that a concern opens at. */
+export type ConcernView = "overview" | "metrics" | "logs" | "events" | "yaml" | "pods";
+export type ConcernAction = { label: string; view: ConcernView };
+
+/** The one or two next actions of a concern, each a tab of the object's detail, from what is wrong with it. */
+export function concernActions({ kind, group, title, fromMetrics }: Concern): ConcernAction[] {
+  if (group === "" && kind === "Node") return [{ label: "Open", view: "overview" }, { label: "Pods", view: "pods" }];
+  if (group === "" && kind === "Pod") {
+    if (fromMetrics) return [{ label: "Metrics", view: "metrics" }, { label: "Edit limits", view: "yaml" }];
+    // The title of an unhealthy object is its kind, then the reason its Status cell gives.
+    if (/ (CrashLoopBackOff|Error|OOMKilled)$/.test(title)) return [{ label: "Logs", view: "logs" }, { label: "Events", view: "events" }];
+  }
+  return [{ label: "Events", view: "events" }, { label: "Open", view: "overview" }];
+}
+
 /** The pack panel whose query gives the share of throttled CPU periods of every pod. */
 export const THROTTLING_PANEL = "cluster-cpu-throttling";
 /** The range the throttling is measured over. */

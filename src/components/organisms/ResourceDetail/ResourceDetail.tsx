@@ -52,6 +52,8 @@ export type LogStart = { container: string; previous: boolean };
 export type DetailViews = { logs?: () => void; editYaml?: () => void };
 
 type Props = {
+  /** The tab it opens at, the Overview when absent. */
+  start?: string;
   kind: string;
   name: string;
   /** Undefined while it loads. */
@@ -84,8 +86,8 @@ type Props = {
 };
 
 /** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its events. */
-export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
-  const [view, setView] = useState("overview");
+export function ResourceDetail({ start = "overview", kind, name, detail, error, onOpen, actions, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
+  const [view, setView] = useState(start);
   const [logStart, setLogStart] = useState<LogStart>();
   // The version in edit: a new version of the object ends the edit.
   const [editing, setEditing] = useState<{ version?: string }>();

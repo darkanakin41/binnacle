@@ -29,7 +29,7 @@ async function resetLayout() {
   await driver.wait(async () => (await driver.findElements(By.css(".dv-groupview"))).length === 1, 10_000, "one pane after the reset");
 }
 
-test("a crash-looping pod appears in the attention list and opens from it", async () => {
+test("a crash-looping pod appears in the attention list and its actions open its detail at their tab", async () => {
   const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 10_000);
   await connect.click();
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
@@ -58,17 +58,35 @@ test("a crash-looping pod appears in the attention list and opens from it", asyn
     "the crash-looping pod is in the attention list",
   );
 
-  const open = await driver.findElement(By.css(`${ATTENTION} button[aria-label="Open Pod e2e-crashloop"]`));
-  await driver.executeScript("arguments[0].scrollIntoView({block: 'center'})", open);
-  await open.click();
-  await driver.wait(until.elementLocated(By.css('section.detail[aria-label="Pod e2e-crashloop"]')), 30_000);
+  // A concern's action opens the detail at the tab it names: Events, then Logs for a crash-looping pod.
+  const DETAIL = '//section[contains(@class, "detail") and @aria-label="Pod e2e-crashloop"]';
+  const concernAction = async (label) => {
+    const button = await driver.findElement(By.css(`${ATTENTION} button[aria-label="${label}: Pod e2e-crashloop"]`));
+    await driver.executeScript("arguments[0].scrollIntoView({block: 'center'})", button);
+    await button.click();
+  };
+  // Read in the page, as the detail remounts at each action.
+  const selected = (tab) =>
+    driver.wait(
+      () =>
+        driver.executeScript(
+          `return [...document.querySelectorAll('section.detail[aria-label="Pod e2e-crashloop"] [role="tab"]')].some((t) => t.textContent.startsWith(arguments[0]) && t.getAttribute("aria-selected") === "true")`,
+          tab,
+        ),
+      30_000,
+      `the ${tab} tab is selected`,
+    );
+  await concernAction("Events");
+  await selected("Events");
+  await concernAction("Logs");
+  await selected("Logs");
+  await driver.findElement(By.xpath(`${DETAIL}//*[@role="tab" and .="Overview"]`)).click();
 
   // The detail names why the container fails, and opens the logs of the run that crashed.
   const cause = await driver.wait(until.elementLocated(By.css('section.detail[aria-label="Pod e2e-crashloop"] section[aria-label="Failure cause"]')), 30_000);
   assert.match(await cause.getText(), /Exited with code 1 \(Error\)/);
 
   // The Overview shows the newest events, and links to all of them.
-  const DETAIL = '//section[contains(@class, "detail") and @aria-label="Pod e2e-crashloop"]';
   const all = await driver.wait(until.elementLocated(By.xpath(`${DETAIL}//section[@aria-label="Recent events"]//button[starts-with(@aria-label, "All ")]`)), 30_000);
   await driver.executeScript("arguments[0].scrollIntoView({block: 'center'})", all);
   await all.click();

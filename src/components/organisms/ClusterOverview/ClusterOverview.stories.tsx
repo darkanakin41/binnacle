@@ -119,8 +119,14 @@ export const WithMetrics: Story = {
     await expect(rows[0]).toHaveTextContent("Pod CrashLoopBackOff");
     await expect(rows[0]).toHaveTextContent("Open it and read the logs of the last run");
     await expect(canvas.getAllByText("from metrics")).toHaveLength(3);
-    await userEvent.click(canvas.getByRole("button", { name: "Open Pod open-webui-6c8d9b7f4-q7m2x" }));
-    await expect(args.onOpen).toHaveBeenCalledWith(OVERVIEW.concerns[0]);
+    // Each concern offers its next actions, each a tab of the object's detail.
+    await userEvent.click(canvas.getByRole("button", { name: "Logs: Pod open-webui-6c8d9b7f4-q7m2x" }));
+    await expect(args.onOpen).toHaveBeenCalledWith(OVERVIEW.concerns[0], "logs");
+    await userEvent.click(canvas.getByRole("button", { name: "Edit limits: Pod loki-0" }));
+    await expect(args.onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: "loki-0" }), "yaml");
+    await userEvent.click(canvas.getByRole("button", { name: "Pods: Node k3s-w-2" }));
+    await expect(args.onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: "k3s-w-2" }), "pods");
+    await expect(canvas.getByRole("button", { name: "Events: Certificate forgejo-tls" })).toBeVisible();
     await expect(canvas.getByRole("img", { name: "CPU: used 10.1, requested 14.2, allocatable 31.2 cores" })).toBeVisible();
     await expect(canvas.getByRole("list", { name: "Workloads" })).toHaveTextContent("monitoring/sts/prometheus1.4Gi");
     await expect(canvas.getByRole("img", { name: "Memory: 88% of allocatable used" })).toBeVisible();

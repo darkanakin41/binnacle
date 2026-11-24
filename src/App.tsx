@@ -54,6 +54,8 @@ export default function App() {
   const [paletteQuery, setPaletteQuery] = useState<string>();
   const [selectedActions, setSelectedActions] = useState<DetailActions>();
   const [show, setShow] = useState<{ view: string; title?: string; beside?: boolean } | { closeBeside: true }>();
+  // The tab a detail was last asked to open at; `n` remounts the detail when it is asked again.
+  const [starts, setStarts] = useState<Record<string, { tab?: string; n: number }>>({});
   const region = useFocusRegions();
   // The contexts whose list watch is down, which makes them read-only.
   // shortcut: only an open kind list detects an outage, and the last list to report wins; track it per context in Rust if an object view alone must turn read-only.
@@ -168,10 +170,13 @@ export default function App() {
   ];
 
   // `beside` opens it next to the list it was selected in.
-  const openResource = (resource: Resource, beside = false) => {
+  const openResource = (resource: Resource, beside = false, tab?: string) => {
     setSettings(false);
     setKeys(false);
-    setShow({ view: resourceView(resource), title: `${resource.kind} ${resource.name}`, beside });
+    const view = resourceView(resource);
+    // Without a tab, an open detail keeps its tab, and one opened later starts at its Overview.
+    setStarts((all) => ({ ...all, [view]: { tab, n: (all[view]?.n ?? 0) + (tab ? 1 : 0) } }));
+    setShow({ view, title: `${resource.kind} ${resource.name}`, beside });
   };
 
   // A tab next to the detail it opens from, which stays open.
@@ -276,6 +281,8 @@ export default function App() {
                       return asIdentity(
                         resource.context,
                         <ResourceView
+                          key={starts[view]?.n}
+                          start={starts[view]?.tab}
                           resource={resource}
                           settings={readOnlyWhileDown(clusterSettings?.[resource.context], !!outages[resource.context])}
                           onOpen={openResource}
@@ -294,7 +301,7 @@ export default function App() {
                     if (view === "kind:/Overview")
                       return asIdentity(
                         connected,
-                        <Overview key={connected} context={connected} settings={clusterSettings?.[connected]} onOpen={(resource) => openResource(resource, true)} />,
+                        <Overview key={connected} context={connected} settings={clusterSettings?.[connected]} onOpen={(resource, tab) => openResource(resource, true, tab)} />,
                       );
                     if (view === HELM_VIEW) return asIdentity(connected, <HelmView key={connected} context={connected} settings={clusterSettings?.[connected]} />);
                     return (

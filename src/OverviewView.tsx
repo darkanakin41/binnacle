@@ -4,11 +4,11 @@ import type { ConnectError } from "./App";
 import { displayName, type ClusterSettings } from "./clusters";
 import { ClusterOverview } from "./components/organisms/ClusterOverview/ClusterOverview";
 import type { Answer, Probe } from "./metrics";
-import { THROTTLING_PANEL, THROTTLING_WINDOW, throttled, type Concern, type Overview as Data } from "./overview";
+import { THROTTLING_PANEL, THROTTLING_WINDOW, throttled, type Concern, type ConcernView, type Overview as Data } from "./overview";
 import type { Resource } from "./Palette";
 import type { Status } from "./theme/status";
 
-type Props = { context: string; settings?: ClusterSettings; onOpen: (resource: Resource) => void };
+type Props = { context: string; settings?: ClusterSettings; onOpen: (resource: Resource, view: ConcernView) => void };
 
 // From the least to the most severe, as crates/binnacle-kube/src/health.rs orders them.
 const RANK: Status[] = ["ok", "limit", "unk", "pend", "term", "fail"];
@@ -75,7 +75,7 @@ export function Overview({ context, settings, onOpen }: Props) {
         notes={notes}
         refreshing={refreshing}
         onRefresh={refresh}
-        onOpen={({ group, kind, namespace, name }) => onOpen({ context, group, kind, namespace, name })}
+        onOpen={({ group, kind, namespace, name }, view) => onOpen({ context, group, kind, namespace, name }, view)}
       />
     </>
   );

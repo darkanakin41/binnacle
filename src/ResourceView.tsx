@@ -42,6 +42,8 @@ export function viewResource(view: string): Resource | undefined {
 
 type Props = {
   resource: Resource;
+  /** The tab of the detail it opens at, the Overview when absent. */
+  start?: string;
   settings?: ClusterSettings;
   onOpen: (resource: Resource) => void;
   /** Opens the logs of the pods a workload selects. */
@@ -82,7 +84,7 @@ const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
 const either = (a: Denial | null | undefined, b: Denial | null | undefined) => (a === undefined || b === undefined ? undefined : (a ?? b));
 
 /** The detail of one object, read when it opens, and the actions on it; a pod and a workload have the logs of their pods in a tab. */
-export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onForwarded, onSettings }: Props) {
+export function ResourceView({ resource, start, settings, onOpen, onLogs, onShell, onForwarded, onSettings }: Props) {
   const { context, group, kind, namespace, name } = resource;
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState<string>();
@@ -280,6 +282,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
   return (
     <>
       <ResourceDetail
+        start={start}
         kind={kind}
         name={name}
         detail={detail}
