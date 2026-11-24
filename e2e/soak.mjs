@@ -25,16 +25,22 @@ try {
   await connect.click();
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
   await openView();
+  // Counts the DOM changes, which tells how often the view renders.
+  await driver.executeScript(
+    "window.soakMutations = 0; new MutationObserver((records) => { window.soakMutations += records.length; }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })",
+  );
 
   const started = Date.now();
   const samples = [];
   for (;;) {
     const minute = (Date.now() - started) / 60_000;
     // The DOM nodes, and the IPC callbacks still registered: a channel or a call never answered stays among them.
-    const [dom, callbacks] = await driver.executeScript("return [document.getElementsByTagName('*').length, window.__TAURI_INTERNALS__.callbacks.size]");
+    const [dom, callbacks, mutations] = await driver.executeScript(
+      "const mutations = window.soakMutations; window.soakMutations = 0; return [document.getElementsByTagName('*').length, window.__TAURI_INTERNALS__.callbacks.size, mutations]",
+    );
     const sample = { minute, web: rss("WebKitWebProcess"), app: rss("binnacle"), dom };
     samples.push(sample);
-    console.log(`soak ${VIEW} t=${minute.toFixed(1)}m web=${sample.web}MB app=${sample.app}MB dom=${dom} callbacks=${callbacks}`);
+    console.log(`soak ${VIEW} t=${minute.toFixed(1)}m web=${sample.web}MB app=${sample.app}MB dom=${dom} callbacks=${callbacks} mutations=${mutations}`);
     if (minute >= MINUTES) break;
     await driver.sleep(30_000);
   }
