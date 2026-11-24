@@ -42,6 +42,19 @@ export const Staging: Story = {
   },
 };
 
+/** Many tabs scroll sideways, never up and down. */
+export const ManyTabs: Story = {
+  args: {
+    contexts: [...CONTEXTS, ...Array.from({ length: 12 }, (_, i) => `homelab-dev-${i}`)],
+    current: "work-staging",
+  },
+  play: async ({ canvas }) => {
+    const bar = canvas.getByRole("tablist");
+    await expect(bar.scrollWidth).toBeGreaterThan(bar.clientWidth);
+    await expect(bar.scrollHeight).toBe(bar.clientHeight);
+  },
+};
+
 export const Hover: Story = { parameters: { pseudo: { hover: true } } };
 
 export const Integration: Story = { args: { current: "work-int" } };
