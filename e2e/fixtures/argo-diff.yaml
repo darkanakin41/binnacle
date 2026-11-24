@@ -13,5 +13,5 @@ spec:
   syncPolicy: { syncOptions: [CreateNamespace=true] }
 operation:
   initiatedBy: { username: e2e }
-  sync: {}
+  sync: { syncOptions: [CreateNamespace=true] }
 status: null

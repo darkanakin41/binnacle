@@ -51,10 +51,13 @@ pub async fn sync(client: &Client, namespace: &str, name: &str) -> Result<(), Co
                 message: "another operation is already in progress".into(),
             });
         }
-        app.data["operation"] = json!({
-            "initiatedBy": { "username": "binnacle" },
-            "sync": { "syncStrategy": { "hook": {} } },
-        });
+        let mut sync = json!({ "syncStrategy": { "hook": {} } });
+        // The controller of Argo CD v3.6.2 reads the sync options, such as CreateNamespace, from the operation only.
+        let options = &app.data["spec"]["syncPolicy"]["syncOptions"];
+        if !options.is_null() {
+            sync["syncOptions"] = options.clone();
+        }
+        app.data["operation"] = json!({ "initiatedBy": { "username": "binnacle" }, "sync": sync });
         if let Some(status) = app.data["status"].as_object_mut() {
             status.remove("operationState");
         }
