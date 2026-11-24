@@ -1,0 +1,27 @@
+# Three pods that print about 50 lines a second each, every fifth one with "needle" and every eleventh other one
+# 300 characters wide, for `make soak VIEW=logs`.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-soak-logger
+  namespace: default
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: e2e-soak-logger }
+  template:
+    metadata:
+      labels: { app: e2e-soak-logger }
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: logger
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - >-
+              i=0; long=$(head -c 300 /dev/zero | tr "\0" x); while true; do i=$((i+1));
+              if [ $((i % 5)) -eq 0 ]; then echo "$HOSTNAME needle $i";
+              elif [ $((i % 11)) -eq 0 ]; then echo "$HOSTNAME $long $i";
+              else echo "level=warn $HOSTNAME line $i"; fi; usleep 20000; done

@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint fmt fmt-check licences ci dev-image cluster cert-manager traefik cluster-delete bench bench-check release-linux release-windows
+.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint fmt fmt-check licences ci dev-image cluster cert-manager traefik cluster-delete soak bench bench-check release-linux release-windows
 
 ifneq ($(OS),Windows_NT)
 export UID := $(shell id -u)
@@ -116,6 +116,29 @@ e2e: dev-image cluster eso cert-manager argo-cd promql ## Run the end-to-end tes
 		-v $(CURDIR)/$(E2E_ARGOCD_TOKEN):/argocd-token:ro -e E2E_ARGOCD_TOKEN=/argocd-token -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle e2e \
 		sh -c '$(INSTALL) && $(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol \
 		&& echo "e2e:x:$$(id -u):$$(id -g)::/tmp:/bin/sh" >> /etc/passwd && xvfb-run -a dbus-run-session -- sh -ec "printf e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null; node --test --test-concurrency=1 --test-force-exit \"e2e/*.e2e.mjs\""'
+
+# A view left open for MINUTES on the built app, with the memory of the web process and of the app printed every 30 s
+# (#94). VIEW is logs, pods, overview, metrics, shell or idle. For pods, a deployment scales between 1 and 8 replicas
+# meanwhile. Not part of `make ci`.
+VIEW ?= logs
+MINUTES ?= 20
+soak: dev-image cluster ## Leave one VIEW of the app open for MINUTES on the k3d cluster and print its memory over time
+	@mkdir -p node_modules $(dir $(E2E_KUBECONFIG))
+	(umask 077 && k3d kubeconfig get $(CLUSTER) \
+		| sed -e 's#server: https://[^:]*:#server: https://host.docker.internal:#' -e '/server: /a\    tls-server-name: localhost' > $(E2E_KUBECONFIG))
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/soak-logger.yaml
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/scale-deployment.yaml
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/shell-pod.yaml
+	docker exec k3d-$(CLUSTER)-server-0 kubectl rollout status deploy/e2e-soak-logger --timeout=180s
+	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for=condition=Ready pod/e2e-shell --timeout=180s
+	churn=; if [ "$(VIEW)" = pods ]; then \
+		( while :; do for n in 8 1; do docker exec k3d-$(CLUSTER)-server-0 kubectl scale deploy/e2e-scale-me --replicas=$$n >/dev/null; sleep 20; done; done ) & churn=$$!; \
+	fi; \
+	$(COMPOSE) run --rm -v $(CURDIR)/$(E2E_KUBECONFIG):/kubeconfig:ro -e KUBECONFIG=/kubeconfig -e BINNACLE_APP=/cargo-target/debug/binnacle \
+		-e VIEW=$(VIEW) -e MINUTES=$(MINUTES) e2e \
+		sh -c '$(INSTALL) && $(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol \
+		&& echo "e2e:x:$$(id -u):$$(id -g)::/tmp:/bin/sh" >> /etc/passwd && xvfb-run -a dbus-run-session -- sh -ec "printf e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null; node e2e/soak.mjs"'; \
+	status=$$?; [ -z "$$churn" ] || kill $$churn; docker exec k3d-$(CLUSTER)-server-0 kubectl scale deploy/e2e-scale-me --replicas=1 >/dev/null; exit $$status
 
 # External Secrets Operator from its release manifest, which installs into `default`: moved to a namespace of its own,
 # so its pods and Secrets stay out of the e2e objects there. Skipped once the cluster runs this version. The webhook
