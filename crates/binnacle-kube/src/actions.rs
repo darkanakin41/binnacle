@@ -173,15 +173,12 @@ fn changed_in(
             (true, Some(keys)) => keys.iter().all(|(key, value)| item.get(key) == Some(value)),
             _ => **item == pattern,
         };
-        let label = match pattern
-            .as_object()
-            .map(|keys| keys.values().collect::<Vec<_>>())
-        {
-            Some(values) if values.len() == 1 => values[0]
-                .as_str()
-                .map_or(values[0].to_string(), str::to_string),
-            _ => pattern.to_string(),
+        // A one-key item shows its key value and a set item its value, such as containers[web] or args[-v].
+        let shown = match pattern.as_object() {
+            Some(keys) if keys.len() == 1 => keys.values().next().unwrap(),
+            _ => &pattern,
         };
+        let label = shown.as_str().map_or(shown.to_string(), str::to_string);
         let (a, b) = (item(a, is), item(b, is));
         changed_in(child, a, b, &format!("{path}[{label}]"), out);
     }
