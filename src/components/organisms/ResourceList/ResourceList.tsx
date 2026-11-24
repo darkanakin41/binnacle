@@ -103,8 +103,9 @@ export function ResourceList(props: Props) {
     metrics,
   );
   const sortable = shown.filter((column) => column.sortable);
-  const filtered = !!(filter.text || filter.problems || filter.column || filter.managedBy !== undefined || (filter.hideCompleted && hidden > 0));
   // Hiding the completed pods is the default view, not a filter the user set.
+  const narrowed = !!(filter.text || filter.problems || filter.column || filter.managedBy !== undefined);
+  const filtered = narrowed || !!(filter.hideCompleted && hidden > 0);
   const clear = () => onFilter({ ...filter, text: undefined, problems: undefined, column: undefined, managedBy: undefined });
   const about = kind ? FIRST_USE[kind] : undefined;
   const empty = filtered ? (
@@ -243,7 +244,7 @@ export function ResourceList(props: Props) {
           </select>
         )}
         <span className="rlist-count" aria-live="polite">
-          {loading ? `Listing... ${(elapsed / 1000).toFixed(1)} s` : filtered ? `${count} of ${all} ${label}` : `${count} ${label}`}
+          {loading ? `Listing... ${(elapsed / 1000).toFixed(1)} s` : narrowed ? `${count} of ${all} ${label}` : `${count} ${label}`}
         </span>
       </div>
       {labelError && (
