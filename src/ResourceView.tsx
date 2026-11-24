@@ -11,6 +11,7 @@ import { Input } from "./components/atoms/Input/Input";
 import { Kbd } from "./components/atoms/Kbd/Kbd";
 import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
+import { PortSelect, type NamedPort } from "./components/molecules/PortSelect/PortSelect";
 import { EditGuard } from "./components/molecules/EditGuard/EditGuard";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
 import type { Pod } from "./components/organisms/ResourceDetail/Containers";
@@ -170,6 +171,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const forwardKind = group === "" && (kind === "Pod" || kind === "Service") ? kind : undefined;
   const forwardDenied = useDenial(forwardKind && "create", { context, group: "", kind: "Pod", namespace, name: forwardKind === "Pod" ? name : "" }, "portforward");
   const forwardReasonId = useId();
+  const forwardPorts = useMemo(() => namedPorts(object), [object]);
   // An HPA's range has no field-level edit, so it opens the YAML edit; its target scales from its own detail.
   const scaleTarget =
     group === "autoscaling" && kind === "HorizontalPodAutoscaler" ? (object?.spec as { scaleTargetRef?: { apiVersion: string; kind: string; name: string } } | undefined)?.scaleTargetRef : undefined;
@@ -224,10 +226,14 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
     [readOnly, editDenied, secret, context, group, kind, namespace, name, guard],
   );
 
+  // A free local port for the remote one, suggested again as the remote port changes.
+  const pickRemote = (port: number) => {
+    setForwarding((shown) => shown && { ...shown, port, error: undefined });
+    if (port) invoke<number>("suggest_port", { remote: port }).then((localPort) => setForwarding((shown) => shown && (shown.port === port ? { ...shown, localPort } : shown)));
+  };
   const openForward = () => {
-    const port = object && firstPort(object);
-    setForwarding({ port: port ?? NaN, localPort: NaN, restore: true });
-    if (port) invoke<number>("suggest_port", { remote: port }).then((localPort) => setForwarding((shown) => shown && { ...shown, localPort }));
+    setForwarding({ port: NaN, localPort: NaN, restore: true });
+    pickRemote(forwardPorts[0]?.port ?? NaN);
   };
 
   const startForward = () => {
@@ -417,7 +423,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         >
           <label>
             Remote port{" "}
-            <Input type="number" min={1} max={65535} value={Number.isNaN(forwarding.port) ? "" : forwarding.port} onChange={(e) => setForwarding({ ...forwarding, port: e.target.valueAsNumber, error: undefined })} />
+            <PortSelect ports={forwardPorts} value={forwarding.port} onChange={pickRemote} />
           </label>{" "}
           <label>
             Local port{" "}
@@ -513,8 +519,8 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   );
 }
 
-/** The first port a Service exposes or a pod's containers declare. */
-function firstPort(object: KubeObject): number | undefined {
-  const spec = object.spec as { ports?: { port: number }[]; containers?: { ports?: { containerPort: number }[] }[] } | undefined;
-  return spec?.ports?.[0]?.port ?? spec?.containers?.flatMap((container) => container.ports ?? [])[0]?.containerPort;
+/** The ports of a Service, or the container ports of a Pod. */
+export function namedPorts(object: KubeObject | undefined): NamedPort[] {
+  const spec = object?.spec as { ports?: NamedPort[]; containers?: { ports?: { containerPort: number; name?: string }[] }[] } | undefined;
+  return spec?.ports?.map(({ port, name }) => ({ port, name })) ?? spec?.containers?.flatMap((container) => container.ports ?? []).map(({ containerPort, name }) => ({ port: containerPort, name })) ?? [];
 }

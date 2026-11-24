@@ -90,7 +90,8 @@ test("forwards a service from its detail and fetches through it", async () => {
 
   const dialog = await driver.wait(until.elementLocated(By.css("dialog[open]")), 10_000);
   assert.match(await dialog.getText(), new RegExp(`Service in default on ${context}`));
-  assert.equal(await dialog.findElement(By.xpath('.//label[contains(., "Remote port")]//input')).getAttribute("value"), "80");
+  // The Service declares one port, offered in a select of its ports.
+  assert.equal(await dialog.findElement(By.xpath('.//label[contains(., "Remote port")]//select')).getAttribute("value"), "80");
   const local = await dialog.findElement(By.xpath('.//label[contains(., "Local port")]//input'));
   // The app suggests a free port: 8080 for 80 unless another program holds it.
   await driver.wait(async () => (await local.getAttribute("value")) !== "", 10_000, "a suggested local port");
