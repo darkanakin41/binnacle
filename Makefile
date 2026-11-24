@@ -119,8 +119,9 @@ e2e: dev-image cluster eso cert-manager argo-cd promql ## Run the end-to-end tes
 
 # A view left open for MINUTES on the built app, with the memory of the web process and of the app printed every 30 s
 # (#94). VIEW is logs, pods, overview, metrics, shell or idle. For pods, a deployment scales between 1 and 8 replicas
-# meanwhile; the busy logger is deleted after. The core limit of 0 keeps apport from writing a web process that dies of memory, several GB, to the root
-# disk. DEV=1 serves the frontend from the Vite dev server, as `make dev` does. Not part of `make ci`.
+# meanwhile; the busy logger is deleted after. A core limit of 0 keeps apport from writing a crashed web process to the
+# root disk: its core holds the whole address space, several GB. DEV=1 serves the frontend from the Vite dev server, as
+# `make dev` does. Not part of `make ci`.
 VIEW ?= logs
 MINUTES ?= 20
 SOAK_BUILD = $(if $(DEV),($(PNPM) dev >/dev/null 2>&1 &) && cargo build -p binnacle --locked,$(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol)
