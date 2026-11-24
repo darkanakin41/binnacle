@@ -10,7 +10,7 @@ import { ResourceDetail, type Detail } from "./ResourceDetail";
 // error states, and no hover of its own.
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const OK = { status: "ok", problem: false } as const;
-const EXTRA = { health: OK, children: [], nextRun: null, argoApplication: null, upstream: [], certificate: null, routes: [], provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
+const EXTRA = { health: OK, children: [], nextRun: null, argoApplication: null, upstream: [], certificate: null, routes: [], nodeCapacity: null, provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
 
 const POD: Detail = {
   object: {
@@ -174,6 +174,11 @@ const NODE: Detail = {
     { namespace: "apps", name: "open-webui-6c8d9b7f4-q7m2x", created: ago(3 * 1440), status: "CrashLoopBackOff", health: { status: "fail", problem: true } },
     { namespace: "kube-system", name: "coredns-7b98449c4-2xq9z", created: ago(9 * 1440), status: "Running", health: OK },
   ],
+  nodeCapacity: {
+    cpu: { used: 3.5, requested: 5.2, allocatable: 7.8 },
+    memory: { used: 28.2 * 2 ** 30, requested: 20 * 2 ** 30, allocatable: 31.3 * 2 ** 30 },
+    pods: { used: 19, requested: 19, allocatable: 110 },
+  },
   events: [],
 };
 
@@ -443,17 +448,28 @@ export const HorizontalPodAutoscaler: Story = {
   },
 };
 
-/** A node: capacity against allocatable, its conditions, and the pods it runs in a tab of their own. */
+/** A node: its use and requests against its allocatable, its conditions, and the pods it runs in a tab of their own. */
 export const Node: Story = {
   args: { kind: "Node", name: "k3s-w-2", detail: NODE },
   play: async ({ canvas, args }) => {
     await expect(canvas.getByText("Ready", { selector: ".pill" })).toBeVisible();
-    await expect(canvas.getByRole("region", { name: "Capacity" })).toHaveTextContent("cpu7800m8memory32724184Ki32826584Ki");
+    const capacity = canvas.getByRole("region", { name: "Used, requested, allocatable" });
+    await expect(capacity).toHaveTextContent("CPU3.5 used · 5.2 requested · 7.8 cores");
+    await expect(capacity).toHaveTextContent("Memory28.2Gi used · 20Gi requested · 31.3Gi");
+    await expect(canvas.getByRole("img", { name: "Pods: used 19, requested 19, allocatable 110" })).toBeVisible();
     await expect(canvas.getByText("MemoryPressure")).toBeVisible();
     await userEvent.click(canvas.getByRole("tab", { name: "Pods" }));
     await expect(canvas.getByText("CrashLoopBackOff")).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "Pod coredns-7b98449c4-2xq9z" }));
     await expect(args.onOpen).toHaveBeenCalledWith({ group: "", kind: "Pod", namespace: "kube-system", name: "coredns-7b98449c4-2xq9z" });
+  },
+};
+
+/** A node whose pods the user may not list: its capacity against its allocatable only. */
+export const NodeWithoutPods: Story = {
+  args: { kind: "Node", name: "k3s-w-2", detail: { ...NODE, children: null, nodeCapacity: null } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("region", { name: "Capacity" })).toHaveTextContent("cpu7800m8memory32724184Ki32826584Ki");
   },
 };
 

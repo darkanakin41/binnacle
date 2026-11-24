@@ -2,6 +2,7 @@ import { lazy, Suspense, useState, type KeyboardEvent, type ReactNode } from "re
 import { shortcutOf } from "../../../keyboard/keys";
 import { provenanceRows, type ArgoApplication, type Provenance } from "../../../provenance";
 import type { SecretAccess } from "../../../secrets";
+import type { NodeCapacity } from "../../../overview";
 import type { Health } from "../../../table";
 import type { Edit } from "../YamlView/YamlView";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
@@ -28,7 +29,8 @@ export type Child = { namespace: string; name: string; created: string; status: 
  * Certificates of an Issuer, `nextRun` when a CronJob runs next (RFC 3339), `upstream` the ExternalSecret of a Secret
  * and then its store, or the store of an ExternalSecret, and `certificate` the cert-manager Certificate that issues a
  * Secret. `argoApplication` is null unless Argo CD deployed the object and the user can read its Application. `routes`
- * holds the hosts and paths of each route of a Traefik IngressRoute, null for a rule they do not read.
+ * holds the hosts and paths of each route of a Traefik IngressRoute, null for a rule they do not read. `nodeCapacity` is
+ * null but for a Node whose pods the user may list.
  */
 export type Detail = {
   object: KubeObject;
@@ -41,6 +43,7 @@ export type Detail = {
   upstream: KubeObject[];
   certificate: KubeObject | null;
   routes: ({ hosts: string[]; paths: string[] } | null)[];
+  nodeCapacity: NodeCapacity | null;
 };
 
 export type LogStart = { container: string; previous: boolean };

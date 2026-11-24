@@ -3,6 +3,7 @@ import type { Capacity, Concern, Heavy, Overview } from "../../../overview";
 import { STATUS } from "../../../theme/status";
 import { Button } from "../../atoms/Button/Button";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
+import { CapacityBar } from "../../molecules/CapacityBar/CapacityBar";
 import "./ClusterOverview.css";
 
 type Props = {
@@ -82,8 +83,8 @@ export function ClusterOverview({ cluster, overview, notes = [], refreshing, onR
             <h2 id="ov-capacity">
               Usage and capacity<span className="ov-more">{overview.metrics ? "metrics.k8s.io, now" : "requests only: no metrics API"}</span>
             </h2>
-            <Usage label="CPU" capacity={overview.cpu} format={formatCpu} unit=" cores" />
-            <Usage label="Memory" capacity={overview.memory} format={formatMemory} unit="" />
+            <CapacityBar label="CPU" capacity={overview.cpu} format={formatCpu} unit=" cores" />
+            <CapacityBar label="Memory" capacity={overview.memory} format={formatMemory} unit="" />
           </section>
           <section className="ov-mini" aria-labelledby="ov-heaviest">
             <h2 id="ov-heaviest">Heaviest, by memory</h2>
@@ -124,29 +125,6 @@ export function ClusterOverview({ cluster, overview, notes = [], refreshing, onR
 }
 
 const share = (part: number, whole: number) => (whole > 0 ? Math.min(100, Math.round((part / whole) * 100)) : 0);
-
-function Usage({ label, capacity, format, unit }: { label: string; capacity: Capacity; format: (value: number) => string; unit: string }) {
-  const { used, requested, allocatable } = capacity;
-  const parts = [used !== null && `used ${format(used)}`, `requested ${format(requested)}`, `allocatable ${format(allocatable)}${unit}`].filter(Boolean);
-  return (
-    <div className="ov-tri">
-      <span className="ov-l">{label}</span>
-      <div className="ov-tb" role="img" aria-label={`${label}: ${parts.join(", ")}`}>
-        <i className="req" style={{ width: `${share(requested, allocatable)}%` }} />
-        {used !== null && <i className="used" style={{ width: `${share(used, allocatable)}%` }} />}
-      </div>
-      <span className="mono">
-        {used !== null && (
-          <>
-            {format(used)} <span className="faint">used</span> &middot;{" "}
-          </>
-        )}
-        {format(requested)} <span className="faint">requested</span> &middot; {format(allocatable)}
-        {unit}
-      </span>
-    </div>
-  );
-}
 
 function Heaviest({ title, all }: { title: string; all: Heavy[] }) {
   const most = all[0]?.memory || 1;

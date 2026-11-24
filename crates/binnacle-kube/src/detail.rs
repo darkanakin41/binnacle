@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::health::{Health, evaluate};
+use crate::overview::{NodeCapacity, node_capacity};
 use crate::provenance::{self, Confidence, Metadata, Provenance, Rule};
 use crate::secrets::{is_secret, masked};
 use crate::store::Column;
@@ -41,6 +42,9 @@ pub struct Detail {
     /// The hosts and paths of each route of a Traefik IngressRoute, in order, None for a rule they do not read; empty
     /// for other objects.
     pub routes: Vec<Option<traefik::Matched>>,
+    /// The use, requests and pods of a Node against its allocatable; None for other kinds, or when the user may not
+    /// list the pods of every namespace.
+    pub node_capacity: Option<NodeCapacity>,
 }
 
 /// An Argo CD Application and its sync policy, which says whether Argo CD reverts a change made on the cluster.
@@ -247,6 +251,10 @@ pub async fn read(
     } else {
         Vec::new()
     };
+    let node_capacity = match (kind.resource.group.as_str(), kind.resource.kind.as_str()) {
+        ("", "Node") if children.is_some() => node_capacity(client, &object).await.ok(),
+        _ => None,
+    };
     Ok(Detail {
         object,
         health,
@@ -258,6 +266,7 @@ pub async fn read(
         upstream,
         certificate,
         routes,
+        node_capacity,
     })
 }
 

@@ -79,6 +79,56 @@ pub struct Heavy {
     pub memory: f64,
 }
 
+/// The CPU, memory and pods of one node against its allocatable.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct NodeCapacity {
+    pub cpu: Capacity,
+    pub memory: Capacity,
+    /// The pods that run on it count as both used and requested.
+    pub pods: Capacity,
+}
+
+/// The capacity of the node `node`, its object as the API server sends it: the requests of the pods that run on it,
+/// and its use when the cluster serves the metrics API.
+pub async fn node_capacity(client: &Client, node: &Value) -> Result<NodeCapacity, ConnectError> {
+    let node: NodeItem = serde_json::from_value(node.clone())?;
+    let name = &node.metadata.name;
+    let pods: Vec<PodItem> = list(
+        client,
+        &format!("/api/v1/pods?fieldSelector=spec.nodeName%3D{name},status.phase!%3DSucceeded,status.phase!%3DFailed"),
+    )
+    .await?;
+    let usage = served(
+        get(
+            client,
+            &format!("/apis/metrics.k8s.io/v1beta1/nodes/{name}"),
+        )
+        .await,
+    )?
+    .map(|usage| serde_json::json!({ "items": [usage] }));
+    Ok(capacity_of(&node, &pods, usage.as_ref()))
+}
+
+fn capacity_of(node: &NodeItem, pods: &[PodItem], node_metrics: Option<&Value>) -> NodeCapacity {
+    let summary = summarize(std::slice::from_ref(node), pods, node_metrics, None);
+    let running = pods.len() as f64;
+    NodeCapacity {
+        cpu: summary.cpu,
+        memory: summary.memory,
+        pods: Capacity {
+            used: Some(running),
+            requested: running,
+            allocatable: node
+                .status
+                .allocatable
+                .pods
+                .as_deref()
+                .and_then(quantity)
+                .unwrap_or_default(),
+        },
+    }
+}
+
 pub async fn overview(client: &Client) -> Result<Overview, ConnectError> {
     let (mut concerns, mut healthy) = (Vec::new(), 0);
     for (id, path) in CHECKED {
@@ -539,6 +589,8 @@ struct Resources {
 struct Quantities {
     cpu: Option<String>,
     memory: Option<String>,
+    /// Set in an allocatable map only.
+    pods: Option<String>,
 }
 
 impl Quantities {
@@ -656,6 +708,31 @@ mod tests {
         let node = &overview.nodes[0];
         assert!(node.ready && node.control_plane);
         assert_eq!(node.memory.used, Some(950.0 * MI));
+    }
+
+    #[test]
+    fn compares_the_use_requests_and_pods_of_one_node_to_its_allocatable() {
+        let node = node("n1", json!([]));
+        let capacity = capacity_of(&node, &pods(), Some(&metrics().0));
+        assert_eq!(
+            capacity.cpu,
+            Capacity {
+                used: Some(1.5),
+                requested: 1.25,
+                allocatable: 4.0
+            }
+        );
+        assert_eq!(capacity.memory.requested, 600.0 * MI);
+        assert_eq!(
+            capacity.pods,
+            Capacity {
+                used: Some(2.0),
+                requested: 2.0,
+                allocatable: 110.0
+            }
+        );
+        // Without the metrics API only the use is unknown.
+        assert_eq!(capacity_of(&node, &pods(), None).memory.used, None);
     }
 
     #[test]

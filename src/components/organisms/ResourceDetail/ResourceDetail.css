@@ -210,6 +210,11 @@
   background: var(--fg);
 }
 
+.tris {
+  display: grid;
+  gap: var(--s3);
+}
+
 .captable {
   border-collapse: collapse;
   font-size: var(--t12);

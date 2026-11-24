@@ -1,5 +1,8 @@
 import { Fragment } from "react";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
+import { CapacityBar } from "../../molecules/CapacityBar/CapacityBar";
+import { formatCpu, formatMemory } from "../../../metrics";
+import type { NodeCapacity } from "../../../overview";
 import { PodSections, type OpenLogs, type Pod } from "./Containers";
 import { WorkloadSections } from "./Workload";
 import { age, relative } from "../ResourceList/columns";
@@ -84,7 +87,7 @@ export function KindSections({ detail, onOpen, secret, onLogs }: Props) {
     case "autoscaling/HorizontalPodAutoscaler":
       return <HpaSections hpa={as<Hpa>(object)} namespace={object.metadata.namespace ?? ""} onOpen={onOpen} />;
     case "/Node":
-      return <Capacity node={as<Node>(object)} />;
+      return detail.nodeCapacity ? <NodeCapacitySection capacity={detail.nodeCapacity} /> : <Capacity node={as<Node>(object)} />;
     case "batch/Job":
       return <Completions job={as<Job>(object)} />;
     case "batch/CronJob":
@@ -289,6 +292,19 @@ function HpaSections({ hpa, namespace, onOpen }: { hpa: Hpa; namespace: string; 
   );
 }
 
+function NodeCapacitySection({ capacity }: { capacity: NodeCapacity }) {
+  return (
+    <Section title="Used, requested, allocatable">
+      <div className="tris">
+        <CapacityBar label="CPU" capacity={capacity.cpu} format={formatCpu} unit=" cores" />
+        <CapacityBar label="Memory" capacity={capacity.memory} format={formatMemory} unit="" />
+        <CapacityBar label="Pods" capacity={capacity.pods} format={String} unit="" />
+      </div>
+    </Section>
+  );
+}
+
+/** A node's capacity against its allocatable, when the user may not list the pods its requests come from. */
 function Capacity({ node: { status } }: { node: Node }) {
   const resources = Object.keys(status?.capacity ?? {});
   if (resources.length === 0) return null;

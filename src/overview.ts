@@ -16,6 +16,8 @@ export type Concern = {
 };
 /** CPU in cores, memory in bytes; `used` is null without the metrics API. */
 export type Capacity = { used: number | null; requested: number; allocatable: number };
+/** One node's capacity, from `resource_detail`; its running pods count as both used and requested. */
+export type NodeCapacity = { cpu: Capacity; memory: Capacity; pods: Capacity };
 export type NodeUse = { name: string; controlPlane: boolean; ready: boolean; cpu: Capacity; memory: Capacity };
 export type Heavy = { name: string; cpu: number; memory: number };
 export type Overview = {
