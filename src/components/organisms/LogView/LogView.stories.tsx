@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, mocked, userEvent } from "storybook/test";
 import type { Level, LogLine, StreamState } from "../../../logs";
@@ -38,6 +38,9 @@ const meta = {
     width: Math.max(...TEXTS.map((text) => text.length)),
     search: "",
     onSearch: fn(),
+    matches: 0,
+    onMatch: fn(),
+    received: LINES.length,
     following: true,
     onFollow: fn(),
     level: "other",
@@ -133,12 +136,42 @@ export const OnePod: Story = {
   },
 };
 
-/** Rust filters the lines; the view marks the matches. */
+/** The search keeps every line: lines with a match are tinted, the current match stands out, and n, N, Enter and
+ * Esc move or clear it. Searching stops following. */
 export const Search: Story = {
-  args: { search: "502", lines: LINES.filter((line) => line.text.includes("502")), total: 2 },
+  args: { search: "502", matches: 2, match: { nth: 1, row: 3 }, following: false },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.getByText("2 of 2")).toBeVisible();
+    await expect(canvas.getByText("Paused while you search.", { exact: false })).toBeVisible();
+    const log = canvas.getByRole("log");
+    await expect(log.querySelectorAll(".logv-line")).toHaveLength(LINES.length);
+    await expect(log.querySelectorAll(".logv-line.hit")).toHaveLength(2);
+    const marks = canvas.getAllByText("502", { selector: "mark" });
+    await expect(marks.map((mark) => mark.classList.contains("cur"))).toEqual([false, true]);
+    await expect(marks[1]).toHaveTextContent("502");
+    await expect(marks[1].closest(".logv-line")).toHaveTextContent("/api/models");
+    log.focus();
+    await userEvent.keyboard("n");
+    await expect(args.onMatch).toHaveBeenLastCalledWith(1);
+    await userEvent.keyboard("N");
+    await expect(args.onMatch).toHaveBeenLastCalledWith(-1);
+    await userEvent.click(canvas.getByRole("searchbox", { name: "Search the logs" }));
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onMatch).toHaveBeenLastCalledWith(1);
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await expect(args.onMatch).toHaveBeenLastCalledWith(-1);
+    await userEvent.keyboard("n");
+    await expect(args.onMatch).toHaveBeenCalledTimes(4);
+    await userEvent.keyboard("{Escape}");
+    await expect(args.onSearch).toHaveBeenLastCalledWith("");
+  },
+};
+
+export const NoMatch: Story = {
+  args: { search: "absent", matches: 0, match: null },
   play: async ({ canvas }) => {
-    await expect(canvas.getByText("2 lines")).toBeVisible();
-    await expect(canvas.getAllByText("502", { selector: "mark" })).toHaveLength(2);
+    await expect(canvas.getByText("No match")).toBeVisible();
+    await expect(canvas.getByRole("log").querySelectorAll(".logv-line.hit")).toHaveLength(0);
   },
 };
 
@@ -182,12 +215,18 @@ export const WithoutTimestamps: Story = {
   },
 };
 
-/** Scrolled up: new lines only grow the count, and End or the button follows again. */
+/** Scrolled up: new lines only grow the count of lines since the pause, and End or the button follows again. */
 export const Paused: Story = {
-  args: { following: false, total: 148 },
+  args: { following: false, received: 1000 },
+  render: function Render(args) {
+    const [received, setReceived] = useState(args.received);
+    useEffect(() => setReceived((before) => before + 148), []);
+    return <LogView {...args} received={received} />;
+  },
   play: async ({ canvas, args }) => {
-    await expect(canvas.getByText("Paused. 148 lines kept.")).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "Jump to latest" }));
+    await expect(await canvas.findByText("148 new lines")).toBeVisible();
+    await expect(canvas.getByText("148 new lines").parentElement).toHaveTextContent("Paused. 148 new lines since 14:06:45.");
+    await userEvent.click(canvas.getByRole("button", { name: /Jump to latest/ }));
     await expect(args.onFollow).toHaveBeenCalledWith(true);
     canvas.getByRole("log").focus();
     await userEvent.keyboard("{End}");

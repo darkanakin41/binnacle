@@ -1,5 +1,5 @@
-# Two pods that print a numbered line every half second, every fifth one with "needle", for the logs e2e test;
-# `make e2e` creates them.
+# Two pods that print a numbered line every half second, every fifth one with "needle", every seventh other one at
+# level error, and every eleventh other one 300 characters wide, for the logs e2e test; `make e2e` creates them.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -16,4 +16,12 @@ spec:
       containers:
         - name: logger
           image: busybox:1.37
-          command: ["sh", "-c", 'i=0; while true; do i=$((i+1)); if [ $((i % 5)) -eq 0 ]; then echo "$HOSTNAME needle $i"; else echo "$HOSTNAME line $i"; fi; sleep 0.5; done']
+          command:
+            - sh
+            - -c
+            - >-
+              i=0; long=$(head -c 300 /dev/zero | tr "\0" x); while true; do i=$((i+1));
+              if [ $((i % 5)) -eq 0 ]; then echo "$HOSTNAME needle $i";
+              elif [ $((i % 7)) -eq 0 ]; then echo "level=error $HOSTNAME line $i";
+              elif [ $((i % 11)) -eq 0 ]; then echo "$HOSTNAME $long $i";
+              else echo "$HOSTNAME line $i"; fi; sleep 0.5; done

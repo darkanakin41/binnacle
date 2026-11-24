@@ -128,7 +128,7 @@ pub enum Level {
 pub struct LogQuery {
     /// Only the lines at this level or above.
     pub level: Level,
-    /// Only the lines that contain it, ignoring ASCII case.
+    /// The lines that contain it, ignoring ASCII case, are matches; it keeps the other lines.
     pub search: String,
     /// The columns a wrapped line fills before the next row; 0 when lines do not wrap.
     pub cols: usize,
@@ -164,6 +164,13 @@ pub struct LogStore {
     rev: u64,
 }
 
+/// A line that contains the search: the `nth` of them from 0, which starts at `row`.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct LogMatch {
+    pub nth: usize,
+    pub row: usize,
+}
+
 /// A line as the view shows it; `stream` indexes `LogWindow::streams`.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct LogLine<'a> {
@@ -185,15 +192,19 @@ pub struct StreamState<'a> {
     pub ended: bool,
 }
 
-/// The lines that contain the search, from `offset`, at most `limit` of them, of the `total` that do. The lines take
-/// `rows` rows in all, and the first one starts at `row`.
+/// The lines at the level, from `offset`, at most `limit` of them, of the `total` that are. The lines take `rows` rows
+/// in all, and the first one starts at `row`.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct LogWindow<'a> {
     pub total: usize,
     pub rows: usize,
     pub row: usize,
-    /// The columns of the widest line that contains the search, so the view scrolls sideways to the end of any line.
+    /// The columns of the widest line, so the view scrolls sideways to the end of any line.
     pub width: usize,
+    /// The lines that contain the search.
+    pub matches: usize,
+    /// The lines received since the view opened, counted on, unlike `total`, once the buffer is full.
+    pub received: u64,
     pub offset: usize,
     pub lines: Vec<LogLine<'a>>,
     pub streams: Vec<StreamState<'a>>,
@@ -258,18 +269,14 @@ impl LogStore {
             .map(|line| line.time.as_str())
     }
 
-    /// The lines at `query.level` or above that contain `query.search`, ignoring ASCII case, oldest first.
+    /// The lines at `query.level` or above, oldest first.
     fn matching(&self, query: &LogQuery) -> Vec<(usize, &Line)> {
-        let search = query.search.to_ascii_lowercase();
         let mut lines: Vec<_> = self
             .streams
             .iter()
             .enumerate()
             .flat_map(|(at, stream)| stream.lines.iter().map(move |line| (at, line)))
-            .filter(|(_, line)| {
-                line.level >= query.level
-                    && (search.is_empty() || line.text.to_ascii_lowercase().contains(&search))
-            })
+            .filter(|(_, line)| line.level >= query.level)
             .collect();
         lines.sort_unstable_by(|(_, a), (_, b)| (&a.time, a.seq).cmp(&(&b.time, b.seq)));
         lines
@@ -299,6 +306,14 @@ impl LogStore {
             rows: lines.iter().map(rows_of).sum(),
             row: lines[..offset].iter().map(rows_of).sum(),
             width: lines.iter().map(|(_, line)| line.width).max().unwrap_or(0),
+            matches: match query.search.as_str() {
+                "" => 0,
+                search => lines
+                    .iter()
+                    .filter(|(_, line)| contains(&line.text, search))
+                    .count(),
+            },
+            received: self.seq,
             offset,
             lines: shown
                 .iter()
@@ -312,6 +327,29 @@ impl LogStore {
                 .collect(),
             streams: self.states(),
         }
+    }
+
+    /// The `nth` line that contains `query.search` among the lines `query` picks, counted back from the last when
+    /// negative and around past either end; None when no line does.
+    pub fn find(&self, query: &LogQuery, nth: i64) -> Option<LogMatch> {
+        if query.search.is_empty() {
+            return None;
+        }
+        let mut row = 0;
+        let starts: Vec<usize> = self
+            .matching(query)
+            .into_iter()
+            .filter_map(|(_, line)| {
+                let start = row;
+                row += rows(line.width, query.cols);
+                contains(&line.text, &query.search).then_some(start)
+            })
+            .collect();
+        let nth = nth.rem_euclid(i64::try_from(starts.len()).ok().filter(|&n| n > 0)?) as usize;
+        Some(LogMatch {
+            nth,
+            row: starts[nth],
+        })
     }
 
     pub fn states(&self) -> Vec<StreamState<'_>> {
@@ -394,6 +432,13 @@ fn named(word: &str) -> Level {
 /// read such logs.
 fn columns(text: &str) -> usize {
     text.chars().map(|c| if c == '\t' { 8 } else { 1 }).sum()
+}
+
+/// Whether `text` contains `search`, ignoring ASCII case.
+fn contains(text: &str, search: &str) -> bool {
+    text.as_bytes()
+        .windows(search.len())
+        .any(|part| part.eq_ignore_ascii_case(search.as_bytes()))
 }
 
 /// The rows a line `width` columns wide takes when lines wrap at `cols` columns, or 1 when `cols` is 0.
@@ -591,13 +636,14 @@ mod tests {
         assert_eq!(window.lines[1].time, "2026-01-01T00:00:04.125000000Z");
         assert_eq!(window.width, "second a".len());
 
-        let found = store.window(Some(0), 1, &query("THIRD"));
-        assert_eq!((found.total, found.lines[0].text), (1, "third a"));
         assert_eq!(store.window(None, 2, &query("")).offset, 1);
         assert_eq!(
-            store.text(&query("only")),
-            "b 2026-01-01T00:00:04.125000000Z only b\n"
+            store.text(&query("")),
+            "a 2026-01-01T00:00:03.000000000Z second a\n\
+             b 2026-01-01T00:00:04.125000000Z only b\n\
+             a 2026-01-01T00:00:04.250000000Z third a\n"
         );
+        assert_eq!(store.window(None, 10, &query("")).received, 4);
     }
 
     #[test]
@@ -718,5 +764,33 @@ mod tests {
             ]
         );
         assert_eq!(texts(Level::Error), [(Level::Error, "level=error msg=c")]);
+    }
+
+    #[test]
+    fn counts_the_matches_of_the_search_and_finds_the_nth() {
+        let mut store = LogStore::new(&["a".into()], 10);
+        store.push(0, "2026-01-01T00:00:01Z GET /a 502");
+        store.push(0, "2026-01-01T00:00:02Z GET /b 200");
+        store.push(0, "2026-01-01T00:00:03Z level=error upstream 502");
+        store.push(0, "2026-01-01T00:00:04Z get /c 502");
+        let search = query("Get");
+        let window = store.window(None, 10, &search);
+        // The search keeps every line.
+        assert_eq!((window.total, window.matches), (4, 3));
+        let row = |nth| store.find(&search, nth).map(|found| (found.nth, found.row));
+        assert_eq!(row(0), Some((0, 0)));
+        assert_eq!(row(1), Some((1, 1)));
+        assert_eq!(row(-1), Some((2, 3)));
+        assert_eq!(row(3), Some((0, 0)));
+        assert_eq!(row(-4), Some((2, 3)));
+        let errors = LogQuery {
+            level: Level::Error,
+            search: "502".into(),
+            ..LogQuery::default()
+        };
+        assert_eq!(store.window(None, 10, &errors).matches, 1);
+        assert_eq!(store.find(&errors, 5).map(|found| found.row), Some(0));
+        assert_eq!(store.find(&query("absent"), 0), None);
+        assert_eq!(store.find(&query(""), 0), None);
     }
 }

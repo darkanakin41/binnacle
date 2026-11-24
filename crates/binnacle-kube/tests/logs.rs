@@ -255,19 +255,12 @@ async fn follows_new_lines_until_the_view_closes() {
         );
         assert!(window.lines[0].time.ends_with('Z'));
         // The last line: any other line that contains its text has a higher number, so it is not here yet.
-        let last = window.lines.last().unwrap().text;
-        let found = store.window(
-            None,
-            100,
-            &LogQuery {
-                search: last.to_uppercase(),
-                ..LogQuery::default()
-            },
-        );
-        assert_eq!(
-            found.lines.iter().map(|line| line.text).collect::<Vec<_>>(),
-            [last]
-        );
+        let last = LogQuery {
+            search: window.lines.last().unwrap().text.to_uppercase(),
+            ..LogQuery::default()
+        };
+        assert_eq!(store.window(None, 100, &last).matches, 1);
+        assert_eq!(store.find(&last, 0).unwrap().row, window.total - 1);
     }
 
     let live = streams.live.clone();

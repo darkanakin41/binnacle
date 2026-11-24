@@ -150,6 +150,10 @@
   background: var(--bg2);
 }
 
+.logv-line.hit {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
 .logv-time {
   color: var(--fg3);
 }
@@ -170,6 +174,11 @@
   background: color-mix(in srgb, var(--accent) 35%, transparent);
   color: var(--fg);
   border-radius: 2px;
+}
+
+.logv-text mark.cur {
+  background: var(--accent);
+  color: var(--accentfg);
 }
 
 .logv-tag {

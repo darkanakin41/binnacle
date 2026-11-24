@@ -891,6 +891,7 @@ pub fn run() {
             logs::log_pods,
             logs::open_logs,
             logs::log_window,
+            logs::log_match,
             logs::save_logs,
             logs::close_logs,
             shell::open_shell,

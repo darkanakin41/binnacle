@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use binnacle_kube::logs::{LogOptions, LogPod, LogQuery, LogStreams, Order};
+use binnacle_kube::logs::{LogMatch, LogOptions, LogPod, LogQuery, LogStreams, Order};
 use binnacle_kube::{ConnectError, WatchManager};
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
 use tauri::{AppHandle, Manager, State};
@@ -54,6 +54,8 @@ impl LogViews {
                         "total": window.total,
                         "rows": window.rows,
                         "width": window.width,
+                        "matches": window.matches,
+                        "received": window.received,
                         "streams": window.streams,
                     }))
                 }
@@ -132,6 +134,19 @@ pub fn log_window(
     drop(store);
     view.query = Query { row, limit, query };
     Ok(Response::new(json))
+}
+
+/// The `nth` line that contains `query.search`, counted back from the last when negative and around past either end.
+#[tauri::command]
+pub fn log_match(
+    views: State<LogViews>,
+    view: u32,
+    query: LogQuery,
+    nth: i64,
+) -> Result<Option<LogMatch>, String> {
+    let views = views.views.lock().unwrap();
+    let view = views.get(&view).ok_or("no such log view")?;
+    Ok(view.streams.store.lock().unwrap().find(&query, nth))
 }
 
 /// Asks where to save the lines of a view that `query` picks, and writes them; false when the user cancels.

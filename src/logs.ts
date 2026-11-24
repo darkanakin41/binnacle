@@ -13,12 +13,26 @@ export type LogLine = { stream: number; time: string; text: string; level: Level
 export type StreamState = { pod: string; error?: string; ended: boolean };
 
 /**
- * `lines` from `offset` of the `total` that contain the search, the widest `width` columns wide. The lines take `rows`
- * rows, and the first shown starts at `row`. Updates of a view that does not follow leave the lines out.
+ * `lines` from `offset` of the `total` at the level, the widest `width` columns wide. The lines take `rows` rows, and
+ * the first shown starts at `row`. `matches` lines contain the search; `received` counts the lines since the view
+ * opened, also once the buffer is full. Updates of a view that does not follow leave the lines out.
  */
-export type LogWindow = { total: number; rows: number; width: number; offset?: number; row?: number; lines?: LogLine[]; streams: StreamState[] };
+export type LogWindow = {
+  total: number;
+  rows: number;
+  width: number;
+  matches: number;
+  received: number;
+  offset?: number;
+  row?: number;
+  lines?: LogLine[];
+  streams: StreamState[];
+};
 
-/** The lines at `level` or above; `cols` is the columns a wrapped line fills before the next row, 0 when lines do not wrap. */
+/** The `nth` line from 0 that contains the search, which starts at `row`. */
+export type LogMatch = { nth: number; row: number };
+
+/** The lines at `level` or above, of which those that contain `search` are matches; `cols` is the columns a wrapped line fills before the next row, 0 when lines do not wrap. */
 export type LogQuery = { level: Level; search: string; cols: number };
 
 export type LogPod = { name: string; created: string; node: string; status: Status; problem: boolean };
@@ -43,6 +57,11 @@ export function openLogs(context: string, namespace: string, pods: string[], opt
 /** `limit` lines from the one that holds `row`; a `row` of null asks for the last ones, and keeps sending them as lines arrive. */
 export function logWindow(view: number, row: number | null, limit: number, query: LogQuery): Promise<LogWindow> {
   return invoke("log_window", { view, row, limit, query });
+}
+
+/** The `nth` line that contains `query.search`, counted back from the last when negative and around past either end; null when none does. */
+export function logMatch(view: number, query: LogQuery, nth: number): Promise<LogMatch | null> {
+  return invoke("log_match", { view, query, nth });
 }
 
 /** Asks where to save the lines `query` picks; false when the user cancels. */

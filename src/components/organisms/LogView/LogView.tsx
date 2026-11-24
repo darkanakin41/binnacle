@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import type { Level, LogLine, StreamState } from "../../../logs";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import type { Level, LogLine, LogMatch, StreamState } from "../../../logs";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
+import { Kbd } from "../../atoms/Kbd/Kbd";
 import { Segmented } from "../../molecules/Segmented/Segmented";
 import { editable } from "../../../keyboard/keys";
 import "./LogView.css";
@@ -10,7 +11,7 @@ type Props = {
   /** What the logs are of, such as `pod/web-1` or `deploy/web`. */
   label: string;
   streams: StreamState[];
-  /** The lines from `offset` of the `total` that contain the search; the first starts at `row` of `rows`. */
+  /** The lines from `offset` of the `total` at the level; the first starts at `row` of `rows`. */
   lines: LogLine[];
   offset: number;
   row: number;
@@ -20,8 +21,15 @@ type Props = {
   width: number;
   loading?: boolean;
   error?: string;
+  /** Lines that contain it, ignoring case, are marked; `matches` of them do, and `match` is the one shown. */
   search: string;
   onSearch: (search: string) => void;
+  matches: number;
+  match?: LogMatch | null;
+  /** Asks for the next or the previous match. */
+  onMatch: (step: 1 | -1) => void;
+  /** The lines received since the view opened, which tells how many arrived while it does not follow. */
+  received: number;
   /** Shows the last lines as they arrive; scrolling up stops it. */
   following: boolean;
   onFollow: (following: boolean) => void;
@@ -51,14 +59,14 @@ type Props = {
  * of the window even when lines wrap. */
 export const LINE_HEIGHT = 20;
 const OVERSCAN = 40;
+const STEP = 20;
+// The log colours of the themes; a sixth stream reuses the first colour with its own letter.
+const COLOURS = 5;
 const LEVELS: { value: Level; label: string }[] = [
   { value: "other", label: "All" },
   { value: "warn", label: "Warn+" },
   { value: "error", label: "Error" },
 ];
-const STEP = 20;
-// The log colours of the themes; a sixth stream reuses the first colour with its own letter.
-const COLOURS = 5;
 
 export const tagOf = (stream: number) => String.fromCharCode(65 + stream);
 
@@ -70,15 +78,20 @@ function Tag({ stream }: { stream: number }) {
   );
 }
 
-/** `text` with each match of `search`, ignoring case, marked. */
-function marked(text: string, search: string): ReactNode {
+/** `text` with each match of `search`, ignoring case, marked; the first one stands out on the `current` match. */
+function marked(text: string, search: string, current: boolean): ReactNode {
   if (!search) return text;
   const lower = text.toLowerCase();
   const needle = search.toLowerCase();
   const parts: ReactNode[] = [];
   let from = 0;
   for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, from)) {
-    parts.push(text.slice(from, at), <mark key={at}>{text.slice(at, at + needle.length)}</mark>);
+    parts.push(
+      text.slice(from, at),
+      <mark key={at} className={current && parts.length === 0 ? "cur" : undefined}>
+        {text.slice(at, at + needle.length)}
+      </mark>,
+    );
     from = at + needle.length;
   }
   parts.push(text.slice(from));
@@ -87,11 +100,14 @@ function marked(text: string, search: string): ReactNode {
 
 /** A virtual log of one or more pods: Rust keeps the lines and filters them, and sends the window the view shows. */
 export function LogView(props: Props) {
-  const { label, streams, lines, offset, row, rows, total, width, loading, error, search, onSearch, following, onFollow, wrap, onWrap } = props;
+  const { label, streams, lines, offset, row, rows, total, width, loading, error, search, onSearch, matches, match, onMatch, received } = props;
+  const { following, onFollow, wrap, onWrap } = props;
   const { level, onLevel, timestamps, onTimestamps } = props;
   const { previous, onPrevious, containers, container, onContainer, onDownload, picker } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLSpanElement>(null);
+  // Set when the view moves to a match, until the match's line renders and it scrolls sideways to it too.
+  const reveal = useRef(false);
   const live = useRef({ onRange: props.onRange, onFollow, following });
   live.current = { onRange: props.onRange, onFollow, following };
   const several = streams.length > 1;
@@ -129,16 +145,49 @@ export function LogView(props: Props) {
     if (following) element.scrollTop = element.scrollHeight;
   }, [following, lines, total]);
 
+  useLayoutEffect(() => {
+    if (!match) return;
+    const element = scroller.current!;
+    element.scrollTop = match.row * LINE_HEIGHT - (element.clientHeight - LINE_HEIGHT) / 2;
+    reveal.current = true;
+  }, [match]);
+
+  useLayoutEffect(() => {
+    const current = reveal.current && scroller.current!.querySelector("mark.cur");
+    if (!current) return;
+    reveal.current = false;
+    current.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+
+  // The new lines count from where following stopped.
+  const [paused, setPaused] = useState<{ received: number; time?: string }>();
+  if (following && paused) setPaused(undefined);
+  else if (!following && !paused) setPaused({ received, time: lines[lines.length - 1]?.time });
+  const arrived = received - (paused?.received ?? received);
+
   const onKeyDown = (event: KeyboardEvent) => {
-    if (editable(event.target) || event.ctrlKey || event.altKey || event.metaKey) return;
-    if (event.key === "End") onFollow(true);
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.key === "Escape" && search) onSearch("");
+    else if (editable(event.target)) {
+      if (event.key === "Enter" && search) onMatch(event.shiftKey ? -1 : 1);
+      else return;
+    } else if (event.key === "End") onFollow(true);
     else if (event.key === "w") onWrap(!wrap);
+    else if (event.key === "n" && search) onMatch(1);
+    else if (event.key === "N" && search) onMatch(-1);
     else return;
     event.preventDefault();
   };
 
   const failed = streams.filter((stream) => stream.error);
-  const after = Math.max(0, rows - row - lines.reduce((sum, line) => sum + line.rows, 0));
+  const needle = search.toLowerCase();
+  let start = row;
+  const shown = lines.map((line) => {
+    const at = start;
+    start += line.rows;
+    return { line, current: match?.row === at, hit: needle !== "" && line.text.toLowerCase().includes(needle) };
+  });
+  const after = Math.max(0, rows - start);
 
   return (
     <section className="logv" aria-label={`Logs of ${label}`} style={{ "--logline": `${LINE_HEIGHT}px` } as CSSProperties} onKeyDown={onKeyDown}>
@@ -159,7 +208,7 @@ export function LogView(props: Props) {
           <Input type="search" className="logv-search" aria-label="Search the logs" placeholder="Search" value={search} onChange={(e) => onSearch(e.target.value)} />
           {search && (
             <span className="logv-count" aria-live="polite">
-              {total} {total === 1 ? "line" : "lines"}
+              {match && matches > 0 ? `${match.nth + 1} of ${matches}` : "No match"}
             </span>
           )}
           <Segmented label="Level" options={LEVELS} value={level} onChange={onLevel} />
@@ -212,11 +261,9 @@ export function LogView(props: Props) {
           <p className="logv-empty">
             {loading
               ? "Loading"
-              : search
-                ? "No line contains the search."
-                : level !== "other"
-                  ? "No line at this level."
-                  : failed.length > 0
+              : level !== "other"
+                ? "No line at this level."
+                : failed.length > 0
                   ? `Waiting for the logs: ${failed[0].error}`
                   : streams.some((stream) => stream.ended)
                     ? "The log is empty."
@@ -224,15 +271,19 @@ export function LogView(props: Props) {
           </p>
         ) : (
           <>
-            {lines.map((line, i) => (
-              <div key={offset + i} className={`logv-line ${line.level}`} style={{ minHeight: line.rows * LINE_HEIGHT }}>
+            {shown.map(({ line, current, hit }, i) => (
+              <div
+                key={offset + i}
+                className={["logv-line", line.level, hit && "hit"].filter(Boolean).join(" ")}
+                style={{ minHeight: line.rows * LINE_HEIGHT }}
+              >
                 {several && <Tag stream={line.stream} />}
                 {timestamps && (
                   <time className="logv-time" dateTime={line.time} title={line.time}>
                     {line.time.slice(11, 23)}
                   </time>
                 )}
-                <span className="logv-text">{marked(line.text, search)}</span>
+                <span className="logv-text">{marked(line.text, search, current)}</span>
               </div>
             ))}
             <div aria-hidden="true" style={{ height: after * LINE_HEIGHT }} />
@@ -241,9 +292,15 @@ export function LogView(props: Props) {
       </div>
       {!following && total > 0 && (
         <div className="logv-paused">
-          <span>Paused. {total} lines kept.</span>
+          <span>
+            {search ? "Paused while you search. " : "Paused. "}
+            <strong>
+              {arrived} new {arrived === 1 ? "line" : "lines"}
+            </strong>
+            {paused?.time && ` since ${paused.time.slice(11, 19)}`}.
+          </span>
           <Button size="sm" onClick={() => onFollow(true)}>
-            Jump to latest
+            Jump to latest <Kbd>End</Kbd>
           </Button>
         </div>
       )}

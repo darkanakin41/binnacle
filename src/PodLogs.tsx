@@ -3,7 +3,7 @@ import type { ConnectError } from "./App";
 import type { ClusterSettings } from "./clusters";
 import { LogView } from "./components/organisms/LogView/LogView";
 import { PodPicker, type PickOrder } from "./components/molecules/PodPicker/PodPicker";
-import { closeLogs, logPods, logWindow, openLogs, saveLogs, type Level, type LogLine, type LogPod, type StreamState } from "./logs";
+import { closeLogs, logMatch, logPods, logWindow, openLogs, saveLogs, type Level, type LogMatch, type LogPod, type LogWindow } from "./logs";
 
 /** The logs of one pod, or of the pods a workload's label selector matches. */
 export type LogTarget = {
@@ -25,9 +25,9 @@ export function viewLogs(view: string): LogTarget | undefined {
   return view.startsWith(PREFIX) ? JSON.parse(view.slice(PREFIX.length)) : undefined;
 }
 
-type Shown = { total: number; rows: number; width: number; offset: number; row: number; lines: LogLine[]; streams: StreamState[] };
+type Shown = Required<LogWindow>;
 
-const EMPTY: Shown = { total: 0, rows: 0, width: 0, offset: 0, row: 0, lines: [], streams: [] };
+const EMPTY: Shown = { total: 0, rows: 0, width: 0, matches: 0, received: 0, offset: 0, row: 0, lines: [], streams: [] };
 
 /** `container` is the one shown first, the first of `containers` by default. */
 type Props = LogTarget & { container?: string; settings?: ClusterSettings["logs"] };
@@ -44,6 +44,9 @@ export function PodLogs({ context, namespace, label, containers, container: firs
   const [wrap, setWrap] = useState(false);
   const [level, setLevel] = useState<Level>("other");
   const [range, setRange] = useState({ row: 0, limit: 0, cols: 0 });
+  // The match to show: an index Rust counts around past either end, -1 for the last. A new object asks again.
+  const [want, setWant] = useState({ nth: -1 });
+  const [found, setFound] = useState<LogMatch | null>(null);
   const [view, setView] = useState<number>();
   const [shown, setShown] = useState<Shown>(EMPTY);
   const [error, setError] = useState<string>();
@@ -99,6 +102,26 @@ export function PodLogs({ context, namespace, label, containers, container: firs
     );
   }, [view, range, following, level, search]);
 
+  // Searching stops following at the match, so new lines do not move it.
+  useEffect(() => {
+    if (view === undefined || !search) {
+      setFound(null);
+      return;
+    }
+    let current = true;
+    logMatch(view, { level, search, cols: range.cols }, want.nth).then(
+      (match) => {
+        if (!current) return;
+        setFound(match);
+        if (match) setFollowing(false);
+      },
+      (reason) => setError(String(reason)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [view, level, search, range.cols, want]);
+
   return (
     <LogView
       label={label}
@@ -109,14 +132,24 @@ export function PodLogs({ context, namespace, label, containers, container: firs
       rows={shown.rows}
       total={shown.total}
       width={shown.width}
+      matches={shown.matches}
+      match={found}
+      onMatch={(step) => setWant({ nth: (found?.nth ?? -1) + step })}
+      received={shown.received}
       loading={!error && view === undefined && candidates?.length !== 0}
       error={error}
       search={search}
-      onSearch={setSearch}
+      onSearch={(next) => {
+        setSearch(next);
+        setWant({ nth: -1 });
+      }}
       following={following}
       onFollow={setFollowing}
       level={level}
-      onLevel={setLevel}
+      onLevel={(next) => {
+        setLevel(next);
+        setWant({ nth: -1 });
+      }}
       wrap={wrap}
       onWrap={setWrap}
       timestamps={timestamps}

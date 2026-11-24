@@ -2,7 +2,7 @@
 // `make e2e` creates the deployment e2e/fixtures/logger.yaml describes: two pods that print numbered lines.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { By, until } from "selenium-webdriver";
+import { By, Key, until } from "selenium-webdriver";
 import { startApp, stopApp } from "./support/app.mjs";
 
 let driver;
@@ -26,7 +26,7 @@ const lines = () =>
     `return [...document.querySelectorAll('${LOG} .logv-line')].map((line) => [line.querySelector(".logv-tag")?.textContent, line.querySelector(".logv-text").textContent])`,
   );
 
-test("follows the logs of a deployment's two pods, and searches them", async () => {
+test("follows the logs of a deployment's two pods, wraps, filters and searches them", async () => {
   const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 10_000);
   await connect.click();
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
@@ -60,18 +60,44 @@ test("follows the logs of a deployment's two pods, and searches them", async () 
   const before = await last();
   await driver.wait(async () => (await last()) > before + 2, 10_000, "new lines");
 
+  // A line 300 characters wide scrolls sideways; wrapped, it does not.
+  const log = await driver.findElement(By.css(`${LOG} [role="log"]`));
+  const sideways = () => driver.executeScript("return arguments[0].scrollWidth - arguments[0].clientWidth", log);
+  await driver.wait(async () => (await sideways()) > 100, 30_000, "a line wider than the pane");
+  await log.sendKeys("w");
+  await driver.wait(async () => (await sideways()) <= 0, 10_000, "no sideways scroll once wrapped");
+  await log.sendKeys("w");
+
+  // The Level filter keeps the error lines only.
+  const levelOption = (name) => driver.findElement(By.xpath(`//section[@aria-label="Logs of deployment/e2e-logger"]//*[@aria-label="Level"]//label[normalize-space()="${name}"]`));
+  await levelOption("Error").click();
+  const levels = () => driver.executeScript(`return [...document.querySelectorAll('${LOG} .logv-line')].map((line) => line.classList.contains("error"))`);
+  await driver.wait(async () => {
+    const shown = await levels();
+    return shown.length > 0 && shown.every(Boolean);
+  }, 10_000, "only error lines");
+  await levelOption("All").click();
+  await driver.wait(async () => (await levels()).includes(false), 10_000, "every line again");
+
+  // Searching marks the matches among the other lines and stops following at the last one; N moves to the one before.
   await driver.findElement(By.css(`${LOG} input[aria-label="Search the logs"]`)).sendKeys("needle");
-  await driver.wait(
-    async () => {
-      const shown = await lines();
-      return shown.length > 0 && shown.every(([, text]) => text.includes(" needle "));
-    },
-    10_000,
-    "only the lines with needle",
-  );
+  const count = () => driver.findElement(By.css(`${LOG} .logv-count`)).getText();
+  await driver.wait(async () => /^\d+ of \d+$/.test(await count()), 10_000, "a match");
+  await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Logs of deployment/e2e-logger"]//button[.="Follow"]')), 10_000, "following paused");
   // Read in one script: new lines re-render the list, so an element reference can go stale.
-  const marks = await driver.executeScript(`return [...document.querySelectorAll('${LOG} .logv-text mark')].map((mark) => mark.textContent)`);
-  assert.ok(marks.length > 0 && marks[0] === "needle", String(marks));
-  assert.match(await driver.findElement(By.css(`${LOG} .logv-count`)).getText(), /^\d+ lines?$/);
+  const current = await driver.executeScript(`return [...document.querySelectorAll('${LOG} mark.cur')].map((mark) => mark.textContent)`);
+  assert.deepEqual(current, ["needle"]);
+  assert.ok((await lines()).some(([, text]) => !text.includes("needle")), "the lines without the search stay");
+  assert.match(await driver.findElement(By.css(`${LOG} .logv-paused`)).getText(), /Paused while you search\. \d+ new lines? since/);
+  const nth = Number((await count()).split(" ")[0]);
+  assert.ok(nth > 1, await count());
+  await log.sendKeys("N");
+  await driver.wait(async () => (await count()).startsWith(`${nth - 1} of `), 10_000, "the match before");
+
+  // Esc clears the search, and End follows again.
+  await log.sendKeys(Key.ESCAPE);
+  await driver.wait(async () => (await driver.findElements(By.css(`${LOG} .logv-count`))).length === 0, 10_000, "the search cleared");
+  await log.sendKeys(Key.END);
+  await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Logs of deployment/e2e-logger"]//button[.="Following"]')), 10_000, "following again");
   await resetLayout();
 });
