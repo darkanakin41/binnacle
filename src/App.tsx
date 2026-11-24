@@ -19,6 +19,7 @@ import { IdentityPicker, type Identity, type Impersonation } from "./components/
 import { ANYWHERE, editable, KEYMAP, PALETTE_HINTS, REGION_HINTS } from "./keyboard/keys";
 import { useFocusRegions } from "./keyboard/useFocusRegions";
 import { Palette, type Command, type Resource } from "./Palette";
+import { selectedDetailActions, type DetailActions } from "./detailActions";
 import { ResourceView, resourceView, viewResource } from "./ResourceView";
 import { PodLogs, logsView, viewLogs, type LogTarget } from "./PodLogs";
 import { PodShell, shellView, viewShell, type ShellTarget } from "./PodShell";
@@ -50,6 +51,7 @@ export default function App() {
   const [keys, setKeys] = useState(false);
   const [palette, setPalette] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState<string>();
+  const [selectedActions, setSelectedActions] = useState<DetailActions>();
   const [show, setShow] = useState<{ view: string; title?: string; beside?: boolean } | { closeBeside: true }>();
   const region = useFocusRegions();
   // The contexts whose list watch is down, which makes them read-only.
@@ -111,6 +113,8 @@ export default function App() {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setPaletteQuery(undefined);
+        // Read before the palette takes the focus from the selected detail.
+        setSelectedActions(selectedDetailActions());
         setPalette((open) => !open);
       } else if (event.key === "?" && !editable(event.target)) {
         event.preventDefault();
@@ -306,6 +310,7 @@ export default function App() {
                           onOutage={reportOutage}
                           onSearch={(query) => {
                             setPaletteQuery(query);
+                            setSelectedActions(undefined);
                             setPalette(true);
                           }}
                         />,
@@ -325,6 +330,7 @@ export default function App() {
         contexts={contexts}
         settings={clusterSettings}
         commands={commands}
+        actions={selectedActions}
         onOpen={openResource}
       />
       <StatusBar

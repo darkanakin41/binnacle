@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 import { kindIcon } from "../Sidebar/Sidebar";
 import { CommandPalette } from "./CommandPalette";
 
@@ -173,5 +173,32 @@ export const Commands: Story = {
   },
   play: async ({ canvas }) => {
     await expect(canvas.getAllByRole("option")).toHaveLength(2);
+  },
+};
+
+export const ActionsOnTheSelectedPod: Story = {
+  args: {
+    value: "",
+    highlight: undefined,
+    groups: [
+      {
+        title: "Actions on the selected pod",
+        items: [
+          { id: "action:logs", label: "Logs: pod/open-webui-6c8d9b7f4-q7m2x", keys: ["l"] },
+          { id: "action:edit", label: "Edit YAML: pod/open-webui-6c8d9b7f4-q7m2x", keys: ["e"] },
+          { id: "action:forward", label: "Port forward: pod/open-webui-6c8d9b7f4-q7m2x", keys: ["f"] },
+          { id: "action:delete", label: "Delete: pod/open-webui-6c8d9b7f4-q7m2x", keys: ["Ctrl", "D"] },
+        ],
+      },
+      { title: "Commands", items: [{ id: "keys", label: "Show all keys", keys: ["?"] }] },
+    ],
+  },
+  play: async ({ canvas, args }) => {
+    const group = canvas.getByRole("group", { name: "Actions on the selected pod" });
+    const logs = within(group).getByRole("option", { name: /Logs: pod\/open-webui/ });
+    await expect(logs).toHaveAttribute("aria-selected", "true");
+    await expect(within(logs).getByText("l")).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect(args.onPick).toHaveBeenCalledWith(args.groups[0].items[1]);
   },
 };

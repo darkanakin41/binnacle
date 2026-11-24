@@ -7,6 +7,7 @@ import { parseQuery } from "./palette/query";
 import { DEFAULT_PINNED, displayName, environmentOf, type AllClusterSettings } from "./clusters";
 import type { Status } from "./theme/status";
 import type { ConnectError } from "./App";
+import type { DetailActions } from "./detailActions";
 
 /** An object the palette found, as `search_resources` returns it, with its context. */
 export type Resource = { context: string; group: string; kind: string; namespace: string; name: string };
@@ -23,6 +24,8 @@ type Props = {
   contexts: string[];
   settings?: AllClusterSettings;
   commands: Command[];
+  /** The actions of the selected object, listed in their own group. */
+  actions?: DetailActions;
   onOpen: (resource: Resource) => void;
 };
 
@@ -39,7 +42,7 @@ function storedRecent(): Resource[] {
   }
 }
 
-export function Palette({ open, query: initial = "", onClose, contexts, settings, commands, onOpen }: Props) {
+export function Palette({ open, query: initial = "", onClose, contexts, settings, commands, actions, onOpen }: Props) {
   const [value, setValue] = useState("");
   const [found, setFound] = useState<Found[]>([]);
   const [busy, setBusy] = useState(false);
@@ -110,24 +113,27 @@ export function Palette({ open, query: initial = "", onClose, contexts, settings
     health: resource.health ?? undefined,
     cluster: { name: displayName(resource.context, settings?.[resource.context]), environment: environmentOf(resource.context, settings?.[resource.context]) },
   });
-  const matchingCommands = commands.filter((command) => command.label.toLowerCase().includes(query.text.toLowerCase()));
-  const commandItems = matchingCommands.map(({ id, label, keys }) => ({ id: `command:${id}`, label, keys }));
+  const matching = (list: Command[], prefix: string) =>
+    list.filter((command) => command.label.toLowerCase().includes(query.text.toLowerCase())).map(({ id, label, keys }) => ({ id: `${prefix}:${id}`, label, keys }));
+  const commandItems = matching(commands, "command");
+  const actionGroup = { title: `Actions on the selected ${actions?.kind}`, items: actions ? matching(actions.commands, "action") : [] };
   const groups: PaletteGroup[] =
     value.trim() === ""
       ? [
           { title: "Recent", items: recent.map(toItem) },
+          actionGroup,
           { title: "Commands", items: commandItems },
         ]
       : query.command
-        ? [{ title: "Commands", items: commandItems }]
-        : [
-            { title: "Resources", items: found.map(toItem) },
-            { title: "Commands", items: query.text && !query.kind && !query.cluster && !query.namespace ? commandItems : [] },
-          ];
+        ? [actionGroup, { title: "Commands", items: commandItems }]
+        : query.text && !query.kind && !query.cluster && !query.namespace
+          ? [{ title: "Resources", items: found.map(toItem) }, actionGroup, { title: "Commands", items: commandItems }]
+          : [{ title: "Resources", items: found.map(toItem) }];
 
   const pick = (item: PaletteItem) => {
     onClose();
-    const command = commands.find(({ id }) => `command:${id}` === item.id);
+    const command =
+      commands.find(({ id }) => `command:${id}` === item.id) ?? actions?.commands.find(({ id }) => `action:${id}` === item.id);
     if (command) return command.run();
     const hit = [...found, ...recent].find((candidate) => resourceId(candidate) === item.id);
     if (!hit) return;

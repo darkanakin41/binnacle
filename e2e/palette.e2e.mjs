@@ -11,7 +11,20 @@ before(async () => {
   driver = await startApp();
 });
 
-after(() => stopApp(driver));
+after(async () => {
+  await resetLayout().catch(() => {});
+  await stopApp(driver);
+});
+
+async function resetLayout() {
+  await driver.findElement(By.css('button[popovertarget="ws-layouts"]')).click();
+  await driver.findElement(By.xpath('//button[normalize-space()="Reset to default"]')).click();
+}
+
+async function click(element) {
+  await driver.executeScript('arguments[0].scrollIntoView({ block: "center" })', element);
+  await element.click();
+}
 
 const openPalette = () => driver.actions().keyDown(Key.CONTROL).sendKeys("k").keyUp(Key.CONTROL).perform();
 
@@ -59,5 +72,23 @@ test("Ctrl K shows the status of a crashing pod in its row", async () => {
   );
   // Between two restarts the pod shows Error, then CrashLoopBackOff: both fail.
   assert.match(await status.getAttribute("textContent"), /^(CrashLoop|Error)$/);
-  await driver.actions().sendKeys(Key.ESCAPE).perform();
+});
+
+test("Ctrl K on a pod detail lists its actions and Logs opens its Logs tab", async () => {
+  await driver.actions().sendKeys(Key.ENTER).perform();
+  const detail = '//section[contains(@class, "detail") and @aria-label="Pod e2e-crashloop"]';
+  const overview = await driver.wait(until.elementLocated(By.xpath(`${detail}//*[@role="tab" and .="Overview"]`)), 30_000);
+  await click(overview);
+
+  await openPalette();
+  const logs = await driver.wait(
+    until.elementLocated(By.xpath('//*[@role="group"][.//*[.="Actions on the selected pod"]]//*[@role="option"][contains(., "Logs: pod/e2e-crashloop")]')),
+    10_000,
+  );
+  assert.match(await logs.getAttribute("textContent"), /l$/);
+
+  await driver.actions().sendKeys("logs:").perform();
+  await driver.wait(until.elementLocated(By.xpath('//*[@role="option" and @aria-selected="true"][contains(., "Logs: pod/e2e-crashloop")]')), 10_000);
+  await driver.actions().sendKeys(Key.ENTER).perform();
+  await driver.wait(until.elementLocated(By.xpath(`${detail}//*[@role="tab" and .="Logs" and @aria-selected="true"]`)), 10_000);
 });
