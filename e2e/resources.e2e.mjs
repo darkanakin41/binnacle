@@ -44,6 +44,21 @@ test("filters the pods by text", async () => {
   await driver.wait(async () => (await names()).length > 2, 10_000, "every pod back");
 });
 
+test("filters the pods by name:, says where an empty filter ran, and clears it with Esc", async () => {
+  const filter = await driver.findElement(By.css('input[aria-label="Filter Pods"]'));
+  await filter.sendKeys("name:coredns");
+  await driver.wait(async () => {
+    const shown = await names();
+    return shown.length === 1 && shown[0].startsWith("coredns-");
+  }, 10_000, "only coredns left");
+  await filter.sendKeys(" ns:no-such-namespace");
+  const empty = await driver.wait(until.elementLocated(By.xpath('//h3[.="No Pods match name:coredns ns:no-such-namespace"]')), 10_000);
+  assert.match(await empty.findElement(By.xpath("./following-sibling::p")).getText(), /^The filter ran on \d+ Pods in all namespaces of /);
+  await filter.sendKeys(Key.ESCAPE);
+  await driver.wait(async () => (await names()).length > 2, 10_000, "every pod back");
+  assert.equal(await filter.getAttribute("value"), "");
+});
+
 test("sorts the pods by name both ways", async () => {
   const header = await driver.findElement(By.css(`${GRID} th button.sort`));
   assert.equal(await header.getText(), "Name");

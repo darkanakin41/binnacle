@@ -47,19 +47,18 @@ export type Entry = Row | { group: Group };
 
 export const entryKey = (entry: Entry) => ("group" in entry ? entry.group.key : entry.key);
 
-// `total` counts the entries, `count` the rows that pass the filter, `hidden` the rows it hides by default: completed pods,
-// Helm release Secrets.
+// `total` counts the entries, `count` the rows that pass the filter, `all` every row, `hidden` the rows it hides by default:
+// completed pods, Helm release Secrets.
 // `managers` are the Managed by kinds of all the rows, "" for none. Updates leave out `columns`, `rows` and `managers`
 // when they did not change.
-export type Window = { total: number; offset: number; count: number; hidden: number; columns?: Column[]; rows?: Entry[]; managers?: string[] };
+export type Window = { total: number; offset: number; count: number; all: number; hidden: number; columns?: Column[]; rows?: Entry[]; managers?: string[] };
 
 export type Sort = { column: string; descending?: boolean };
 
 export type Filter = {
+  /** The filter box: words, `name:`, `ns:`, `node:`, `status:`, `label:` and `k=v` terms, parsed in Rust (store.rs). */
   text?: string;
   namespaces?: string[];
-  // Equality-based label selector: `a=b,c!=d,e,!f`.
-  labels?: string;
   column?: { name: string; values: string[] };
   /** Only the unhealthy rows. */
   problems?: boolean;

@@ -18,9 +18,6 @@
   flex: 2 1 160px;
 }
 
-.rlist-bar .rlist-labels {
-  flex: 1 1 120px;
-}
 
 .rlist-sort {
   height: 28px;
@@ -102,4 +99,36 @@
 
 .rlist tr.group td {
   background: var(--bg1);
+}
+
+.rlist-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  align-items: center;
+  color: var(--fg2);
+  text-align: center;
+}
+
+.rlist-empty h3 {
+  margin: var(--s2) 0 0;
+  color: var(--fg);
+  font-size: var(--t14);
+  font-weight: 600;
+}
+
+.rlist-empty p {
+  max-width: 44ch;
+  margin: 0;
+  font-size: var(--t12);
+}
+
+.rlist-empty-actions {
+  display: flex;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+
+.rlist-empty a.btn {
+  text-decoration: none;
 }

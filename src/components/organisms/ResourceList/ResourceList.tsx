@@ -1,16 +1,23 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { entryKey, type Entry, type Column as ServerColumn, type Filter, type Sort } from "../../../table";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
+import { Kbd } from "../../atoms/Kbd/Kbd";
 import { FilterChips } from "../../molecules/FilterChips/FilterChips";
 import { Segmented } from "../../molecules/Segmented/Segmented";
 import { ROW_HEIGHT, Table } from "../Table/Table";
 import { entryColumns, listColumns } from "./columns";
+import { FIRST_USE } from "./firstUse";
 import "./ResourceList.css";
 
 type Props = {
   /** The kind in the plural, as the sidebar names it. */
   label: string;
+  /** `<API group>/<Kind>`, which picks the first-use text of an empty list. */
+  kind?: string;
+  /** Where the rows come from, for the empty states: the cluster, and the namespace of the context bar, if any. */
+  cluster: string;
+  namespace?: string;
   columns: ServerColumn[];
   /** The entries from `offset` of `total`. */
   rows: Entry[];
@@ -18,6 +25,8 @@ type Props = {
   total: number;
   /** The rows that pass the filter. */
   count: number;
+  /** Every row, before the filter. */
+  all?: number;
   /** The rows `hideToggle` hides. */
   hidden?: number;
   /** The label of the toggle that hides some rows, such as the completed pods or the Helm release Secrets. */
@@ -32,8 +41,10 @@ type Props = {
   onFilter: (filter: Filter) => void;
   /** Offers Warnings and All on the Type column, for events. */
   warningFilter?: boolean;
-  /** Why the label selector is not valid. */
+  /** Why a `label:` term of the filter is not valid. */
   labelError?: string;
+  /** Searches every cluster for the filter text. */
+  onSearch?: (text: string) => void;
   /** Pods and nodes: shows their CPU and memory use. */
   metrics?: boolean;
   /** Pods only: lists them by owner. */
@@ -54,11 +65,20 @@ const STEP = 10;
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
   const { label, columns, rows, offset, total, count, hidden = 0, loading, error, notice, sort, onSort, filter, onFilter, warningFilter, labelError } = props;
-  const { grouped, onGrouped, hideToggle, selectedKey, onSelect, managers = [], metrics } = props;
+  const { grouped, onGrouped, hideToggle, selectedKey, onSelect, managers = [], metrics, kind, cluster, namespace, all = 0, onSearch } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const onRange = useRef(props.onRange);
   onRange.current = props.onRange;
   const labelErrorId = useId();
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    if (!loading) return;
+    const start = Date.now();
+    setElapsed(0);
+    const tick = setInterval(() => setElapsed(Date.now() - start), 100);
+    return () => clearInterval(tick);
+  }, [loading]);
 
   useEffect(() => {
     const element = scroller.current!;
@@ -83,7 +103,40 @@ export function ResourceList(props: Props) {
     metrics,
   );
   const sortable = shown.filter((column) => column.sortable);
-  const filtered = !!(filter.text || filter.labels || filter.problems || filter.column || filter.managedBy !== undefined || (filter.hideCompleted && hidden > 0));
+  const filtered = !!(filter.text || filter.problems || filter.column || filter.managedBy !== undefined || (filter.hideCompleted && hidden > 0));
+  // Hiding the completed pods is the default view, not a filter the user set.
+  const clear = () => onFilter({ ...filter, text: undefined, problems: undefined, column: undefined, managedBy: undefined });
+  const about = kind ? FIRST_USE[kind] : undefined;
+  const empty = filtered ? (
+    <div className="rlist-empty">
+      <h3>No {label} match {filter.text || "the filters"}</h3>
+      <p>
+        The filter ran on {all} {label} in {namespace ?? "all namespaces"} of {cluster}.
+      </p>
+      <div className="rlist-empty-actions">
+        <Button size="sm" onClick={clear}>
+          Clear filter <Kbd>Esc</Kbd>
+        </Button>
+        {onSearch && filter.text && (
+          <Button size="sm" variant="ghost" onClick={() => onSearch(filter.text!)}>
+            Search all clusters <Kbd>Ctrl K</Kbd>
+          </Button>
+        )}
+      </div>
+    </div>
+  ) : about ? (
+    <div className="rlist-empty">
+      <h3>No {label} yet</h3>
+      <p>{about.text}</p>
+      <div className="rlist-empty-actions">
+        <a className="btn sm ghost" href={about.docs} target="_blank" rel="noreferrer">
+          Kubernetes docs
+        </a>
+      </div>
+    </div>
+  ) : (
+    `No ${label} in this cluster.`
+  );
 
   return (
     <section className={grouped ? "rlist grouped" : "rlist"} aria-label={label}>
@@ -92,18 +145,24 @@ export function ResourceList(props: Props) {
           type="search"
           className="rlist-text"
           aria-label={`Filter ${label}`}
-          placeholder="Filter by name, namespace or column"
+          placeholder="Filter by name, label or node"
+          title="name:, ns:, node:, status: or label: before a value, app=web for a label, or any word"
           value={filter.text ?? ""}
-          onChange={(e) => onFilter({ ...filter, text: e.target.value })}
-        />
-        <Input
-          className="rlist-labels"
-          aria-label="Label selector"
-          placeholder="app=web,tier!=db"
-          value={filter.labels ?? ""}
           aria-invalid={!!labelError}
           aria-describedby={labelError ? labelErrorId : undefined}
-          onChange={(e) => onFilter({ ...filter, labels: e.target.value })}
+          onChange={(e) => onFilter({ ...filter, text: e.target.value })}
+          onKeyDown={(e) => {
+            if (!filtered) return;
+            if (e.key === "Escape") {
+              // Keeps the focus here rather than going back to the list.
+              e.preventDefault();
+              clear();
+            } else if (onSearch && filter.text && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+              e.preventDefault();
+              e.stopPropagation();
+              onSearch(filter.text);
+            }
+          }}
         />
         {columns.some((column) => column.name === "Status") && (
           <FilterChips
@@ -184,7 +243,7 @@ export function ResourceList(props: Props) {
           </select>
         )}
         <span className="rlist-count" aria-live="polite">
-          {loading ? "Loading" : `${count} ${label}`}
+          {loading ? `Listing... ${(elapsed / 1000).toFixed(1)} s` : filtered ? `${count} of ${all} ${label}` : `${count} ${label}`}
         </span>
       </div>
       {labelError && (
@@ -210,7 +269,7 @@ export function ResourceList(props: Props) {
           onSelect={onSelect}
           loading={loading}
           error={rows.length > 0 ? undefined : error}
-          empty={filtered ? `No ${label} match the filters.` : `No ${label} in this cluster.`}
+          empty={empty}
           sort={{ key: sort.column, descending: sort.descending }}
           onSort={(column) => onSort({ column, descending: column === sort.column && !sort.descending })}
           offset={offset}

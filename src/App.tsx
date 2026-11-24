@@ -49,6 +49,7 @@ export default function App() {
   const home = useHome(setConnected, clusterSettings ?? {});
   const [keys, setKeys] = useState(false);
   const [palette, setPalette] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState<string>();
   const [show, setShow] = useState<{ view: string; title?: string; beside?: boolean }>();
   const region = useFocusRegions();
   // The contexts whose list watch is down, which makes them read-only.
@@ -109,6 +110,7 @@ export default function App() {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        setPaletteQuery(undefined);
         setPalette((open) => !open);
       } else if (event.key === "?" && !editable(event.target)) {
         event.preventDefault();
@@ -301,6 +303,10 @@ export default function App() {
                           namespace={namespaceOf(connected)}
                           onOpen={(resource) => openResource(resource, true)}
                           onOutage={reportOutage}
+                          onSearch={(query) => {
+                            setPaletteQuery(query);
+                            setPalette(true);
+                          }}
                         />,
                       )
                     );
@@ -311,7 +317,7 @@ export default function App() {
           )}
         </main>
       </div>
-      <Palette open={palette} onClose={() => setPalette(false)} contexts={contexts} commands={commands} onOpen={openResource} />
+      <Palette open={palette} query={paletteQuery} onClose={() => setPalette(false)} contexts={contexts} commands={commands} onOpen={openResource} />
       <StatusBar
         hints={
           palette

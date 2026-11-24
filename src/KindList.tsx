@@ -9,7 +9,7 @@ import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
 import type { ServedKind } from "./components/organisms/Sidebar/kinds";
 import { closeTable, entryKey, openTable, tableWindow, type Column, type Entry, type Filter, type Grouping, type Outage, type Sort } from "./table";
 
-type Shown = { total: number; offset: number; count: number; hidden: number; columns: Column[]; rows: Entry[]; managers: string[] };
+type Shown = { total: number; offset: number; count: number; all: number; hidden: number; columns: Column[]; rows: Entry[]; managers: string[] };
 
 type Props = {
   context: string;
@@ -22,20 +22,22 @@ type Props = {
   onOpen: (resource: Resource) => void;
   /** Tells whether the watch of the list is down, and that it no longer is when the list closes. */
   onOutage: (context: string, outage?: Outage) => void;
+  /** Opens the palette on this query, which searches every cluster. */
+  onSearch: (query: string) => void;
 };
 
 /**
  * The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust; for a kind
  * the sidebar locks, why the user may not list it. While its watch is down, it keeps the rows and says why.
  */
-export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onOutage }: Props) {
+export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onOutage, onSearch }: Props) {
   const slash = id.lastIndexOf("/");
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
   const pods = group === "" && kind === "Pod";
   // Helm keeps one Secret per release revision, which crowds the list.
   const secrets = group === "" && kind === "Secret";
-  const [shown, setShown] = useState<Shown>({ total: 0, offset: 0, count: 0, hidden: 0, columns: [], rows: [], managers: [] });
+  const [shown, setShown] = useState<Shown>({ total: 0, offset: 0, count: 0, all: 0, hidden: 0, columns: [], rows: [], managers: [] });
   const [error, setError] = useState<string>();
   const [labelError, setLabelError] = useState<string>();
   const [range, setRange] = useState({ offset: 0, limit: 0 });
@@ -122,6 +124,11 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   return (
     <ResourceList
       label={label}
+      kind={id}
+      cluster={cluster}
+      namespace={picked}
+      // The palette reads `ns:` but not the other keys of the list filter, so a name: term becomes a plain word.
+      onSearch={(text) => onSearch(`:${kind} ${text.replace(/\bname:/gi, "").replace(/\bnamespace:/gi, "ns:")}`)}
       {...shown}
       loading={shown.columns.length === 0 && !error}
       error={error}

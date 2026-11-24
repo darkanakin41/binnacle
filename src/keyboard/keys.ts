@@ -34,6 +34,7 @@ export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
     { keys: ["Ctrl", "B"], label: "Collapse" },
     { keys: ["Esc"], label: "Back to the list" },
   ],
+  "list-toolbar": [{ keys: ["Esc"], label: "Clear filter" }],
   list: [
     { keys: ["Up", "Down"], label: "Move" },
     { keys: ["Enter"], label: "Open" },
@@ -102,6 +103,7 @@ export const KEYMAP: ShortcutGroup[] = [
       { keys: ["Up", "Down"], label: "Move the row cursor" },
       { keys: ["Home", "End"], label: "First or last row" },
       { keys: ["Enter"], label: "Open the detail of the row beside the list" },
+      { keys: ["Esc"], label: "In the filter: clear it" },
     ],
   },
   {

@@ -11,6 +11,8 @@ export type Command = { id: string; label: string; keys?: string[]; run: () => v
 
 type Props = {
   open: boolean;
+  /** The query it opens with. */
+  query?: string;
   onClose: () => void;
   /** The connected contexts, searched in this order. */
   contexts: string[];
@@ -33,7 +35,7 @@ function storedRecent(): Resource[] {
   }
 }
 
-export function Palette({ open, onClose, contexts, commands, onOpen }: Props) {
+export function Palette({ open, query: initial = "", onClose, contexts, commands, onOpen }: Props) {
   const [value, setValue] = useState("");
   const [found, setFound] = useState<Resource[]>([]);
   const [busy, setBusy] = useState(false);
@@ -46,8 +48,8 @@ export function Palette({ open, onClose, contexts, commands, onOpen }: Props) {
   const searching = !query.command && Boolean(query.text || query.kind) && searched.length > 0;
 
   useEffect(() => {
-    if (!open) setValue("");
-  }, [open]);
+    setValue(open ? initial : "");
+  }, [open, initial]);
 
   useEffect(() => {
     setFound([]);

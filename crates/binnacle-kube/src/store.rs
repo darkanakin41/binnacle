@@ -266,6 +266,8 @@ pub struct Window<'a> {
     pub offset: usize,
     /// The rows that pass the filter.
     pub count: usize,
+    /// Every row, before the filter.
+    pub all: usize,
     /// The completed pods the filter hides.
     pub hidden: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -284,6 +286,7 @@ pub struct Sent {
     limit: usize,
     total: usize,
     count: usize,
+    all: usize,
     hidden: usize,
     columns_rev: u64,
     managers_rev: u64,
@@ -500,6 +503,7 @@ impl TableStore {
             limit,
             total,
             count: self.view.len(),
+            all: self.ids.len(),
             hidden: self.hidden,
             columns_rev: self.columns_rev,
             managers_rev: self.managers_rev,
@@ -511,6 +515,7 @@ impl TableStore {
             total,
             offset,
             count: self.view.len(),
+            all: self.ids.len(),
             hidden: self.hidden,
             columns: Some(&self.columns),
             rows: Some(rows),
@@ -526,7 +531,7 @@ impl TableStore {
         let rows_changed = sent.offset != before.offset || sent.revs != before.revs;
         let columns_changed = sent.columns_rev != before.columns_rev;
         let managers_changed = sent.managers_rev != before.managers_rev;
-        let counts = |sent: &Sent| (sent.total, sent.count, sent.hidden);
+        let counts = |sent: &Sent| (sent.total, sent.count, sent.all, sent.hidden);
         if !rows_changed && !columns_changed && !managers_changed && counts(sent) == counts(&before)
         {
             return None;
@@ -1456,6 +1461,8 @@ mod tests {
             store.set_query(Sort::default(), text(filter)).unwrap();
             assert_eq!(names(&store), expected, "{filter}");
         }
+        let window = store.window(0, 10, &mut Sent::default());
+        assert_eq!((window.count, window.all), (1, 3));
     }
 
     #[test]

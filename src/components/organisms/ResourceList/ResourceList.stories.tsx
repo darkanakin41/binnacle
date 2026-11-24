@@ -38,15 +38,18 @@ const meta = {
   component: ResourceList,
   args: {
     label: "Pods",
+    cluster: "homelab",
     columns: COLUMNS,
     rows: PODS,
     offset: 0,
     total: PODS.length,
     count: PODS.length,
+    all: PODS.length,
     sort: { column: "Status" },
     onSort: fn(),
     filter: {},
     onFilter: fn(),
+    onSearch: fn(),
     onSelect: fn(),
     onRange: fn(),
     managers: ["", "ReplicaSet", "StatefulSet"],
@@ -204,7 +207,7 @@ export const Loading: Story = {
   args: { columns: [], rows: [], total: 0, count: 0, loading: true },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("grid")).toHaveAttribute("aria-busy", "true");
-    await expect(canvas.getByText("Loading")).toBeVisible();
+    await expect(canvas.getByText(/^Listing\.\.\. \d+\.\d s$/)).toBeVisible();
   },
 };
 
@@ -215,11 +218,48 @@ export const Empty: Story = {
   },
 };
 
+/** The filter matched nothing: where it ran, and the ways out. */
 export const NoResults: Story = {
-  args: { rows: [], total: 0, count: 0, filter: { text: "nginx" } },
+  args: { rows: [], total: 0, count: 0, all: 64, filter: { text: "name:grafana-old" } },
+  play: async ({ canvas, args }) => {
+    const box = canvas.getByRole("searchbox", { name: "Filter Pods" });
+    await expect(box).toHaveValue("name:grafana-old");
+    await expect(box).toHaveAttribute("placeholder", "Filter by name, label or node");
+    await expect(canvas.getByRole("heading", { name: "No Pods match name:grafana-old" })).toBeVisible();
+    await expect(canvas.getByText("The filter ran on 64 Pods in all namespaces of homelab.")).toBeVisible();
+    await expect(canvas.getByText("0 of 64 Pods")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: /Search all clusters/ }));
+    await expect(args.onSearch).toHaveBeenCalledWith("name:grafana-old");
+    await userEvent.type(box, "{Escape}");
+    await expect(args.onFilter).toHaveBeenLastCalledWith({});
+    await expect(box).toHaveValue("");
+    await expect(box).toHaveFocus();
+    await expect(canvas.getByText("No Pods in this cluster.")).toBeVisible();
+  },
+};
+
+/** The Clear filter button also drops the chips, and the namespace of the context bar names the scope. */
+export const NoResultsInNamespace: Story = {
+  args: { rows: [], total: 0, count: 0, all: 12, namespace: "apps", filter: { problems: true } },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.getByRole("heading", { name: "No Pods match the filters" })).toBeVisible();
+    await expect(canvas.getByText("The filter ran on 12 Pods in apps of homelab.")).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: /Search all clusters/ })).toBeNull();
+    await userEvent.click(canvas.getByRole("button", { name: /Clear filter/ }));
+    await expect(args.onFilter).toHaveBeenLastCalledWith({});
+  },
+};
+
+/** A kind a new cluster often has none of says what it is for. */
+export const FirstUse: Story = {
+  args: { label: "NetworkPolicies", kind: "networking.k8s.io/NetworkPolicy", columns: [COLUMNS[0]], rows: [], total: 0, count: 0, all: 0 },
   play: async ({ canvas }) => {
-    await expect(canvas.getByRole("searchbox", { name: "Filter Pods" })).toHaveValue("nginx");
-    await expect(canvas.getByText("No Pods match the filters.")).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: "No NetworkPolicies yet" })).toBeVisible();
+    await expect(canvas.getByText(/every pod can reach every other pod/)).toBeVisible();
+    await expect(canvas.getByRole("link", { name: "Kubernetes docs" })).toHaveAttribute(
+      "href",
+      "https://kubernetes.io/docs/concepts/services-networking/network-policies/",
+    );
   },
 };
 
@@ -242,13 +282,13 @@ export const ErrorAfterRows: Story = {
 export const Filters: Story = {
   args: { labelError: 'unexpected "(" in the label selector' },
   play: async ({ canvas, args }) => {
-    await userEvent.type(canvas.getByRole("searchbox", { name: "Filter Pods" }), "web");
-    await expect(args.onFilter).toHaveBeenLastCalledWith({ text: "web" });
+    const box = canvas.getByRole("searchbox", { name: "Filter Pods" });
+    await userEvent.type(box, "label:app=web");
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ text: "label:app=web" });
     await userEvent.click(canvas.getByRole("button", { name: "Problems" }));
-    await expect(args.onFilter).toHaveBeenLastCalledWith({ text: "web", problems: true });
-    const labels = canvas.getByRole("textbox", { name: "Label selector" });
-    await expect(labels).toHaveAttribute("aria-invalid", "true");
-    await expect(labels).toHaveAccessibleDescription('unexpected "(" in the label selector');
+    await expect(args.onFilter).toHaveBeenLastCalledWith({ text: "label:app=web", problems: true });
+    await expect(box).toHaveAttribute("aria-invalid", "true");
+    await expect(box).toHaveAccessibleDescription('unexpected "(" in the label selector');
   },
 };
 
