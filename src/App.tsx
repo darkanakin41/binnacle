@@ -318,7 +318,15 @@ export default function App() {
           )}
         </main>
       </div>
-      <Palette open={palette} query={paletteQuery} onClose={() => setPalette(false)} contexts={contexts} commands={commands} onOpen={openResource} />
+      <Palette
+        open={palette}
+        query={paletteQuery}
+        onClose={() => setPalette(false)}
+        contexts={contexts}
+        settings={clusterSettings}
+        commands={commands}
+        onOpen={openResource}
+      />
       <StatusBar
         hints={
           palette

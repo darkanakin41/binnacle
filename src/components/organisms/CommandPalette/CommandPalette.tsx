@@ -1,8 +1,21 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { Environment } from "../../../clusters";
+import type { Status } from "../../../theme/status";
+import { EnvTag } from "../../atoms/EnvTag/EnvTag";
 import { Kbd } from "../../atoms/Kbd/Kbd";
+import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import "./CommandPalette.css";
 
-export type PaletteItem = { id: string; label: string; detail?: string; cluster?: string; keys?: string[] };
+export type PaletteItem = {
+  id: string;
+  label: string;
+  detail?: string;
+  icon?: ReactNode;
+  health?: { status: Status; text: string };
+  /** Shown as its environment tag, or by name when it has no environment. */
+  cluster?: { name: string; environment: Environment };
+  keys?: string[];
+};
 export type PaletteGroup = { title: string; items: PaletteItem[] };
 
 type Props = {
@@ -92,6 +105,10 @@ export function CommandPalette({ open, value, onChange, groups, highlight, scope
       }}
     >
       <div className="pal-q">
+        <svg className="ico" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+          <circle cx="7" cy="7" r="4.5" />
+          <path d="m10.4 10.4 3.4 3.4" />
+        </svg>
         <input
           ref={input}
           role="combobox"
@@ -129,12 +146,20 @@ export function CommandPalette({ open, value, onChange, groups, highlight, scope
                       onPointerDown={(e) => e.preventDefault()}
                       onClick={() => pick(item)}
                     >
+                      <span className="pal-icon">{item.icon}</span>
                       <span className="pal-t">
                         <Label text={item.label} highlight={highlight} />
                         {item.detail && <small>{item.detail}</small>}
                       </span>
                       <span className="pal-meta">
-                        {item.cluster && <span>{item.cluster}</span>}
+                        {item.health && (
+                          <span className="pal-st">
+                            <StatusIcon status={item.health.status} small />
+                            {item.health.text}
+                          </span>
+                        )}
+                        {item.cluster &&
+                          (item.cluster.environment === "none" ? <span>{item.cluster.name}</span> : <EnvTag environment={item.cluster.environment} />)}
                         {item.keys?.map((key) => <Kbd key={key}>{key}</Kbd>)}
                       </span>
                     </div>

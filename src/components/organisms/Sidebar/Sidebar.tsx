@@ -4,7 +4,7 @@ import { Input } from "../../atoms/Input/Input";
 import { Kbd } from "../../atoms/Kbd/Kbd";
 import { editable } from "../../../keyboard/keys";
 import { SidebarGroup, type Problems, type SidebarItem } from "../SidebarGroup/SidebarGroup";
-import { findKinds, groupKinds, type KindGroup, type ServedKind, type SidebarKind } from "./kinds";
+import { findKinds, groupKinds, GROUPS, type KindGroup, type ServedKind, type SidebarKind } from "./kinds";
 import "./Sidebar.css";
 
 type Props = {
@@ -69,6 +69,8 @@ const ICONS: Record<string, ReactNode> = {
   ),
   custom: icon(<path d="M3 5h2.6a1.6 1.6 0 1 1 3.2 0H11v2.4a1.6 1.6 0 1 1 0 3.2V13H3z" />),
 };
+/** The icon of the sidebar group a kind id belongs to. */
+export const kindIcon = (id: string) => ICONS[GROUPS.find((group) => group.kinds.includes(id))?.id ?? "custom"];
 const SEARCH = icon(
   <>
     <circle cx="7" cy="7" r="4.5" />

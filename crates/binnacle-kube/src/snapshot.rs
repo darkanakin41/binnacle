@@ -170,9 +170,14 @@ pub(crate) async fn pages(
 ) -> Result<(), ConnectError> {
     let mut next = String::new();
     loop {
-        // A Certificate's expiry is in its status, which only its object holds.
+        // A Certificate's expiry is in its status, and an IngressRoute's hosts in its spec, which only the object holds.
         let certificates = kind == "Certificate";
-        let include = if certificates { "Object" } else { include };
+        let routes = kind == "IngressRoute";
+        let include = if certificates || routes {
+            "Object"
+        } else {
+            include
+        };
         let uri = format!("{path}?limit={PAGE_SIZE}&includeObject={include}&continue={next}");
         let mut page: Value = match client.request(table_request(&uri)).await {
             Err(kube::Error::Api(status)) if status.is_not_found() || status.is_forbidden() => {
@@ -182,6 +187,9 @@ pub(crate) async fn pages(
         };
         if certificates {
             crate::certmanager::add_validity(&mut page);
+        }
+        if routes {
+            crate::traefik::add_routing(&mut page);
         }
         let page: Table = serde_json::from_value(page)?;
         each(&page);

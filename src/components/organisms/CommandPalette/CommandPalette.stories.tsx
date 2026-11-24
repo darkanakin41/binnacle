@@ -1,6 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent } from "storybook/test";
+import { kindIcon } from "../Sidebar/Sidebar";
 import { CommandPalette } from "./CommandPalette";
+
+const homelab = { name: "homelab", environment: "development" } as const;
 
 // Sample data from the "Command palette" prototype.
 const meta = {
@@ -15,9 +18,45 @@ const meta = {
       {
         title: "Resources",
         items: [
-          { id: "1", label: "open-webui-6c8d9b7f4-q7m2x", detail: "Pod in apps", cluster: "homelab" },
-          { id: "2", label: "open-webui", detail: "Deployment in apps", cluster: "homelab" },
-          { id: "3", label: "open-webui-gateway", detail: "Deployment in ml-platform", cluster: "work-prod" },
+          {
+            id: "1",
+            label: "open-webui-6c8d9b7f4-q7m2x",
+            detail: "Pod \u00b7 apps",
+            icon: kindIcon("/Pod"),
+            health: { status: "fail", text: "CrashLoop" },
+            cluster: homelab,
+          },
+          {
+            id: "2",
+            label: "open-webui",
+            detail: "Deployment \u00b7 apps",
+            icon: kindIcon("apps/Deployment"),
+            health: { status: "ok", text: "0/1 ready" },
+            cluster: homelab,
+          },
+          {
+            id: "4",
+            label: "open-webui",
+            detail: "IngressRoute \u00b7 apps \u00b7 chat.home.arpa",
+            icon: kindIcon("traefik.io/IngressRoute"),
+            cluster: homelab,
+          },
+          {
+            id: "3",
+            label: "open-webui-gateway",
+            detail: "Deployment \u00b7 ml-platform",
+            icon: kindIcon("apps/Deployment"),
+            health: { status: "ok", text: "3/3 ready" },
+            cluster: { name: "work-prod", environment: "production" },
+          },
+          {
+            id: "5",
+            label: "open-webui-lab",
+            detail: "Pod \u00b7 apps",
+            icon: kindIcon("/Pod"),
+            health: { status: "ok", text: "Running" },
+            cluster: { name: "kind-lab", environment: "none" },
+          },
         ],
       },
       { title: "Commands", items: [{ id: "keys", label: "Show all keys", keys: ["?"] }] },
@@ -41,14 +80,32 @@ export const Default: Story = {
   },
 };
 
+export const RowShowsKindHealthAndEnvironment: Story = {
+  play: async ({ canvas }) => {
+    const pod = canvas.getByRole("option", { name: /open-webui-6c8d9b7f4-q7m2x/ });
+    await expect(pod).toHaveTextContent("Pod \u00b7 apps");
+    await expect(pod).toHaveTextContent("CrashLoop");
+    await expect(pod.querySelector(".pal-icon svg")).not.toBeNull();
+    await expect(pod.querySelector(".env.development")).toHaveTextContent("DEV");
+    const gateway = canvas.getByRole("option", { name: /open-webui-gateway/ });
+    await expect(gateway.querySelector(".env.production")).toHaveTextContent("PROD");
+    // A cluster with no environment shows its name instead.
+    await expect(canvas.getByRole("option", { name: /open-webui-lab/ })).toHaveTextContent("kind-lab");
+    // An IngressRoute shows its host and no status.
+    const route = canvas.getByRole("option", { name: /chat\.home\.arpa/ });
+    await expect(route.querySelector(".pal-st")).toBeNull();
+    await expect(canvas.getByRole("dialog").querySelector(".pal-q svg")).not.toBeNull();
+  },
+};
+
 export const ArrowsAndEnter: Story = {
   play: async ({ canvas, args }) => {
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowUp}{ArrowUp}");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowUp}{ArrowUp}");
     const gateway = canvas.getByRole("option", { name: /open-webui-gateway/ });
     await expect(gateway).toHaveAttribute("aria-selected", "true");
     await expect(canvas.getByRole("combobox")).toHaveAttribute("aria-activedescendant", gateway.id);
     await userEvent.keyboard("{Enter}");
-    await expect(args.onPick).toHaveBeenCalledWith(args.groups[0].items[2]);
+    await expect(args.onPick).toHaveBeenCalledWith(args.groups[0].items[3]);
   },
 };
 

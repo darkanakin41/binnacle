@@ -24,6 +24,10 @@
   border-bottom: 1px solid var(--line);
 }
 
+.pal-q > .ico {
+  color: var(--fg2);
+}
+
 .pal-q input {
   flex: 1;
   min-width: 0;
@@ -72,7 +76,7 @@
 
 .pal-it {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   gap: var(--s3);
   align-items: center;
   height: 36px;
@@ -103,6 +107,11 @@
   font-weight: 600;
 }
 
+.pal-icon {
+  display: flex;
+  color: var(--fg2);
+}
+
 .pal-t small {
   color: var(--fg2);
   font-size: var(--t12);
@@ -115,6 +124,13 @@
   gap: var(--s2);
   align-items: center;
   font-size: var(--t12);
+}
+
+.pal-st {
+  display: flex;
+  gap: var(--s1);
+  align-items: center;
+  white-space: nowrap;
 }
 
 .pal-note {

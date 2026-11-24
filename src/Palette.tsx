@@ -1,13 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { CommandPalette, type PaletteGroup, type PaletteItem } from "./components/organisms/CommandPalette/CommandPalette";
-import { findKinds, groupKinds, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
+import { kindIcon } from "./components/organisms/Sidebar/Sidebar";
+import { findKinds, groupKinds, kindId, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
 import { parseQuery } from "./palette/query";
+import { displayName, environmentOf, type AllClusterSettings } from "./clusters";
+import type { Status } from "./theme/status";
 import type { ConnectError } from "./App";
 
 /** An object the palette found, as `search_resources` returns it, with its context. */
 export type Resource = { context: string; group: string; kind: string; namespace: string; name: string };
 export type Command = { id: string; label: string; keys?: string[]; run: () => void };
+/** A search hit: health is null for a kind whose rows show no status, hosts for an IngressRoute only. */
+type Found = Resource & { health?: { status: Status; text: string } | null; hosts?: string | null };
 
 type Props = {
   open: boolean;
@@ -16,6 +21,7 @@ type Props = {
   onClose: () => void;
   /** The connected contexts, searched in this order. */
   contexts: string[];
+  settings?: AllClusterSettings;
   commands: Command[];
   onOpen: (resource: Resource) => void;
 };
@@ -35,9 +41,9 @@ function storedRecent(): Resource[] {
   }
 }
 
-export function Palette({ open, query: initial = "", onClose, contexts, commands, onOpen }: Props) {
+export function Palette({ open, query: initial = "", onClose, contexts, settings, commands, onOpen }: Props) {
   const [value, setValue] = useState("");
-  const [found, setFound] = useState<Resource[]>([]);
+  const [found, setFound] = useState<Found[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [recent, setRecent] = useState(storedRecent);
@@ -69,7 +75,7 @@ export function Palette({ open, query: initial = "", onClose, contexts, commands
     const search = async (context: string) => {
       const wanted = query.kind ? findKinds(await kindsOf(context), query.kind).map((kind) => kind.id) : KINDS;
       if (wanted.length === 0) return [];
-      const objects = await invoke<Omit<Resource, "context">[]>("search_resources", {
+      const objects = await invoke<Omit<Found, "context">[]>("search_resources", {
         context,
         kinds: wanted,
         namespace: query.namespace,
@@ -96,11 +102,13 @@ export function Palette({ open, query: initial = "", onClose, contexts, commands
     // The query fields and the searched contexts decide the search; `value` changes with them.
   }, [value, searching, searched.join("\n")]);
 
-  const toItem = (resource: Resource): PaletteItem => ({
+  const toItem = (resource: Found): PaletteItem => ({
     id: resourceId(resource),
     label: resource.name,
-    detail: resource.namespace ? `${resource.kind} in ${resource.namespace}` : resource.kind,
-    cluster: resource.context,
+    detail: [resource.kind, resource.namespace, resource.hosts].filter(Boolean).join(" \u00b7 "),
+    icon: kindIcon(kindId(resource)),
+    health: resource.health ?? undefined,
+    cluster: { name: displayName(resource.context, settings?.[resource.context]), environment: environmentOf(resource.context, settings?.[resource.context]) },
   });
   const matchingCommands = commands.filter((command) => command.label.toLowerCase().includes(query.text.toLowerCase()));
   const commandItems = matchingCommands.map(({ id, label, keys }) => ({ id: `command:${id}`, label, keys }));
@@ -121,8 +129,11 @@ export function Palette({ open, query: initial = "", onClose, contexts, commands
     onClose();
     const command = commands.find(({ id }) => `command:${id}` === item.id);
     if (command) return command.run();
-    const resource = [...found, ...recent].find((candidate) => resourceId(candidate) === item.id);
-    if (!resource) return;
+    const hit = [...found, ...recent].find((candidate) => resourceId(candidate) === item.id);
+    if (!hit) return;
+    // A recent item keeps no health, which would go stale.
+    const { context, group, kind, namespace, name } = hit;
+    const resource = { context, group, kind, namespace, name };
     const next = [resource, ...recent.filter((other) => resourceId(other) !== item.id)].slice(0, RECENT_COUNT);
     setRecent(next);
     try {
