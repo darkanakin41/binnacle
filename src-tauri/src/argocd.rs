@@ -1,7 +1,8 @@
 //! The Argo CD API of each cluster: its URL, which Settings > Clusters saves in `clusters.json`, and its token, which
 //! stays in the OS keychain. Rust reads both, so the token only ever goes to the saved URL.
-use binnacle_kube::ConnectError;
 use binnacle_kube::argocd::{self, Difference};
+use binnacle_kube::{ConnectError, WatchManager};
+use tauri::Manager;
 
 use crate::{CLUSTERS_FILE, load_config, promql, refuse_read_only};
 
@@ -12,8 +13,17 @@ fn keychain(context: &str) -> Result<keyring::Entry, ConnectError> {
     )?)
 }
 
-/// The Argo CD API URL of `context` and its token.
+/// The Argo CD API URL of `context` and its token. Refused while the cluster impersonates someone: Argo CD knows the
+/// user by the token alone, so it cannot act as the impersonated identity.
 fn connection(app: &tauri::AppHandle, context: &str) -> Result<(String, String), ConnectError> {
+    if let Some(impersonation) = app.state::<WatchManager>().impersonation(context) {
+        return Err(ConnectError::Failed {
+            message: format!(
+                "The Argo CD API cannot act as {}: stop the impersonation to use it.",
+                impersonation.user
+            ),
+        });
+    }
     let settings =
         load_config(app, CLUSTERS_FILE).map_err(|message| ConnectError::Failed { message })?;
     let url = settings[context]["argocd"]["url"]
