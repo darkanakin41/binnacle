@@ -5,7 +5,7 @@ import { formatCpu, formatMemory } from "../../../metrics";
 import type { NodeCapacity } from "../../../overview";
 import { PodSections, type OpenLogs, type Pod } from "./Containers";
 import { WorkloadSections } from "./Workload";
-import { age, relative } from "../ResourceList/columns";
+import { age } from "../ResourceList/columns";
 import type { Child, Detail } from "./ResourceDetail";
 import { SecretData } from "./SecretData";
 import { Section } from "./Section";
@@ -45,7 +45,7 @@ type CronJob = {
 type Certificate = {
   metadata: { name: string; namespace?: string };
   spec: { secretName: string; issuerRef: { name: string; kind?: string; group?: string }; dnsNames?: string[]; commonName?: string };
-  status?: { notAfter?: string; renewalTime?: string; revision?: number };
+  status?: { notBefore?: string; notAfter?: string; renewalTime?: string; revision?: number };
 };
 
 type ArgoHealth = { status?: string; message?: string };
@@ -461,8 +461,6 @@ function StoreSections({ store, readers, onOpen }: { store: Store; readers: Chil
   );
 }
 
-const when = (time?: string) => time && `${relative(time)}, ${new Date(time).toLocaleString()}`;
-
 /**
  * Where a TLS Secret comes from, Secret <- Certificate <- issuer, each a link but the object shown, and when the
  * certificate expires and renews, from the Certificate status: the Secret's data stays unread.
@@ -497,15 +495,57 @@ function Issuance({ certificate: { metadata, spec, status }, from, onOpen }: { c
         </div>
       </Section>
       <Section title="Validity">
-        <Rows
-          rows={[
-            ["Expires", when(status?.notAfter) ?? "Not issued yet"],
-            ["Renews", when(status?.renewalTime)],
-            ["Revision", status?.revision],
-            ["Names", [spec.commonName, ...(spec.dnsNames ?? [])].filter(Boolean).join(", ") || undefined],
-          ]}
-        />
+        <Validity status={status} />
+        <Rows rows={[["Names", [spec.commonName, ...(spec.dnsNames ?? [])].filter(Boolean).join(", ") || undefined]]} />
       </Section>
+    </>
+  );
+}
+
+const DAY = 86_400_000;
+const daysBetween = (from: string | number, to: string) => Math.round((Date.parse(to) - (typeof from === "number" ? from : Date.parse(from))) / DAY);
+const plural = (count: number) => `${count} day${Math.abs(count) === 1 ? "" : "s"}`;
+const share = (part: number, whole: number) => `${Math.min(100, Math.max(0, (part / whole) * 100))}%`;
+
+/** When a certificate expires and renews, in days from now, and its lifetime from issue to expiry with the renewal marked. */
+function Validity({ status }: { status: Certificate["status"] }) {
+  const { notBefore, notAfter, renewalTime, revision } = status ?? {};
+  if (!notAfter) return <p className="faint">Not issued yet.</p>;
+  const now = Date.now();
+  const left = daysBetween(now, notAfter);
+  const life = notBefore && daysBetween(notBefore, notAfter);
+  const stats: [string, string, string?][] = [["Expires", left < 0 ? `${plural(-left)} ago` : plural(left), new Date(notAfter).toLocaleString()]];
+  if (renewalTime) {
+    const due = Date.parse(renewalTime) < now ? "due" : `in ${plural(daysBetween(now, renewalTime))}`;
+    stats.push(["Renews", due, `${new Date(renewalTime).toLocaleDateString()}, ${plural(daysBetween(renewalTime, notAfter))} before expiry`]);
+  }
+  stats.push(["Revision", revision === undefined ? "-" : String(revision), notBefore && `last issued ${age(notBefore)} ago`]);
+  return (
+    <>
+      <dl className="stats">
+        {stats.map(([term, value, note]) => (
+          <div key={term} className="stat">
+            <dt>{term}</dt>
+            <dd>
+              {value}
+              {note && <span className="s">{note}</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {notBefore && life ? (
+        <>
+          <div className="lifebar" role="img" aria-label={`Certificate lifetime: ${daysBetween(notBefore, new Date(now).toISOString())} of ${plural(life)} used${renewalTime ? `, renewal at day ${daysBetween(notBefore, renewalTime)}` : ""}`}>
+            <i style={{ width: share(now - Date.parse(notBefore), Date.parse(notAfter) - Date.parse(notBefore)) }} />
+            {renewalTime && <span className="mark" title="Renewal" style={{ left: share(Date.parse(renewalTime) - Date.parse(notBefore), Date.parse(notAfter) - Date.parse(notBefore)) }} />}
+          </div>
+          <div className="lifelegend faint">
+            <span>Issued {new Date(notBefore).toLocaleDateString()}</span>
+            {renewalTime && <span className="push">renewal &#9662; day {daysBetween(notBefore, renewalTime)}</span>}
+            <span className={renewalTime ? undefined : "push"}>expiry day {life}</span>
+          </div>
+        </>
+      ) : null}
     </>
   );
 }

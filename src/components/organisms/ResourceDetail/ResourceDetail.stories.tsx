@@ -671,6 +671,7 @@ const CERTIFICATE: Detail["object"] = {
   spec: { secretName: "open-webui-tls", dnsNames: ["chat.home.arpa"], issuerRef: { name: "letsencrypt-prod", kind: "ClusterIssuer" } },
   status: {
     conditions: [{ type: "Ready", status: "True", reason: "Ready", message: "Certificate is up to date and has not expired" }],
+    notBefore: days(-23),
     notAfter: days(67),
     renewalTime: days(37),
     revision: 4,
@@ -691,9 +692,11 @@ export const Certificate: Story = {
   },
   play: async ({ canvas, args }) => {
     const validity = canvas.getByRole("region", { name: "Validity" });
-    await expect(validity).toHaveTextContent(/Expiresin 6[67]d/);
-    await expect(validity).toHaveTextContent(/Renewsin 3[67]d/);
-    await expect(validity).toHaveTextContent("Revision4");
+    await expect(validity).toHaveTextContent(/Expires6[67] days/);
+    await expect(validity).toHaveTextContent(/Renewsin 3[67] days.*, 30 days before expiry/);
+    await expect(validity).toHaveTextContent(/Revision4last issued 2[23]d ago/);
+    await expect(canvas.getByRole("img", { name: /^Certificate lifetime: 2[234] of 90 days used, renewal at day 60$/ })).toBeVisible();
+    await expect(validity).toHaveTextContent(/renewal ▾ day 60expiry day 90/);
     await userEvent.click(canvas.getByRole("button", { name: "ClusterIssuer letsencrypt-prod" }));
     await expect(args.onOpen).toHaveBeenCalledWith({ group: "cert-manager.io", kind: "ClusterIssuer", namespace: "", name: "letsencrypt-prod" });
     await userEvent.click(canvas.getByRole("button", { name: "Secret open-webui-tls" }));
@@ -733,7 +736,7 @@ export const TlsSecret: Story = {
     secret: { reveal: fn(), copy: fn(), denied: null },
   },
   play: async ({ canvas, args }) => {
-    await expect(canvas.getByRole("region", { name: "Validity" })).toHaveTextContent(/Expiresin 6[67]d/);
+    await expect(canvas.getByRole("region", { name: "Validity" })).toHaveTextContent(/Expires6[67] days/);
     await userEvent.click(canvas.getByRole("button", { name: "Certificate open-webui-tls" }));
     await expect(args.onOpen).toHaveBeenCalledWith({ group: "cert-manager.io", kind: "Certificate", namespace: "apps", name: "open-webui-tls" });
     await expect(args.secret!.reveal).not.toHaveBeenCalled();

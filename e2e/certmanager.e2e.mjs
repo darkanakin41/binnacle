@@ -61,11 +61,11 @@ const requests = () =>
 test("a TLS Secret shows its expiry from its Certificate and links along the chain to the issuer", async () => {
   await resetLayout();
   const secret = await open("e2e-cert-tls", "secret", "Secret e2e-cert-tls");
-  assert.match(await (await region(secret, "Validity")).getAttribute("textContent"), /Expiresin \d+d/);
+  assert.match(await (await region(secret, "Validity")).getAttribute("textContent"), /Expires\d+ days?/);
   await click(await secret.findElement(By.xpath('.//button[.="Certificate e2e-cert"]')));
 
   const certificate = await section("Certificate e2e-cert");
-  assert.match(await (await region(certificate, "Validity")).getAttribute("textContent"), /Renewsin \d+d/);
+  assert.match(await (await region(certificate, "Validity")).getAttribute("textContent"), /Renewsin \d+ days?/);
   await click(await certificate.findElement(By.xpath('.//button[.="Issuer e2e-selfsigned"]')));
 
   const issuer = await section("Issuer e2e-selfsigned");
@@ -73,12 +73,34 @@ test("a TLS Secret shows its expiry from its Certificate and links along the cha
   await click(await certificates.findElement(By.xpath('.//button[.="Certificate e2e-cert"]')));
 });
 
+/** What a paste puts in a scratch text area: the clipboard as the user would paste it. */
+async function pasted() {
+  await driver.executeScript(
+    `const area = document.createElement("textarea");
+     area.id = "e2e-paste";
+     document.body.append(area);
+     area.focus();`,
+  );
+  await driver.actions().keyDown(Key.CONTROL).sendKeys("v").keyUp(Key.CONTROL).perform();
+  // The paste lands asynchronously; give it a moment before reading.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  return driver.executeScript('const area = document.getElementById("e2e-paste"); const text = area.value; area.remove(); return text;');
+}
+
+test("Copy certificate puts the PEM certificate of its Secret on the clipboard", async () => {
+  await resetLayout();
+  await open("e2e-cert", "certificate", "Certificate e2e-cert");
+  await click(await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Certificate e2e-cert"]//button[.="Copy certificate"]')), 30_000));
+  await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Certificate e2e-cert"]//*[@role="status" and .="Certificate copied"]')), 10_000);
+  assert.match(await pasted(), /^-----BEGIN CERTIFICATE-----/);
+});
+
 test("Renew has cert-manager issue a new CertificateRequest", async () => {
   await resetLayout();
   const before = await requests();
   assert.ok(Array.isArray(before) && before.length > 0, `requests before: ${before}`);
   const detail = await open("e2e-cert", "certificate", "Certificate e2e-cert");
-  const renew = await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Certificate e2e-cert"]//button[.="Renew"]')), 30_000);
+  const renew = await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Certificate e2e-cert"]//button[.="Renew now"]')), 30_000);
   await click(renew);
 
   const dialog = await driver.wait(until.elementLocated(By.css("dialog[open]")), 10_000);

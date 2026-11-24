@@ -50,10 +50,11 @@ type Props = {
   onForwarded: (context: string, forward: SavedForward, restore: boolean) => void;
 };
 
-const LABELS: Record<ObjectAction, { verb: string; done: string }> = {
+/** `button`, when set, labels the header button; `verb` the confirm. */
+const LABELS: Record<ObjectAction, { verb: string; done: string; button?: string }> = {
   scale: { verb: "Scale", done: "Scaled" },
   restart: { verb: "Restart", done: "Restarted" },
-  renew: { verb: "Renew", done: "Renewal requested" },
+  renew: { verb: "Renew", done: "Renewal requested", button: "Renew now" },
   refresh: { verb: "Refresh", done: "Refresh requested" },
   sync: { verb: "Sync", done: "Sync requested" },
   cordon: { verb: "Cordon", done: "Cordoned" },
@@ -182,6 +183,18 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
         : undefined,
     [isSecret, getDenied, context, namespace, name],
   );
+  // The certificate of a Certificate, or of the TLS Secret one issues, is public, but it is read through the Secret
+  // path all the same, which needs get on the Secret.
+  const certificateSecret =
+    group === "cert-manager.io" && kind === "Certificate" ? (object?.spec as { secretName?: string } | undefined)?.secretName : isSecret && detail?.certificate ? name : undefined;
+  const certificateDenied = useDenial(certificateSecret ? "get" : undefined, { context, group: "", kind: "Secret", namespace, name: certificateSecret ?? "" });
+  const certificateReasonId = useId();
+  const [copied, setCopied] = useState<string>();
+  const copyCertificate = () =>
+    invoke<void>("copy_secret", { context, namespace, name: certificateSecret, key: "tls.crt", clearAfterMs: secretTimeouts().clipboardMs }).then(
+      () => setCopied("Certificate copied"),
+      (reason: ConnectError) => setCopied(reason.message),
+    );
   // Apply always goes through the diff and the dry run of the YAML view, as production requires.
   const edit = useMemo<Edit | undefined>(
     () =>
@@ -302,7 +315,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
         edit={edit}
         secret={secret}
         actions={(views) =>
-          (done || logs || views.logs || shell || views.editYaml || scaleTarget || forwardKind || actions.length > 0) && (
+          (done || logs || views.logs || shell || views.editYaml || scaleTarget || certificateSecret || forwardKind || actions.length > 0) && (
             <>
               {done && (
                 <span role="status">
@@ -344,6 +357,13 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
                 </Button>
               )}
               {forwardKind && done?.action !== "delete" && forwardDenied && <AccessDenied denial={forwardDenied} reasonId={forwardReasonId} />}
+              {certificateSecret && certificateDenied !== undefined && done?.action !== "delete" && (
+                <Button size="sm" onClick={copyCertificate} disabled={!!certificateDenied} aria-describedby={certificateDenied ? certificateReasonId : undefined}>
+                  Copy certificate
+                </Button>
+              )}
+              {certificateSecret && done?.action !== "delete" && certificateDenied && <AccessDenied denial={certificateDenied} reasonId={certificateReasonId} />}
+              {copied && <span role="status">{copied}</span>}
               {actions.map((action) => {
                 const denied = denialOf(action);
                 return (
@@ -358,7 +378,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
                       disabled={!!denied}
                       aria-describedby={denied ? `${reasonId}-${action}` : undefined}
                     >
-                      {LABELS[action].verb}
+                      {LABELS[action].button ?? LABELS[action].verb}
                     </Button>
                   )
                 );

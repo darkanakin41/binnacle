@@ -168,7 +168,46 @@
 .stat .s {
   display: block;
   font: 400 var(--t11) / 1.4 var(--sans);
+  color: var(--fg3);
+}
+
+.stat.hl .s {
   color: var(--pend);
+}
+
+/* A certificate's lifetime from issue to expiry, the renewal marked. */
+.lifebar {
+  position: relative;
+  height: 8px;
+  margin-top: var(--s3);
+  border-radius: 4px;
+  background: var(--bg3);
+}
+
+.lifebar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 4px;
+  background: var(--ok);
+}
+
+.lifebar .mark {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  background: var(--fg);
+}
+
+.lifelegend {
+  display: flex;
+  gap: var(--s3);
+  margin: var(--s1) 0 var(--s2);
+  font-size: var(--t11);
+}
+
+.lifelegend .push {
+  margin-left: auto;
 }
 
 .metric {
