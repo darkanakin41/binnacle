@@ -202,12 +202,10 @@ pub struct Sort {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Filter {
-    /// Case-insensitive substring of the name, the namespace or a cell `kubectl get` shows.
+    /// The filter box, see `parse_filter`.
     pub text: String,
     /// Empty means every namespace.
     pub namespaces: Vec<String>,
-    /// Equality-based label selector: `a=b,c!=d,e,!f`.
-    pub labels: String,
     /// The cell of this column equals one of the values, e.g. a Status column.
     pub column: Option<ColumnFilter>,
     /// Only the unhealthy rows, see `health::evaluate`.
@@ -293,6 +291,20 @@ pub struct Sent {
     revs: Vec<(u64, usize)>,
 }
 
+/// One term of the filter box; a row passes when it matches every term.
+#[derive(Debug, PartialEq)]
+enum Term {
+    /// A case-insensitive substring of the name, the namespace or a cell `kubectl get` shows.
+    Text(String),
+    Name(String),
+    Namespace(String),
+    /// A substring of the Node cell, which the server sends though `kubectl get` hides it (priority 1).
+    Node(String),
+    Status(String),
+    Label(Label),
+}
+
+#[derive(Debug, PartialEq)]
 enum Label {
     Equals(String, String),
     NotEquals(String, String),
@@ -315,7 +327,7 @@ pub struct TableStore {
     sort: Sort,
     filter: Filter,
     grouping: Option<Grouping>,
-    labels: Vec<Label>,
+    terms: Vec<Term>,
     /// The completed pods the filter hides.
     hidden: usize,
     /// The indexes of the columns that `sort` and `filter` name, resolved once per rebuild.
@@ -433,8 +445,8 @@ impl TableStore {
         if sort == self.sort && filter == self.filter {
             return Ok(());
         }
-        if filter.labels != self.filter.labels {
-            self.labels = parse_selector(&filter.labels)?;
+        if filter.text != self.filter.text {
+            self.terms = parse_filter(&filter.text)?;
         }
         self.sort = sort;
         self.filter = filter;
@@ -771,7 +783,7 @@ impl TableStore {
                 .managed_by
                 .as_ref()
                 .is_none_or(|kind| *kind == row.managed_by)
-            && self.labels.iter().all(|label| label.matches(&row.labels))
+            && self.terms.iter().all(|term| self.term_matches(term, row))
             && filter.column.as_ref().is_none_or(|wanted| {
                 self.filter_index
                     .and_then(|index| row.cells.get(index))
@@ -782,15 +794,31 @@ impl TableStore {
                             .any(|value| cell.as_str() == Some(value))
                     })
             })
-            && (filter.text.is_empty()
-                || contains(&row.name, &filter.text)
-                || contains(&row.namespace, &filter.text)
-                || self.columns.iter().zip(&row.cells).any(|(column, cell)| {
-                    column.priority == 0
-                        && cell
-                            .as_str()
-                            .is_some_and(|text| contains(text, &filter.text))
-                }))
+    }
+
+    fn term_matches(&self, term: &Term, row: &Row) -> bool {
+        let cell = |name: &str, text: &str| {
+            self.columns
+                .iter()
+                .position(|column| column.name == name)
+                .and_then(|index| row.cells.get(index)?.as_str())
+                .is_some_and(|cell| contains(cell, text))
+        };
+        match term {
+            Term::Text(text) => {
+                contains(&row.name, text)
+                    || contains(&row.namespace, text)
+                    || self.columns.iter().zip(&row.cells).any(|(column, cell)| {
+                        column.priority == 0
+                            && cell.as_str().is_some_and(|cell| contains(cell, text))
+                    })
+            }
+            Term::Name(text) => contains(&row.name, text),
+            Term::Namespace(text) => contains(&row.namespace, text),
+            Term::Node(text) => cell("Node", text),
+            Term::Status(text) => cell("Status", text),
+            Term::Label(label) => label.matches(&row.labels),
+        }
     }
 }
 
@@ -896,6 +924,51 @@ impl Label {
             Label::Missing(key) => get(key).is_none(),
         }
     }
+}
+
+/// The terms of the filter box, split on spaces outside double quotes: `name:`, `ns:` or `namespace:`, `node:` and
+/// `status:` match a substring of that field, `label:` takes a selector, and a bare `k=v`, `k!=v` or `!k` is a label
+/// term. Any other word, an unknown `key:` included, is a substring term. Only an invalid `label:` selector is an error.
+fn parse_filter(text: &str) -> Result<Vec<Term>, String> {
+    let (mut words, mut word, mut quoted) = (Vec::new(), String::new(), false);
+    for c in text.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => words.push(std::mem::take(&mut word)),
+            c => word.push(c),
+        }
+    }
+    words.push(word);
+    let mut terms = Vec::new();
+    for word in words.into_iter().filter(|word| !word.is_empty()) {
+        if let Some((key, value)) = word.split_once(':') {
+            let field: Option<fn(String) -> Term> = match key.to_ascii_lowercase().as_str() {
+                "name" => Some(Term::Name),
+                "ns" | "namespace" => Some(Term::Namespace),
+                "node" => Some(Term::Node),
+                "status" => Some(Term::Status),
+                "label" => {
+                    terms.extend(parse_selector(value)?.into_iter().map(Term::Label));
+                    continue;
+                }
+                _ => None,
+            };
+            if let Some(field) = field {
+                // A key without its value yet, while the user types, filters nothing out.
+                if !value.is_empty() {
+                    terms.push(field(value.into()));
+                }
+                continue;
+            }
+        }
+        match parse_selector(&word) {
+            Ok(labels) if word.contains('=') || word.starts_with('!') => {
+                terms.extend(labels.into_iter().map(Term::Label))
+            }
+            _ => terms.push(Term::Text(word)),
+        }
+    }
+    Ok(terms)
 }
 
 /// shortcut: equality-based selectors only; add `in`/`notin` when a view needs set-based ones.
@@ -1033,6 +1106,12 @@ mod tests {
                 "managedFields": [{ "manager": "kubectl" }],
             }},
         })
+    }
+
+    fn pod_on(namespace: &str, name: &str, status: &str, node: &str) -> Value {
+        let mut row = pod(namespace, name, status, 0, "");
+        row["cells"] = json!([name, status, node]);
+        row
     }
 
     fn page(rows: Vec<Value>) -> Table {
@@ -1280,7 +1359,7 @@ mod tests {
         let mut store = sample();
         let filter = Filter {
             namespaces: vec!["a".into()],
-            labels: "tier=web,app!=b,app,!missing".into(),
+            text: "tier=web,app!=b,app !missing".into(),
             column: Some(ColumnFilter {
                 name: "Status".into(),
                 values: vec!["Running".into()],
@@ -1290,17 +1369,93 @@ mod tests {
         store.set_query(Sort::default(), filter).unwrap();
         assert_eq!(names(&store), ["a/web"]);
 
-        let labels = |labels: &str| Filter {
-            labels: labels.into(),
+        let text = |text: &str| Filter {
+            text: text.into(),
             ..Filter::default()
         };
-        store.set_query(Sort::default(), labels("app==b")).unwrap();
+        store
+            .set_query(Sort::default(), text("label:app==b"))
+            .unwrap();
         assert_eq!(names(&store), ["b/web"]);
         assert!(
             store
-                .set_query(Sort::default(), labels("app in (a)"))
+                .set_query(Sort::default(), text("label:\"app in (a)\""))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn parses_the_filter_box_into_terms() {
+        use Label::{Equals, Exists, Missing, NotEquals};
+        use Term::{Name, Namespace, Node, Text};
+        let terms = |text: &str| parse_filter(text).unwrap();
+        assert_eq!(
+            terms(r#" name:"my pod" NS:apps namespace:kube node:w1 status:crash"#),
+            [
+                Name("my pod".into()),
+                Namespace("apps".into()),
+                Namespace("kube".into()),
+                Node("w1".into()),
+                Term::Status("crash".into()),
+            ]
+        );
+        assert_eq!(
+            terms("label:a=b,c a!=b !d e"),
+            [
+                Term::Label(Equals("a".into(), "b".into())),
+                Term::Label(Exists("c".into())),
+                Term::Label(NotEquals("a".into(), "b".into())),
+                Term::Label(Missing("d".into())),
+                Text("e".into()),
+            ]
+        );
+        // Unknown keys, image tags and a key still without its value never hide every row.
+        assert_eq!(
+            terms("foo:bar nginx:1.25 name: = !"),
+            [
+                Text("foo:bar".into()),
+                Text("nginx:1.25".into()),
+                Text("=".into()),
+                Text("!".into()),
+            ]
+        );
+        assert_eq!(terms(r#""two words""#), [Text("two words".into())]);
+        assert!(parse_filter("label:=x").is_err());
+    }
+
+    #[test]
+    fn filters_by_field_terms_together() {
+        let mut store = TableStore::new("Pod", Vec::new());
+        store.apply_page(table(json!({
+            "kind": "Table",
+            "columnDefinitions": [
+                { "name": "Name", "type": "string", "format": "name", "priority": 0 },
+                { "name": "Status", "type": "string", "priority": 0 },
+                { "name": "Node", "type": "string", "priority": 1 },
+            ],
+            "rows": [
+                pod_on("a", "grafana-1", "Running", "worker-1"),
+                pod_on("b", "grafana-2", "CrashLoopBackOff", "worker-2"),
+                pod_on("a", "loki-1", "Running", "worker-2"),
+            ],
+        })));
+        let text = |text: &str| Filter {
+            text: text.into(),
+            ..Filter::default()
+        };
+        let cases = [
+            ("name:grafana", vec!["a/grafana-1", "b/grafana-2"]),
+            ("name:grafana node:worker-2", vec!["b/grafana-2"]),
+            ("ns:a status:running", vec!["a/grafana-1", "a/loki-1"]),
+            ("status:crash", vec!["b/grafana-2"]),
+            // The Node column is hidden, so a bare word does not match it.
+            ("worker", vec![]),
+            ("name:loki label:app=a", vec!["a/loki-1"]),
+        ];
+        for (filter, expected) in cases {
+            store.set_query(Sort::default(), text(filter)).unwrap();
+            assert_eq!(names(&store), expected, "{filter}");
+        }
     }
 
     #[test]
