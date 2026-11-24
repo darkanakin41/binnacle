@@ -171,6 +171,16 @@ pub async fn drain(client: &Client, node: &str, patience: Duration) -> Result<()
             match tokio::time::timeout_at(give_up, api.evict(name, &EvictParams::default())).await {
                 Ok(Ok(_)) => Ok(None),
                 Ok(Err(kube::Error::Api(status))) if status.code == 404 => Ok(None),
+                // The API refuses evictions in a namespace being deleted, which removes the pod anyway.
+                Ok(Err(kube::Error::Api(status)))
+                    if status
+                        .details
+                        .iter()
+                        .flat_map(|details| &details.causes)
+                        .any(|cause| cause.reason == "NamespaceTerminating") =>
+                {
+                    Ok(None)
+                }
                 Ok(Err(kube::Error::Api(status))) if status.code == 429 => Ok(blocked),
                 Err(_) => Ok(blocked),
                 Ok(Err(error)) => Err(ConnectError::from(error)),
