@@ -6,12 +6,14 @@ type Props = Live & {
   /** What the use compares to: the pod's limits or the node's allocatable. */
   bounds: Partial<Amount>;
   boundLabel: "limit" | "allocatable";
+  /** The restarts of a pod's containers, by name. */
+  restarts?: Record<string, number>;
 };
 
 const SOURCES = { metricsApi: "metrics.k8s.io", kubelet: "the kubelet stats summary" };
 
 /** The CPU and memory use of a node or a pod, from the samples taken since the view opened, for a scrolling detail body. */
-export function LiveMetrics({ samples, latest, error, bounds, boundLabel }: Props) {
+export function LiveMetrics({ samples, latest, error, bounds, boundLabel, restarts }: Props) {
   if (!latest) {
     return (
       <>
@@ -50,6 +52,7 @@ export function LiveMetrics({ samples, latest, error, bounds, boundLabel }: Prop
                 <th scope="col">Container</th>
                 <th scope="col">CPU</th>
                 <th scope="col">Memory</th>
+                {restarts && <th scope="col">Restarts</th>}
               </tr>
             </thead>
             <tbody>
@@ -58,6 +61,7 @@ export function LiveMetrics({ samples, latest, error, bounds, boundLabel }: Prop
                   <th scope="row">{name}</th>
                   <td>{formatCpu(amount(usage).cpu)}</td>
                   <td>{formatMemory(amount(usage).memory)}</td>
+                  {restarts && <td>{restarts[name] ?? "-"}</td>}
                 </tr>
               ))}
             </tbody>

@@ -30,7 +30,8 @@ export function ResourceMetrics({ context, object, settings }: Props) {
 
 function Live({ context, object }: { context: string; object: KubeObject }) {
   const live = useLiveMetrics(context, object);
-  return <LiveMetrics {...live} bounds={bounds(object)} boundLabel={object.kind === "Node" ? "allocatable" : "limit"} />;
+  const restarts = object.status?.containerStatuses && Object.fromEntries(object.status.containerStatuses.map(({ name, restartCount = 0 }) => [name, restartCount]));
+  return <LiveMetrics {...live} bounds={bounds(object)} boundLabel={object.kind === "Node" ? "allocatable" : "limit"} restarts={restarts} />;
 }
 
 let nextQuery = 0;

@@ -26,11 +26,13 @@ type Story = StoryObj<typeof meta>;
 
 /** A pod on a cluster with only the metrics API: live values and the samples since the view opened, no history. */
 export const LiveOnlyPod: Story = {
+  args: { restarts: { "payments-api": 14, envoy: 0 } },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("region", { name: "CPU" })).toHaveTextContent("312m31% of 1 limit");
     await expect(canvas.getByRole("region", { name: "Memory" })).toHaveTextContent("418Mi41% of 1Gi limit");
     await expect(canvas.getByRole("img", { name: "CPU samples since the view opened" })).toBeVisible();
-    await expect(canvas.getByRole("row", { name: "envoy 6m 41Mi" })).toBeVisible();
+    await expect(canvas.getByRole("row", { name: "envoy 6m 41Mi 0" })).toBeVisible();
+    await expect(canvas.getByRole("row", { name: "payments-api 306m 377Mi 14" })).toBeVisible();
     await expect(canvas.getByText(/Live only: metrics.k8s.io/)).toBeVisible();
   },
 };
