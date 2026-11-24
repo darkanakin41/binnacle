@@ -63,7 +63,7 @@ test("lists the Argo CD Applications with the Degraded one first", async () => {
     driver.executeScript(
       `return [...document.querySelectorAll('${GRID} tbody tr[aria-rowindex]')]
          .map((row) => ({ name: row.querySelector("td.name").textContent, cells: [...row.querySelectorAll("td")].map((cell) => cell.textContent) }))
-         .filter((row) => row.name.startsWith("e2e-argo-"))`,
+         .filter((row) => ["e2e-argo-web", "e2e-argo-docs", "e2e-argo-api"].includes(row.name))`,
     );
   let shown = [];
   await driver.wait(
