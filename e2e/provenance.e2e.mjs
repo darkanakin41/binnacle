@@ -1,5 +1,5 @@
 // Not named *.test.mjs, so Vitest leaves it to `make e2e`.
-// `make e2e` creates the ConfigMap that e2e/fixtures/provenance.yaml describes, as Helm labels its objects.
+// `make e2e` creates the ConfigMaps that e2e/fixtures/provenance.yaml describes, one as Helm labels its objects.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
@@ -42,6 +42,24 @@ test("an object Helm installed shows Deployed by Helm and its release", async ()
   assert.match(text, /Deployed byHelm e2e-chart/);
   assert.match(text, /Medium · annotation meta\.helm\.sh\/release-name/);
   assert.match(text, /Managed byNone found/);
+});
+
+test("an object only its field manager names says who manages it is a guess, and opens the provenance rules", async () => {
+  await resetLayout();
+  await driver.actions().keyDown(Key.CONTROL).sendKeys("k").keyUp(Key.CONTROL).perform();
+  await driver.wait(until.elementLocated(By.css('dialog[open] [role="combobox"]')), 10_000);
+  await driver.actions().sendKeys("e2e-provenance-guess :configmap").perform();
+  await driver.wait(until.elementLocated(By.xpath('//*[@role="option" and @aria-selected="true" and contains(., "e2e-provenance-guess")]')), 30_000);
+  await driver.actions().sendKeys(Key.ENTER).perform();
+
+  const guess = await driver.wait(until.elementLocated(By.css('section.detail[aria-label="ConfigMap e2e-provenance-guess"] section[aria-label="Provenance guess"]')), 30_000);
+  assert.match(await guess.getAttribute("textContent"), /The last field manager was kubectl/);
+  const rule = await guess.findElement(By.xpath('.//button[.="Add a provenance rule"]'));
+  await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", rule);
+  await rule.click();
+  await driver.wait(until.elementLocated(By.xpath(`//nav[@aria-label="Settings sections"]//button[@aria-current="page" and .="${process.env.E2E_CONTEXT}"]`)), 10_000);
+  await driver.wait(until.elementLocated(By.css('form[aria-label="Add rule"]')), 10_000);
+  await driver.findElement(By.css(".settings-toggle")).click();
 });
 
 test("a custom rule from Settings reaches the detection, which the test against a resource shows", async () => {

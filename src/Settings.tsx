@@ -11,7 +11,12 @@ import type { Detail } from "./components/organisms/ResourceDetail/ResourceDetai
 import type { Answer, Detection, Probe } from "./metrics";
 import "./Settings.css";
 
+/** A section of a cluster's settings to open at, such as from a detail that needs a metrics source. */
+export type SettingsAt = { context: string; section: "metrics" | "provenance" };
+
 type Props = {
+  /** Opens the settings of a cluster at one of its sections. */
+  at?: SettingsAt;
   theme: Theme;
   onTheme: (theme: Theme) => void;
   clusters: ClusterEntry[];
@@ -25,8 +30,8 @@ type Props = {
 let saving = Promise.resolve();
 
 /** Settings > Appearance, then Settings > Clusters with one page per context, its clusters listed by group. */
-export function SettingsView({ theme, onTheme, clusters, settings, onChange, connections, onConnect, layouts }: Props) {
-  const [page, setPage] = useState<string>();
+export function SettingsView({ at, theme, onTheme, clusters, settings, onChange, connections, onConnect, layouts }: Props) {
+  const [page, setPage] = useState(at?.context);
   const [kubeconfig, setKubeconfig] = useState("");
   const [overrides, setOverrides] = useState<Record<string, ConnectionOverride>>({});
   const [error, setError] = useState<string>();
@@ -35,6 +40,14 @@ export function SettingsView({ theme, onTheme, clusters, settings, onChange, con
   useEffect(() => {
     invoke<Rule[]>("built_in_provenance_rules").then(setBuiltInRules);
   }, []);
+
+  // Found by its heading's id wherever the section sits on the page.
+  useEffect(() => {
+    const section = at && document.querySelector<HTMLElement>(`.spage section[aria-labelledby$="-${at.section}"]`);
+    if (!section) return;
+    section.scrollIntoView({ block: "start" });
+    section.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
+  }, [at]);
 
   useEffect(() => {
     invoke<{ kubeconfig: string; overrides: Record<string, ConnectionOverride> }>("connection_settings").then(

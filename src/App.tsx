@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button } from "./components/atoms/Button/Button";
 import { ClusterSidebar } from "./ClusterSidebar";
-import { SettingsView } from "./Settings";
+import { SettingsView, type SettingsAt } from "./Settings";
 import { allowedNamespaces, displayName, environmentOf, readOnlyWhileDown, type AllClusterSettings, type ClusterSettings, type SavedForward } from "./clusters";
 import type { Outage } from "./table";
 import { useHome } from "./useHome";
@@ -42,7 +42,8 @@ function save(command: string, args: Record<string, unknown>) {
 export default function App() {
   const [error, setError] = useState<string>();
   const [connected, setConnected] = useState<string>();
-  const [settings, setSettings] = useState(false);
+  // A cluster's section when a detail opened the settings at it.
+  const [settings, setSettings] = useState<boolean | SettingsAt>(false);
   const [theme, setTheme] = useState(storedTheme);
   const [layouts, setLayouts] = useState<SavedLayouts>();
   // Undefined until loaded, and after a failed load, so a save never replaces a file the app could not read.
@@ -235,6 +236,7 @@ export default function App() {
           </Button>
           {settings ? (
             <SettingsView
+              at={typeof settings === "object" ? settings : undefined}
               theme={theme}
               onTheme={chooseTheme}
               clusters={home.clusters}
@@ -280,6 +282,7 @@ export default function App() {
                           onLogs={openLogs}
                           onShell={openShell}
                           onForwarded={forwarded}
+                          onSettings={(section) => setSettings({ context: resource.context, section })}
                         />,
                       );
                     if (view === FORWARDS_VIEW) return <PortForwards settings={clusterSettings ?? {}} onStopped={stopped} />;

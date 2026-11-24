@@ -303,6 +303,31 @@ export const Deployment: Story = {
   },
 };
 
+/** A Deployment only its last field manager names: who manages it is a guess, and a rule can name it. */
+export const ProvenanceGuess: Story = {
+  args: {
+    kind: "Deployment",
+    name: "forgejo",
+    detail: { ...DEPLOYMENT, provenance: { managedBy: null, deployedBy: null, lastWrittenBy: { kind: "", name: "kustomize-controller", confidence: "low", source: "managedFields" } } },
+    onProvenanceRule: fn(),
+  },
+  play: async ({ canvas, args }) => {
+    const guess = canvas.getByRole("region", { name: "Provenance guess" });
+    await expect(guess).toHaveTextContent("Who manages this is a guess");
+    await expect(guess).toHaveTextContent("The last field manager was kustomize-controller. Edits are not guarded.");
+    await userEvent.click(canvas.getByRole("button", { name: "Add a provenance rule" }));
+    await expect(args.onProvenanceRule).toHaveBeenCalled();
+  },
+};
+
+/** A Deployment its Helm release names with medium confidence: no guess to point out. */
+export const ProvenanceKnown: Story = {
+  args: { kind: "Deployment", name: "forgejo", detail: DEPLOYMENT },
+  play: async ({ canvas }) => {
+    await expect(canvas.queryByRole("region", { name: "Provenance guess" })).toBeNull();
+  },
+};
+
 /** A rollout past its progress deadline: one new pod of three, which does not get ready. */
 export const StuckRollout: Story = {
   args: {

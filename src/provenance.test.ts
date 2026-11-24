@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
-import { editGuard, type Confidence, type Owner, type Provenance } from "./provenance";
+import { editGuard, guessedOwner, type Confidence, type Owner, type Provenance } from "./provenance";
 
 const secret: KubeObject = {
   apiVersion: "v1",
@@ -57,4 +57,14 @@ test("Flux links to the HelmRelease its labels name; Helm and custom rules have 
   });
   expect(editGuard(secret, provenance(null, owner("Helm", "")), null)?.headline).toBe("This Secret is deployed by Helm");
   expect(editGuard(secret, provenance(null, owner("Pulumi", "stack")), null)?.text).toBe("Pulumi stack may overwrite this change the next time it deploys the Secret.");
+});
+
+test("names the guess only when no layer is known with medium or high confidence", () => {
+  const writer: Owner = { kind: "", name: "kustomize-controller", confidence: "low", source: "managedFields" };
+  const helm: Owner = { kind: "Helm", name: "web", confidence: "med", source: "annotation meta.helm.sh/release-name" };
+  expect(guessedOwner({ managedBy: null, deployedBy: null, lastWrittenBy: writer })).toBe(writer);
+  expect(guessedOwner({ managedBy: null, deployedBy: helm, lastWrittenBy: writer })).toBeUndefined();
+  const low = { ...helm, confidence: "low" as const };
+  expect(guessedOwner({ managedBy: null, deployedBy: low, lastWrittenBy: writer })).toBe(low);
+  expect(guessedOwner({ managedBy: null, deployedBy: null, lastWrittenBy: null })).toBeUndefined();
 });

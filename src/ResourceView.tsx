@@ -25,6 +25,7 @@ import type { Edit } from "./components/organisms/YamlView/YamlView";
 import { secretTimeouts, type SecretAccess } from "./secrets";
 import { editGuard } from "./provenance";
 import { confirmation } from "./safety";
+import type { SettingsAt } from "./Settings";
 
 const PREFIX = "resource:";
 
@@ -48,6 +49,8 @@ type Props = {
   onShell: (target: ShellTarget) => void;
   /** A forward started from the header; `restore` saves it to start again on launch. */
   onForwarded: (context: string, forward: SavedForward, restore: boolean) => void;
+  /** Opens the settings of the object's cluster at a section. */
+  onSettings: (section: SettingsAt["section"]) => void;
 };
 
 /** `button`, when set, labels the header button; `verb` the confirm. */
@@ -79,7 +82,7 @@ const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
 const either = (a: Denial | null | undefined, b: Denial | null | undefined) => (a === undefined || b === undefined ? undefined : (a ?? b));
 
 /** The detail of one object, read when it opens, and the actions on it; a pod and a workload have the logs of their pods in a tab. */
-export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onForwarded }: Props) {
+export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onForwarded, onSettings }: Props) {
   const { context, group, kind, namespace, name } = resource;
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState<string>();
@@ -314,6 +317,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
         }
         edit={edit}
         secret={secret}
+        onProvenanceRule={() => onSettings("provenance")}
         actions={(views) =>
           (done || logs || views.logs || shell || views.editYaml || scaleTarget || certificateSecret || forwardKind || actions.length > 0) && (
             <>

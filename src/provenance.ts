@@ -35,6 +35,12 @@ export function provenanceRows({ managedBy, deployedBy, lastWrittenBy }: Provena
   return rows;
 }
 
+/** The owner a low-confidence guess names when no layer is known with medium or high confidence; undefined otherwise. */
+export function guessedOwner({ managedBy, deployedBy, lastWrittenBy }: Provenance): Owner | undefined {
+  if ([managedBy, deployedBy].some((owner) => owner && owner.confidence !== "low")) return undefined;
+  return managedBy ?? deployedBy ?? lastWrittenBy ?? undefined;
+}
+
 /** As `resource_detail` returns it: crates/binnacle-kube/src/detail.rs. */
 export type ArgoApplication = { namespace: string; name: string; automated: boolean; selfHeal: boolean };
 

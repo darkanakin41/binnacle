@@ -1,10 +1,11 @@
 import { lazy, Suspense, useState, type KeyboardEvent, type ReactNode } from "react";
 import { shortcutOf } from "../../../keyboard/keys";
-import { provenanceRows, type ArgoApplication, type Provenance } from "../../../provenance";
+import { guessedOwner, provenanceRows, type ArgoApplication, type Owner, type Provenance } from "../../../provenance";
 import type { SecretAccess } from "../../../secrets";
 import type { NodeCapacity } from "../../../overview";
 import type { Health } from "../../../table";
 import type { Edit } from "../YamlView/YamlView";
+import { Button } from "../../atoms/Button/Button";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { ErrorBoundary } from "../../molecules/ErrorBoundary/ErrorBoundary";
 import { ManagedBy } from "../../molecules/ManagedBy/ManagedBy";
@@ -75,10 +76,12 @@ type Props = {
   edit?: Edit;
   /** Reads the values of a Secret on reveal or copy; absent, they stay masked. */
   secret?: SecretAccess;
+  /** Opens the provenance rules of the cluster, when who manages the object is a guess. */
+  onProvenanceRule?: () => void;
 };
 
 /** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its events. */
-export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs, metrics, relations, argoCd, edit, secret }: Props) {
+export function ResourceDetail({ kind, name, detail, error, onOpen, actions, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
   const [view, setView] = useState("overview");
   const [logStart, setLogStart] = useState<LogStart>();
   // The version in edit: a new version of the object ends the edit.
@@ -114,6 +117,7 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
   const own = object && summaryStatus(object);
   const summary = object && (own && !(detail.health.problem && own.status === "ok") ? own : health && health !== "ok" ? { status: health, reason: undefined } : undefined);
   const refs = object ? related(object) : [];
+  const guess = detail && guessedOwner(detail.provenance);
   const created = object?.metadata.creationTimestamp;
   const meta = [object?.metadata.namespace, object?.spec?.nodeName, object?.status?.podIP, created && `created ${age(created)} ago`];
 
@@ -129,10 +133,13 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
         actions={typeof actions === "function" ? actions(views) : actions}
         provenance={
           detail && (
-            <ManagedBy
-              rows={provenanceRows(detail.provenance)}
-              onOpen={(owner) => onOpen(refs.find((ref) => ref.kind === owner.kind && ref.name === owner.name)!)}
-            />
+            <>
+              <ManagedBy
+                rows={provenanceRows(detail.provenance)}
+                onOpen={(owner) => onOpen(refs.find((ref) => ref.kind === owner.kind && ref.name === owner.name)!)}
+              />
+              {guess && <Guess owner={guess} onRule={onProvenanceRule} />}
+            </>
           )
         }
       />
@@ -166,6 +173,38 @@ export function ResourceDetail({ kind, name, detail, error, onOpen, actions, log
           secret={secret}
         />
       )}
+    </section>
+  );
+}
+
+/** Says that who manages the object is a guess, so its edits are not guarded, and offers a rule that names it. */
+function Guess({ owner, onRule }: { owner: Owner; onRule?: () => void }) {
+  return (
+    <section className="callout info" aria-label="Provenance guess">
+      <StatusIcon status="unk" />
+      <div className="c-body">
+        <strong>Who manages this is a guess</strong>
+        <p>
+          {owner.kind ? (
+            <>
+              Only {owner.source} names {owner.kind}
+              {owner.name && ` ${owner.name}`}, with low confidence.
+            </>
+          ) : (
+            <>
+              No ownerReference and no known label. The last field manager was <span className="mono">{owner.name}</span>.
+            </>
+          )}{" "}
+          Edits are not guarded.
+        </p>
+        {onRule && (
+          <div className="acts">
+            <Button size="sm" onClick={onRule}>
+              Add a provenance rule
+            </Button>
+          </div>
+        )}
+      </div>
     </section>
   );
 }
