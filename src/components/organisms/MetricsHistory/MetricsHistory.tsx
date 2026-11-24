@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { Drawn, Panel, Problem, TopPod } from "../../../history";
+import type { Drawn, Fix, Panel, Problem, TopPod } from "../../../history";
 import { duration, formatCpu, formatDuration, formatMemory, PRESETS, spanOf, type Span, type TimeRange } from "../../../metrics";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { Button } from "../../atoms/Button/Button";
@@ -23,13 +23,16 @@ type Props = {
   /** Shown after the charts, such as the pressure of a node. */
   children?: ReactNode;
   initialRange?: TimeRange;
+  /** Opens the section of the cluster's settings a problem's fix names. */
+  onSettings?: OnSettings;
 };
+type OnSettings = (section: Extract<Fix, { settings: unknown }>["settings"]) => void;
 
 const toInput = (seconds: number) => new Date(seconds * 1000 - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 const fromInput = (value: string) => new Date(value).getTime() / 1000;
 
 /** The history of a pod, a node or an HPA over a time range, a chart per panel, each queried once it scrolls into view. */
-export function MetricsHistory({ panels, source, live, pods, children, initialRange = { last: 3600 } }: Props) {
+export function MetricsHistory({ panels, source, live, pods, children, initialRange = { last: 3600 }, onSettings }: Props) {
   const [range, setRange] = useState<TimeRange>(initialRange);
   const [mode, setMode] = useState<string>(PRESETS.find((preset) => "last" in initialRange && preset.last === initialRange.last)?.label ?? "custom");
   const [custom, setCustom] = useState(() => ({ start: toInput(Date.now() / 1000 - 3600), end: toInput(Date.now() / 1000) }));
@@ -71,11 +74,11 @@ export function MetricsHistory({ panels, source, live, pods, children, initialRa
         <>
           <div className="history-panels">
             {panels.map((panel) => (
-              <PanelView key={panel.id} panel={panel} range={range} onShorter={shorter && (() => choose(shorter.label))} shorter={shorter?.label} />
+              <PanelView key={panel.id} panel={panel} range={range} onShorter={shorter && (() => choose(shorter.label))} shorter={shorter?.label} onSettings={onSettings} />
             ))}
           </div>
           {children}
-          {pods && <TopPods pods={pods} range={range} />}
+          {pods && <TopPods pods={pods} range={range} onSettings={onSettings} />}
         </>
       )}
     </div>
@@ -138,7 +141,7 @@ const timeoutProblem = (span: Span): Problem => ({
 
 const noPoints = ({ lines }: Drawn) => lines.every(({ points }) => points.length === 0);
 
-function PanelView({ panel, range, onShorter, shorter }: { panel: Panel; range: TimeRange; onShorter?: () => void; shorter?: string }) {
+function PanelView({ panel, range, onShorter, shorter, onSettings }: { panel: Panel; range: TimeRange; onShorter?: () => void; shorter?: string; onSettings?: OnSettings }) {
   const { ref, loaded } = useLoad(panel.load, range, noPoints);
   const { data, span, problem, timedOut } = loaded;
   return (
@@ -152,7 +155,7 @@ function PanelView({ panel, range, onShorter, shorter }: { panel: Panel; range: 
           action={onShorter && <Button size="sm" onClick={onShorter}>{`Try ${shorter}`}</Button>}
         />
       ) : problem ? (
-        <ProblemCard title={panel.title} problem={problem} />
+        <ProblemCard title={panel.title} problem={problem} onSettings={onSettings} />
       ) : (
         <section className="chartcard" aria-label={panel.title} aria-busy="true">
           <div className="hd">
@@ -165,7 +168,16 @@ function PanelView({ panel, range, onShorter, shorter }: { panel: Panel; range: 
   );
 }
 
-export function ProblemCard({ title, problem, action }: { title: string; problem: Problem; action?: ReactNode }) {
+export function ProblemCard({ title, problem, action, onSettings }: { title: string; problem: Problem; action?: ReactNode; onSettings?: OnSettings }) {
+  const [copied, setCopied] = useState<string>();
+  const fixes = (problem.fixes ?? []).filter((fix) => "copy" in fix || onSettings);
+  const run = (fix: Fix) =>
+    "copy" in fix
+      ? navigator.clipboard.writeText(fix.copy).then(
+          () => setCopied(`${fix.label.replace(/^Copy /, "")} copied`),
+          () => setCopied("Copy failed"),
+        )
+      : onSettings?.(fix.settings);
   return (
     <section className="chartcard state-panel" aria-label={title}>
       <div className="hd">
@@ -176,14 +188,28 @@ export function ProblemCard({ title, problem, action }: { title: string; problem
         <div>
           <strong>{problem.title}</strong>
           <p>{problem.text}</p>
-          {action}
+          {(action || fixes.length > 0) && (
+            <div className="acts">
+              {fixes.map((fix) => (
+                <Button key={fix.label} size="sm" onClick={() => run(fix)}>
+                  {fix.label}
+                </Button>
+              ))}
+              {action}
+              {copied && (
+                <span className="faint" role="status">
+                  {copied}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </section>
   );
 }
 
-function TopPods({ pods, range }: { pods: NonNullable<Props["pods"]>; range: TimeRange }) {
+function TopPods({ pods, range, onSettings }: { pods: NonNullable<Props["pods"]>; range: TimeRange; onSettings?: OnSettings }) {
   // The last sample is all the table reads, so it asks for the last few minutes of the range only.
   const recent: TimeRange = "last" in range ? { last: 300 } : { start: range.end - 300, end: range.end };
   const { ref, loaded } = useLoad(pods, recent, (found) => found.length === 0);
@@ -214,7 +240,7 @@ function TopPods({ pods, range }: { pods: NonNullable<Props["pods"]>; range: Tim
           </table>
         </Section>
       ) : (
-        (loaded.problem || loaded.timedOut) && <ProblemCard title="Top pods" problem={loaded.problem ?? timeoutProblem(loaded.span!)} />
+        (loaded.problem || loaded.timedOut) && <ProblemCard title="Top pods" problem={loaded.problem ?? timeoutProblem(loaded.span!)} onSettings={onSettings} />
       )}
     </div>
   );

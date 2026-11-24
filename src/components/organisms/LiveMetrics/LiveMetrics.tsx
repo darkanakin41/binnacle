@@ -1,4 +1,5 @@
 import { amount, formatCpu, formatMemory, INTERVAL_SECONDS, total, type Amount, type Live } from "../../../metrics";
+import { Button } from "../../atoms/Button/Button";
 import { Section } from "../ResourceDetail/Section";
 import "./LiveMetrics.css";
 
@@ -8,12 +9,14 @@ type Props = Live & {
   boundLabel: "limit" | "allocatable";
   /** The restarts of a pod's containers, by name. */
   restarts?: Record<string, number>;
+  /** Opens the cluster's metrics settings, offered when no sample could be read. */
+  onSetUp?: () => void;
 };
 
 const SOURCES = { metricsApi: "metrics.k8s.io", kubelet: "the kubelet stats summary" };
 
 /** The CPU and memory use of a node or a pod, from the samples taken since the view opened, for a scrolling detail body. */
-export function LiveMetrics({ samples, latest, error, bounds, boundLabel, restarts }: Props) {
+export function LiveMetrics({ samples, latest, error, bounds, boundLabel, restarts, onSetUp }: Props) {
   if (!latest) {
     return (
       <>
@@ -22,6 +25,11 @@ export function LiveMetrics({ samples, latest, error, bounds, boundLabel, restar
             <b>No metrics</b>
             <p>{error}</p>
             <p className="faint">Install metrics-server, or ask for get on nodes/proxy to read the kubelet stats.</p>
+            {onSetUp && (
+              <Button size="sm" onClick={onSetUp}>
+                Set up metrics
+              </Button>
+            )}
           </section>
         ) : (
           <p className="faint">Reading the first sample...</p>

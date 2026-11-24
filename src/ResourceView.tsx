@@ -309,7 +309,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         metrics={
           object &&
           ((group === "" && (kind === "Pod" || kind === "Node")) || (group === "autoscaling" && kind === "HorizontalPodAutoscaler")) && (
-            <ResourceMetrics context={context} object={object} settings={settings} onSetUp={() => onSettings("metrics")} />
+            <ResourceMetrics context={context} object={object} settings={settings} onSettings={onSettings} />
           )
         }
         relations={onPath(group, kind) ? (onGraph) => <Relations resource={resource} onOpen={onOpen} app={detail?.argoApplication} onGraph={onGraph} /> : undefined}

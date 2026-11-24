@@ -37,3 +37,10 @@
   margin: 0;
   font-size: var(--t12);
 }
+
+.state-panel .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}

@@ -1,10 +1,13 @@
 // The history panels of the Metrics tab: which pack queries each kind draws and what they compare to.
 import type { Line, Reference } from "./components/molecules/TimeChart/TimeChart";
 import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
+import { denial } from "./access";
 import { formatCpu, formatMemory, quantity, type HistorySource, type Probe, type Series, type Span } from "./metrics";
 
+/** A fix a problem offers: a section of the cluster's settings to open, or an access request to copy. */
+export type Fix = { label: string; settings: "metrics" | "packs" } | { label: string; copy: string };
 /** Why a panel draws no chart, and how to fix it. */
-export type Problem = { tone: "unk" | "fail" | "pend"; title: string; text: string };
+export type Problem = { tone: "unk" | "fail" | "pend"; title: string; text: string; fixes?: Fix[] };
 /** Runs one pack query over a span; rejects with a Problem. */
 export type Run = (span: Span, signal: AbortSignal) => Promise<Series[]>;
 /** The query of a pack panel, or why it cannot run. */
@@ -30,15 +33,28 @@ export const noSource = (cluster: string, live: boolean): Problem => ({
   text: `No PromQL source is set for ${cluster}, so there is no history${live ? ": the values above are sampled while this view is open" : ""}. Connect one in ${settingsPath(cluster)}.`,
 });
 
-/** Why a query of `source` failed, from the error it gave. */
-export function queryProblem(message: string, overridden: boolean, source: HistorySource, cluster: string): Problem {
-  return /is forbidden/.test(message) && source.via === "service"
-    ? {
-        tone: "unk",
-        title: "You cannot reach the source",
-        text: `Your role cannot get services/proxy in ${source.namespace}, so Binnacle cannot query ${source.name} through the API server. Ask for that access, or set a direct URL source in ${settingsPath(cluster)}.`,
-      }
-    : { tone: "fail", title: "The query failed", text: `${message}${overridden ? ` The query is your override of the pack: edit or reset it in ${settingsPath(cluster)}.` : ""}` };
+const EDIT_QUERY: Fix = { label: "Edit query", settings: "packs" };
+
+/** Why a query of `source` on `context` failed, from the error it gave. */
+export function queryProblem(message: string, overridden: boolean, source: HistorySource, cluster: string, context: string): Problem {
+  if (/is forbidden/.test(message) && source.via === "service") {
+    const { request } = denial(context, { verb: "get", group: "", plural: "services", namespace: source.namespace, name: source.name, subresource: "proxy" });
+    return {
+      tone: "unk",
+      title: "You cannot reach the source",
+      text: `Your role cannot get services/proxy in ${source.namespace}, so Binnacle cannot query ${source.name} through the API server. Ask for that access, or set a direct URL source in ${settingsPath(cluster)}.`,
+      fixes: [
+        { label: "Copy access request", copy: request },
+        { label: "Use a direct URL", settings: "metrics" },
+      ],
+    };
+  }
+  return {
+    tone: "fail",
+    title: "The query failed",
+    text: `${message}${overridden ? ` The query is your override of the pack: edit or reset it in ${settingsPath(cluster)}.` : ""}`,
+    fixes: [EDIT_QUERY],
+  };
 }
 
 /** The query of each panel: the user's override, else the pack's when the source has its metric names. */
@@ -53,6 +69,7 @@ export function packQueries(pack: Probe, overrides: Record<string, string>, clus
         tone: "pend",
         title: "Metric not found",
         text: `${query.missing.join(", ")} ${query.missing.length > 1 ? "are" : "is"} not in this source: its exporter may be missing. Override the query in ${settingsPath(cluster)}.`,
+        fixes: [EDIT_QUERY],
       };
     }
     return run(query.promql, false);

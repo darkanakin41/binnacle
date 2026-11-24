@@ -6,17 +6,19 @@ import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { Button } from "./components/atoms/Button/Button";
 import { LiveMetrics } from "./components/organisms/LiveMetrics/LiveMetrics";
 import { MetricsHistory, Pressure, ProblemCard } from "./components/organisms/MetricsHistory/MetricsHistory";
-import { historyPanels, noSource, packQueries, queryProblem, topPods, type Eviction, type Problem, type QueryOf, type Run } from "./history";
+import { historyPanels, noSource, packQueries, queryProblem, topPods, type Eviction, type Fix, type Problem, type QueryOf, type Run } from "./history";
 import { bounds, duration, useLiveMetrics, windowOf, type HistorySource, type Probe, type Series } from "./metrics";
 
-type Props = { context: string; object: KubeObject; settings?: ClusterSettings; onSetUp: () => void };
+/** Opens a section of the cluster's metrics settings. */
+type OnSettings = (section: Extract<Fix, { settings: unknown }>["settings"]) => void;
+type Props = { context: string; object: KubeObject; settings?: ClusterSettings; onSettings: OnSettings };
 type Metrics = NonNullable<ClusterSettings["metrics"]>;
 
 /** The Metrics tab of a node, a pod or an HPA: the history from the cluster's PromQL source, else the live use then a way to set up one. */
-export function ResourceMetrics({ context, object, settings, onSetUp }: Props) {
+export function ResourceMetrics({ context, object, settings, onSettings }: Props) {
   const cluster = displayName(context, settings);
   const metrics = settings?.metrics;
-  const live = object.kind !== "HorizontalPodAutoscaler" && <Live context={context} object={object} />;
+  const live = object.kind !== "HorizontalPodAutoscaler" && <Live context={context} object={object} onSetUp={() => onSettings("metrics")} />;
   if (!metrics?.history) {
     return (
       <div className="dbody" tabIndex={0}>
@@ -25,7 +27,7 @@ export function ResourceMetrics({ context, object, settings, onSetUp }: Props) {
           title="History"
           problem={noSource(cluster, !!live)}
           action={
-            <Button size="sm" onClick={onSetUp}>
+            <Button size="sm" onClick={() => onSettings("metrics")}>
               Set up metrics for {cluster}
             </Button>
           }
@@ -34,20 +36,20 @@ export function ResourceMetrics({ context, object, settings, onSetUp }: Props) {
     );
   }
   // Remounted when the settings change, so the panels run the new source, pack or overrides.
-  return <History key={JSON.stringify(metrics)} context={context} cluster={cluster} object={object} metrics={{ ...metrics, history: metrics.history }} live={live || undefined} />;
+  return <History key={JSON.stringify(metrics)} context={context} cluster={cluster} object={object} metrics={{ ...metrics, history: metrics.history }} live={live || undefined} onSettings={onSettings} />;
 }
 
-function Live({ context, object }: { context: string; object: KubeObject }) {
+function Live({ context, object, onSetUp }: { context: string; object: KubeObject; onSetUp: () => void }) {
   const live = useLiveMetrics(context, object);
   const restarts = object.status?.containerStatuses && Object.fromEntries(object.status.containerStatuses.map(({ name, restartCount = 0 }) => [name, restartCount]));
-  return <LiveMetrics {...live} bounds={bounds(object)} boundLabel={object.kind === "Node" ? "allocatable" : "limit"} restarts={restarts} />;
+  return <LiveMetrics {...live} bounds={bounds(object)} boundLabel={object.kind === "Node" ? "allocatable" : "limit"} restarts={restarts} onSetUp={onSetUp} />;
 }
 
 let nextQuery = 0;
 
-type HistoryProps = { context: string; cluster: string; object: KubeObject; metrics: Metrics & { history: HistorySource }; live?: ReactNode };
+type HistoryProps = { context: string; cluster: string; object: KubeObject; metrics: Metrics & { history: HistorySource }; live?: ReactNode; onSettings: OnSettings };
 
-function History({ context, cluster, object, metrics, live }: HistoryProps) {
+function History({ context, cluster, object, metrics, live, onSettings }: HistoryProps) {
   const source = metrics.history;
   const { kind, metadata } = object;
   const [pack, setPack] = useState<Probe | Problem>();
@@ -58,7 +60,7 @@ function History({ context, cluster, object, metrics, live }: HistoryProps) {
     let current = true;
     invoke<Probe[]>("probe_metrics_packs", { context, source }).then(
       (probes) => current && setPack(probes.find(({ id }) => id === metrics.pack) ?? probes[0]),
-      (reason: ConnectError) => current && setPack(queryProblem(reason.message, false, source, cluster)),
+      (reason: ConnectError) => current && setPack(queryProblem(reason.message, false, source, cluster, context)),
     );
     return () => {
       current = false;
@@ -94,7 +96,7 @@ function History({ context, cluster, object, metrics, live }: HistoryProps) {
       query: promql,
       variables: { ...variables, step: duration(span.step), window: windowOf(span.step) },
       span,
-    }).catch((reason: ConnectError) => Promise.reject(queryProblem(reason.message, overridden, source, cluster)));
+    }).catch((reason: ConnectError) => Promise.reject(queryProblem(reason.message, overridden, source, cluster, context)));
   };
   const queryOf: QueryOf = "queries" in pack ? packQueries(pack, metrics.queries ?? {}, cluster, run) : () => pack;
 
@@ -104,6 +106,7 @@ function History({ context, cluster, object, metrics, live }: HistoryProps) {
       source={`${"name" in pack ? pack.name : "PromQL"} at ${source.via === "service" ? `${source.namespace}/${source.name}` : source.url}`}
       live={live}
       pods={kind === "Node" ? topPods(queryOf) : undefined}
+      onSettings={onSettings}
     >
       {kind === "Node" && <Pressure conditions={object.status?.conditions} />}
     </MetricsHistory>

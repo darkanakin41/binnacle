@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect } from "storybook/test";
+import { expect, fn, userEvent } from "storybook/test";
 import { LiveMetrics } from "./LiveMetrics";
 
 // Sample data, as `useLiveMetrics` keeps it: 13 samples, three minutes at 15 s. Nothing is selected or disabled; the
@@ -69,9 +69,12 @@ export const NoMetrics: Story = {
     latest: undefined,
     error:
       'No metrics: metrics.k8s.io answered "the server could not find the requested resource", and the kubelet stats summary, which needs get on nodes/proxy, answered "nodes "k3s-w-2" is forbidden".',
+    onSetUp: fn(),
   },
-  play: async ({ canvas }) => {
+  play: async ({ canvas, args }) => {
     await expect(canvas.getByRole("region", { name: "No metrics" })).toHaveTextContent("Install metrics-server");
+    await userEvent.click(canvas.getByRole("button", { name: "Set up metrics" }));
+    await expect(args.onSetUp).toHaveBeenCalled();
   },
 };
 

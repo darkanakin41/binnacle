@@ -318,6 +318,8 @@ export default function App() {
                           onOpen={(resource) => openResource(resource, true)}
                           onClose={() => setShow({ closeBeside: true })}
                           onOutage={reportOutage}
+                          metricsApi={home.clusters.find((cluster) => cluster.context === connected)?.snapshot?.metricsApi}
+                          onSettings={(section) => setSettings({ context: connected, section })}
                           onSearch={(query) => {
                             setPaletteQuery(query);
                             setSelectedActions(undefined);

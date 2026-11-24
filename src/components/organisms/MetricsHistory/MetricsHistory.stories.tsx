@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, waitFor } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { Button } from "../../atoms/Button/Button";
 import { historyPanels, noSource, packQueries, queryProblem, topPods, type QueryOf, type Run } from "../../../history";
 import type { HistorySource, Probe, Series } from "../../../metrics";
@@ -179,7 +179,7 @@ const PROBE: Probe = {
 const failing =
   (message: string, overridden: boolean): Run =>
   () =>
-    Promise.reject(queryProblem(message, overridden, SOURCE, "work-prod"));
+    Promise.reject(queryProblem(message, overridden, SOURCE, "work-prod", "work-prod"));
 
 /** Each panel that cannot draw says why and how to fix it, never an empty chart. */
 export const Degraded: Story = {
@@ -195,8 +195,9 @@ export const Degraded: Story = {
       ),
     ),
     pods: topPods(packQueries(PROBE, {}, "work-prod", () => ANSWERS["node-cpu"])),
+    onSettings: fn(),
   },
-  play: async ({ canvas }) => {
+  play: async ({ canvas, args }) => {
     // A panel queries once it scrolls into view.
     const shows = async (name: string, text: string) => {
       (await canvas.findByRole("region", { name })).scrollIntoView();
@@ -207,6 +208,15 @@ export const Degraded: Story = {
     await shows("Disk free, fullest filesystem", "Metric not foundnode_filesystem_avail_bytes is not in this source");
     await shows("Network", "No data in this range");
     await shows("Top pods", "No query for this panel");
+    // Each problem offers its fixes: the section of the settings that fixes it, or the access to ask for.
+    const memory = within(canvas.getByRole("region", { name: "Memory used" }));
+    await userEvent.click(memory.getByRole("button", { name: "Use a direct URL" }));
+    await expect(args.onSettings).toHaveBeenCalledWith("metrics");
+    await userEvent.click(memory.getByRole("button", { name: "Copy access request" }));
+    await expect(await memory.findByRole("status")).toHaveTextContent(/copied|Copy failed/);
+    await userEvent.click(within(canvas.getByRole("region", { name: "CPU used" })).getByRole("button", { name: "Edit query" }));
+    await expect(args.onSettings).toHaveBeenLastCalledWith("packs");
+    await expect(within(canvas.getByRole("region", { name: "Disk free, fullest filesystem" })).getByRole("button", { name: "Edit query" })).toBeVisible();
   },
 };
 
