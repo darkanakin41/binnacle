@@ -119,7 +119,7 @@ e2e: dev-image cluster eso cert-manager argo-cd promql ## Run the end-to-end tes
 
 # A view left open for MINUTES on the built app, with the memory of the web process and of the app printed every 30 s
 # (#94). VIEW is logs, pods, overview, metrics, shell or idle. For pods, a deployment scales between 1 and 8 replicas
-# meanwhile. The core limit of 0 keeps apport from writing a web process that dies of memory, several GB, to the root
+# meanwhile; the busy logger is deleted after. The core limit of 0 keeps apport from writing a web process that dies of memory, several GB, to the root
 # disk. DEV=1 serves the frontend from the Vite dev server, as `make dev` does. Not part of `make ci`.
 VIEW ?= logs
 MINUTES ?= 20
@@ -140,7 +140,8 @@ soak: dev-image cluster ## Leave one VIEW of the app open for MINUTES on the k3d
 		-e VIEW=$(VIEW) -e MINUTES=$(MINUTES) e2e \
 		sh -c 'ulimit -c 0 && $(INSTALL) && $(SOAK_BUILD) \
 		&& echo "e2e:x:$$(id -u):$$(id -g)::/tmp:/bin/sh" >> /etc/passwd && xvfb-run -a dbus-run-session -- sh -ec "printf e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null; node e2e/soak.mjs"'; \
-	status=$$?; [ -z "$$churn" ] || kill $$churn; docker exec k3d-$(CLUSTER)-server-0 kubectl scale deploy/e2e-scale-me --replicas=1 >/dev/null; exit $$status
+	status=$$?; [ -z "$$churn" ] || kill $$churn; docker exec k3d-$(CLUSTER)-server-0 kubectl scale deploy/e2e-scale-me --replicas=1 >/dev/null; \
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl delete -f - < e2e/fixtures/soak-logger.yaml >/dev/null; exit $$status
 
 # External Secrets Operator from its release manifest, which installs into `default`: moved to a namespace of its own,
 # so its pods and Secrets stay out of the e2e objects there. Skipped once the cluster runs this version. The webhook
