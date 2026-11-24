@@ -24,6 +24,10 @@ try {
   const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 10_000);
   await connect.click();
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
+  // The default layout, one pane, as the e2e tests start from.
+  await driver.findElement(By.css('button[popovertarget="ws-layouts"]')).click();
+  await driver.findElement(By.xpath('//button[normalize-space()="Reset to default"]')).click();
+  await driver.wait(async () => (await driver.findElements(By.css(".dv-groupview"))).length === 1, 10_000, "one pane after the reset");
   await openView();
   // Counts the DOM changes, which tells how often the view renders.
   await driver.executeScript(
@@ -82,10 +86,17 @@ async function openView() {
     case "logs": {
       // The logs of every pod of the busy logger, wrapped, with a search on.
       await sidebar("Deployments");
-      const cell = await driver.wait(until.elementLocated(By.xpath('//*[@role="grid" and @aria-label="Deployments"]//td[.="e2e-soak-logger"]')), 30_000);
-      await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", cell);
-      await cell.click();
-      await (await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Deployment e2e-soak-logger"]//button[.="Logs l"]')), 30_000)).click();
+      // A click while the list still re-renders can miss the row, so it clicks again until the detail offers the logs.
+      await driver.wait(async () => {
+        const cell = await driver.findElements(By.xpath('//*[@role="grid" and @aria-label="Deployments"]//td[.="e2e-soak-logger"]'));
+        if (cell.length > 0) {
+          await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", cell[0]);
+          await cell[0].click().catch(() => {});
+        }
+        await driver.sleep(1_000);
+        return (await driver.findElements(By.xpath('//section[@aria-label="Deployment e2e-soak-logger"]//button[.="Logs l"]'))).length > 0;
+      }, 90_000, "the Logs button of the deployment");
+      await driver.findElement(By.xpath('//section[@aria-label="Deployment e2e-soak-logger"]//button[.="Logs l"]')).click();
       // New lines re-render the log, so it is found again before each key rather than held.
       const log = 'section.logv[aria-label="Logs of deployment/e2e-soak-logger"] [role="log"]';
       const press = async (key) => {
