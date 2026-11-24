@@ -18,7 +18,7 @@ const TEXTS = [
 
 // As Rust reads them.
 const levelOf = (text: string): Level => (text.startsWith("level=warning") ? "warn" : text.startsWith("level=error") ? "error" : "other");
-const LINES: LogLine[] = TEXTS.map((text, i) => ({ stream: i % 2, time: time(i), text, level: levelOf(text), rows: 1 }));
+const LINES: LogLine[] = TEXTS.map((text, i) => ({ seq: i + 1, stream: i % 2, time: time(i), text, level: levelOf(text), rows: 1 }));
 const TWO: StreamState[] = [
   { pod: "traefik-6d8f9c7b5-abq4z", ended: false },
   { pod: "traefik-6d8f9c7b5-kd8wm", ended: false },
@@ -31,7 +31,6 @@ const meta = {
     label: "deployment/traefik",
     streams: TWO,
     lines: LINES,
-    offset: 0,
     row: 0,
     rows: LINES.length,
     total: LINES.length,
@@ -79,7 +78,7 @@ const LONG = `level=error msg="request failed" trace=${"0123456789abcdef".repeat
 
 /** A line wider than the pane scrolls sideways to its end instead of being cut. */
 export const LongLine: Story = {
-  args: { lines: [...LINES, { stream: 0, time: time(6), text: LONG, level: "error", rows: 1 }], rows: LINES.length + 1, total: LINES.length + 1, width: LONG.length },
+  args: { lines: [...LINES, { seq: 7, stream: 0, time: time(6), text: LONG, level: "error", rows: 1 }], rows: LINES.length + 1, total: LINES.length + 1, width: LONG.length },
   play: async ({ canvas, args }) => {
     const log = canvas.getByRole("log");
     await expect(log.scrollWidth).toBeGreaterThan(log.clientWidth);
@@ -94,7 +93,7 @@ export const LongLine: Story = {
 
 /** Wrapped, the long line takes the rows Rust counted for it, and nothing scrolls sideways. */
 export const Wrapped: Story = {
-  args: { ...LongLine.args, wrap: true, lines: [...LINES, { stream: 0, time: time(6), text: LONG, level: "error", rows: 4 }], rows: LINES.length + 4 },
+  args: { ...LongLine.args, wrap: true, lines: [...LINES, { seq: 7, stream: 0, time: time(6), text: LONG, level: "error", rows: 4 }], rows: LINES.length + 4 },
   play: async ({ canvas, args }) => {
     const log = canvas.getByRole("log");
     await expect(log.scrollWidth).toBeLessThanOrEqual(log.clientWidth);
@@ -254,9 +253,32 @@ export const Paused: Story = {
   },
 };
 
+/** A full buffer drops its oldest line as a new one arrives: the lines that stay keep their rows, rather than every
+ * row being rewritten with the line after it. */
+export const FullBuffer: Story = {
+  render: function Render(args) {
+    const [lines, setLines] = useState(args.lines);
+    const next = { seq: lines[lines.length - 1].seq + 1, stream: 0, time: time(9), text: "a new line", level: "other" as const, rows: 1 };
+    return (
+      <>
+        <button type="button" onClick={() => setLines([...lines.slice(1), next])}>
+          Next batch
+        </button>
+        <LogView {...args} lines={lines} />
+      </>
+    );
+  },
+  play: async ({ canvas }) => {
+    const row = canvas.getByText(TEXTS[1]).closest(".logv-line");
+    await userEvent.click(canvas.getByRole("button", { name: "Next batch" }));
+    await expect(await canvas.findByText("a new line")).toBeVisible();
+    await expect(canvas.getByText(TEXTS[1]).closest(".logv-line")).toBe(row);
+  },
+};
+
 /** A window far into a long log: spacers stand in for the lines out of view. */
 export const Virtual: Story = {
-  args: { offset: 1000, row: 1000, rows: 5000, total: 5000, following: false },
+  args: { row: 1000, rows: 5000, total: 5000, following: false },
   play: async ({ canvas, args }) => {
     const log = canvas.getByRole("log");
     await expect(log.scrollHeight).toBeGreaterThan(5000 * 20 - 1);

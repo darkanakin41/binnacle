@@ -11,9 +11,8 @@ type Props = {
   /** What the logs are of, such as `pod/web-1` or `deploy/web`. */
   label: string;
   streams: StreamState[];
-  /** The lines from `offset` of the `total` at the level; the first starts at `row` of `rows`. */
+  /** The lines of the `total` at the level; the first starts at `row` of `rows`. */
   lines: LogLine[];
-  offset: number;
   row: number;
   rows: number;
   total: number;
@@ -102,7 +101,7 @@ function marked(text: string, search: string, current: boolean): ReactNode {
 
 /** A virtual log of one or more pods: Rust keeps the lines and filters them, and sends the window the view shows. */
 export function LogView(props: Props) {
-  const { label, streams, lines, offset, row, rows, total, width, loading, error, search, onSearch, matches, match, onMatch, received } = props;
+  const { label, streams, lines, row, rows, total, width, loading, error, search, onSearch, matches, match, onMatch, received } = props;
   const { following, onFollow, wrap, onWrap } = props;
   const { level, onLevel, timestamps, onTimestamps } = props;
   const { previous, onPrevious, containers, container, onContainer, onDownload, picker } = props;
@@ -284,9 +283,10 @@ export function LogView(props: Props) {
           </p>
         ) : (
           <>
-            {shown.map(({ line, current, hit }, i) => (
+            {shown.map(({ line, current, hit }) => (
               <div
-                key={offset + i}
+                // Keyed by the line, not its place: once the buffer is full every line moves up a place each batch.
+                key={line.seq}
                 className={["logv-line", line.level, hit && "hit"].filter(Boolean).join(" ")}
                 style={{ minHeight: line.rows * LINE_HEIGHT }}
               >

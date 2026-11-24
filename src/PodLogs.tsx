@@ -127,7 +127,6 @@ export function PodLogs({ context, namespace, label, containers, container: firs
       label={label}
       streams={shown.streams}
       lines={shown.lines}
-      offset={shown.offset}
       row={shown.row}
       rows={shown.rows}
       total={shown.total}

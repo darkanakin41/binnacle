@@ -184,6 +184,8 @@ pub struct LogMatch {
 /// A line as the view shows it; `stream` indexes `LogWindow::streams`.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct LogLine<'a> {
+    /// The line's number among those the view received, which stays with it as older lines drop out of the buffer.
+    pub seq: u64,
     pub stream: usize,
     pub time: &'a str,
     pub text: &'a str,
@@ -331,6 +333,7 @@ impl LogStore {
             lines: shown
                 .iter()
                 .map(|line| LogLine {
+                    seq: line.1.seq,
                     stream: line.0,
                     time: &line.1.time,
                     text: &line.1.text,
@@ -673,6 +676,8 @@ mod tests {
             .map(|line| (line.stream, line.text))
             .collect();
         assert_eq!(texts, [(0, "second a"), (1, "only b"), (0, "third a")]);
+        let seqs: Vec<_> = window.lines.iter().map(|line| line.seq).collect();
+        assert_eq!(seqs, [2, 4, 3]);
         assert_eq!(window.lines[1].time, "2026-01-01T00:00:04.125000000Z");
         assert_eq!(window.width, "second a".len());
 
