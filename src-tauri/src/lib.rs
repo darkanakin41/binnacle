@@ -220,6 +220,63 @@ async fn add_kubeconfig(
     Ok(true)
 }
 
+/// A pasted kubeconfig and the contexts it adds, or why it is not one.
+fn pasted_kubeconfig(text: &str) -> Result<(Kubeconfig, Vec<String>), String> {
+    let config = Kubeconfig::from_yaml(text).map_err(|e| format!("Not a kubeconfig: {e}"))?;
+    let contexts: Vec<String> = config
+        .contexts
+        .iter()
+        .map(|named| named.name.clone())
+        .collect();
+    if contexts.is_empty() {
+        return Err("Not a kubeconfig: it has no context.".into());
+    }
+    Ok((config, contexts))
+}
+
+/// The contexts a pasted kubeconfig would add, so the user confirms before anything is written.
+#[tauri::command]
+fn check_kubeconfig(text: String) -> Result<Vec<String>, String> {
+    pasted_kubeconfig(&text).map(|(_, contexts)| contexts)
+}
+
+/// Writes a pasted kubeconfig to a new file in the app config directory, readable by the user only, then adds it as a
+/// chosen file is. It never writes ~/.kube/config or any file the user added.
+#[tauri::command]
+fn add_pasted_kubeconfig(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    text: String,
+) -> Result<String, String> {
+    let (config, _) = pasted_kubeconfig(&text)?;
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join("kubeconfigs");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis();
+    let path = dir.join(format!("pasted-{millis}.yaml"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(
+        &mut options.open(&path).map_err(|e| e.to_string())?,
+        text.as_bytes(),
+    )
+    .map_err(|e| e.to_string())?;
+    let path = path.to_string_lossy().into_owned();
+    let mut added: Vec<String> = read_json(&app, KUBECONFIGS_FILE)?;
+    added.push(path.clone());
+    write_json(&app, KUBECONFIGS_FILE, &added)?;
+    watches.add_kubeconfig(config).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
 /// The contexts the user pinned on Home, from `favourites.json` in the app config directory.
 #[tauri::command]
 fn load_favourites(app: tauri::AppHandle) -> Result<Vec<String>, String> {
@@ -868,6 +925,8 @@ pub fn run() {
             retry_cluster,
             relogin,
             sign_in_commands,
+            check_kubeconfig,
+            add_pasted_kubeconfig,
             add_kubeconfig,
             load_favourites,
             save_favourites,
@@ -945,6 +1004,25 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pasted_kubeconfig_names_its_contexts_or_why_it_is_not_one() {
+        let (_, contexts) = super::pasted_kubeconfig(
+            "apiVersion: v1\nkind: Config\nclusters: [{ name: c, cluster: { server: https://10.0.0.1:6443 } }]\nusers: [{ name: u, user: { token: t } }]\ncontexts: [{ name: lab, context: { cluster: c, user: u } }]\n",
+        )
+        .unwrap();
+        assert_eq!(contexts, ["lab"]);
+        assert!(
+            super::pasted_kubeconfig("apiVersion: v1\nkind: Config\n")
+                .unwrap_err()
+                .contains("no context")
+        );
+        assert!(
+            super::pasted_kubeconfig("{ not yaml")
+                .unwrap_err()
+                .starts_with("Not a kubeconfig")
+        );
+    }
+
     #[test]
     fn main_window_is_titled_binnacle() {
         let context: tauri::Context<tauri::Wry> = tauri::generate_context!();

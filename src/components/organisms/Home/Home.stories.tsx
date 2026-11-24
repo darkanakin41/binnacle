@@ -50,6 +50,8 @@ const meta = {
     onRetry: fn(),
     onToggleFavourite: fn(),
     onAdd: fn(),
+    onCheckPaste: fn(async () => ["lab"]),
+    onPaste: fn(async () => {}),
   },
 } satisfies Meta<typeof Home>;
 export default meta;
@@ -64,7 +66,7 @@ export const Grouped: Story = {
     await expect(names("Pinned")).toEqual(["HomelabDEV"]);
     await expect(names("Kubeconfig")).toEqual(["lab-backup"]);
     await expect(names("Work")).toEqual(["work-stagingSTG", "work-intINT"]);
-    await expect(canvas.getByText(/4 clusters/)).toHaveTextContent("4 clusters · 1 reachable");
+    await expect(canvas.getByText(/4 clusters/)).toHaveTextContent("4 clusters from 2 kubeconfig files · 1 reachable");
     await userEvent.click(canvas.getByRole("button", { name: "Add from kubeconfig" }));
     await expect(args.onAdd).toHaveBeenCalled();
   },
@@ -87,5 +89,14 @@ export const FirstRun: Story = {
     await expect(canvas.getByRole("heading", { name: "No kubeconfig found" })).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "Choose a kubeconfig file" }));
     await expect(args.onAdd).toHaveBeenCalled();
+    await expect(canvas.getByRole("link", { name: "How to get one for EKS, GKE or k3s" })).toHaveAttribute("href", expect.stringContaining("kubernetes.io"));
+    await userEvent.click(canvas.getByRole("button", { name: "Paste a kubeconfig" }));
+    await userEvent.click(canvas.getByRole("textbox", { name: "Kubeconfig" }));
+    await userEvent.paste("apiVersion: v1");
+    await userEvent.click(canvas.getByRole("button", { name: "Check" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Save and add" }));
+    await expect(args.onPaste).toHaveBeenCalledWith("apiVersion: v1");
+    await userEvent.click(canvas.getByRole("button", { name: "Cancel" }));
+    await expect(canvas.getByRole("button", { name: "Paste a kubeconfig" })).toBeVisible();
   },
 };

@@ -100,6 +100,8 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
           onRetry={probe}
           onToggleFavourite={toggleFavourite}
           onAdd={add}
+          onCheckPaste={(text) => invoke<string[]>("check_kubeconfig", { text })}
+          onPaste={(text) => invoke<string>("add_pasted_kubeconfig", { text }).then(load)}
         />
       )}
     </>

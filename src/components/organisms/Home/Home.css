@@ -58,3 +58,10 @@
   margin: 0 0 var(--s4);
   color: var(--fg2);
 }
+
+.home-empty-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
