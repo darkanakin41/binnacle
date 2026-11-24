@@ -1,5 +1,6 @@
 //! The path a request takes through the objects of a namespace: Deployment, ReplicaSet, Pod, Service, then the Ingress
-//! or Traefik IngressRoute that routes to it, from owner references and selectors.
+//! or Traefik IngressRoute that routes to it and the cert-manager Certificate of its TLS Secret, from owner references,
+//! selectors and Secret names.
 use futures::future::try_join_all;
 use kube::Client;
 use kube::api::{Api, ListParams};
@@ -9,14 +10,16 @@ use serde_json::Value;
 use crate::ConnectError;
 
 /// The kinds of the path as (group, version, kind, step), owners first; an Ingress and an IngressRoute share a step.
-const KINDS: [(&str, &str, &str, usize); 6] = [
+const KINDS: [(&str, &str, &str, usize); 7] = [
     ("apps", "v1", "Deployment", 0),
     ("apps", "v1", "ReplicaSet", 1),
     ("", "v1", "Pod", 2),
     ("", "v1", "Service", 3),
     ("networking.k8s.io", "v1", "Ingress", 4),
     ("traefik.io", "v1alpha1", "IngressRoute", 4),
+    ("cert-manager.io", "v1", "Certificate", 5),
 ];
+const STEPS: usize = 6;
 
 /// An object of the path, in the namespace of the object in the detail.
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -82,7 +85,7 @@ pub fn path(kind: &str, name: &str, objects: &[Value]) -> Vec<Vec<Node>> {
         return Vec::new();
     };
     let at = step(focus).unwrap_or_default();
-    let mut steps: Vec<Vec<&Value>> = vec![Vec::new(); 5];
+    let mut steps: Vec<Vec<&Value>> = vec![Vec::new(); STEPS];
     steps[at].push(focus);
     for upper in (0..at).rev() {
         steps[upper] = objects
@@ -105,7 +108,8 @@ pub fn path(kind: &str, name: &str, objects: &[Value]) -> Vec<Vec<Node>> {
         .collect()
 }
 
-/// Whether `upper` leads to `lower` one step down the path: it owns it, selects it, or routes to it.
+/// Whether `upper` leads to `lower` one step down the path: it owns it, selects it, routes to it, or serves the TLS
+/// Secret it issues.
 fn leads_to(upper: &Value, lower: &Value) -> bool {
     let name = &upper["metadata"]["name"];
     match lower["kind"].as_str() {
@@ -139,6 +143,17 @@ fn leads_to(upper: &Value, lower: &Value) -> bool {
                         .as_str()
                         .is_none_or(|namespace| upper["metadata"]["namespace"] == namespace)
             }),
+        Some("Certificate") => {
+            let secret = &lower["spec"]["secretName"];
+            secret.is_string()
+                && match upper["kind"].as_str() {
+                    Some("Ingress") => {
+                        items(&upper["spec"]["tls"]).any(|tls| &tls["secretName"] == secret)
+                    }
+                    Some("IngressRoute") => &upper["spec"]["tls"]["secretName"] == secret,
+                    _ => false,
+                }
+        }
         _ => false,
     }
 }
@@ -175,8 +190,8 @@ mod tests {
         } })
     }
 
-    /// web and its old ReplicaSet, two pods, a Service and an Ingress to them, an IngressRoute to the Service, and
-    /// another app with its own pod and Service.
+    /// web and its old ReplicaSet, two pods, a Service and an Ingress to them, an IngressRoute to the Service, the
+    /// Certificates of their TLS Secrets and one of no route, and another app with its own pod and Service.
     fn objects() -> Vec<Value> {
         let web = json!({ "app": "web" });
         vec![
@@ -191,13 +206,18 @@ mod tests {
             json!({ "kind": "Service", "metadata": { "name": "external", "namespace": "apps" }, "spec": {} }),
             json!({ "kind": "Ingress", "metadata": { "name": "web" }, "spec": {
                 "rules": [{ "http": { "paths": [{ "backend": { "service": { "name": "web" } } }] } }],
+                "tls": [{ "hosts": ["web.home.arpa"], "secretName": "web-tls" }],
             } }),
             json!({ "kind": "Ingress", "metadata": { "name": "fallback" }, "spec": {
                 "defaultBackend": { "service": { "name": "db" } },
             } }),
             json!({ "kind": "IngressRoute", "metadata": { "name": "web-route" }, "spec": {
                 "routes": [{ "services": [{ "name": "web" }, { "name": "web", "kind": "TraefikService" }] }],
+                "tls": { "secretName": "route-tls" },
             } }),
+            json!({ "kind": "Certificate", "metadata": { "name": "web-tls" }, "spec": { "secretName": "web-tls" } }),
+            json!({ "kind": "Certificate", "metadata": { "name": "route" }, "spec": { "secretName": "route-tls" } }),
+            json!({ "kind": "Certificate", "metadata": { "name": "unused" }, "spec": { "secretName": "other-tls" } }),
             json!({ "kind": "IngressRoute", "metadata": { "name": "elsewhere" }, "spec": {
                 "routes": [{ "services": [{ "name": "web", "namespace": "other" }] }],
             } }),
@@ -224,6 +244,7 @@ mod tests {
                 vec!["Pod/web-a", "Pod/web-b"],
                 vec!["Service/web"],
                 vec!["Ingress/web", "IngressRoute/web-route"],
+                vec!["Certificate/web-tls", "Certificate/route"],
             ]
         );
     }
@@ -238,8 +259,29 @@ mod tests {
                 vec!["Pod/web-a", "Pod/web-b"],
                 vec!["Service/web"],
                 vec!["Ingress/web", "IngressRoute/web-route"],
+                vec!["Certificate/web-tls", "Certificate/route"],
             ]
         );
+    }
+
+    #[test]
+    fn follows_a_certificate_up_to_the_route_that_serves_its_secret() {
+        assert_eq!(
+            names(&path("Certificate", "route", &objects())),
+            [
+                vec!["Deployment/web"],
+                vec!["ReplicaSet/web-new"],
+                vec!["Pod/web-a", "Pod/web-b"],
+                vec!["Service/web"],
+                vec!["IngressRoute/web-route"],
+                vec!["Certificate/route"],
+            ]
+        );
+        assert_eq!(
+            names(&path("Certificate", "unused", &objects())),
+            [vec!["Certificate/unused"]]
+        );
+        assert!(on_path("cert-manager.io", "Certificate"));
     }
 
     #[test]

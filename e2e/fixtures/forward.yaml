@@ -1,5 +1,6 @@
 # The service the port-forward e2e test forwards; `make e2e` applies it. Its pod answers with a fixed body. The
-# relations e2e test follows the path from its Ingress to its pods.
+# relations e2e test follows the path from its Ingress to its pods, and to the Certificate of e2e/fixtures/certificate.yaml
+# that issues its TLS Secret.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -46,6 +47,9 @@ metadata:
   name: e2e-forward
   namespace: default
 spec:
+  tls:
+    - hosts: [e2e.binnacle.dev]
+      secretName: e2e-cert-tls
   rules:
     - http:
         paths:

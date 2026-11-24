@@ -303,6 +303,35 @@ export const Deployment: Story = {
   },
 };
 
+/** An object on the path of a request: its relations chain in the Overview, whose Graph link shows the Relations tab. */
+export const RelationsInOverview: Story = {
+  args: {
+    kind: "Pod",
+    name: "open-webui-6c8d9b7f4-q7m2x",
+    detail: POD,
+    relations: (onGraph) =>
+      onGraph ? (
+        <section className="sect" aria-label="Relations">
+          <h3>
+            Relations
+            <button type="button" className="more" onClick={onGraph}>
+              Graph
+            </button>
+          </h3>
+          <p>App open-webui, Deploy open-webui, Pod this</p>
+        </section>
+      ) : (
+        <p>The relations graph</p>
+      ),
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("region", { name: "Relations" })).toHaveTextContent("App open-webui");
+    await userEvent.click(canvas.getByRole("button", { name: "Graph" }));
+    await expect(canvas.getByRole("tab", { name: "Relations" })).toHaveAttribute("aria-selected", "true");
+    await expect(canvas.getByRole("tabpanel", { name: "Relations" })).toHaveTextContent("The relations graph");
+  },
+};
+
 /** A Deployment only its last field manager names: who manages it is a guess, and a rule can name it. */
 export const ProvenanceGuess: Story = {
   args: {

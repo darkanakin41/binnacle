@@ -309,7 +309,7 @@ export function ResourceView({ resource, settings, onOpen, onLogs, onShell, onFo
             <ResourceMetrics context={context} object={object} settings={settings} onSetUp={() => onSettings("metrics")} />
           )
         }
-        relations={onPath(group, kind) && <Relations resource={resource} onOpen={onOpen} />}
+        relations={onPath(group, kind) ? (onGraph) => <Relations resource={resource} onOpen={onOpen} app={detail?.argoApplication} onGraph={onGraph} /> : undefined}
         argoCd={
           group === "argoproj.io" && kind === "Application" && settings?.argocd?.url
             ? { diff: <ArgoDiff resource={resource} />, history: <ArgoHistory resource={resource} settings={settings} /> }

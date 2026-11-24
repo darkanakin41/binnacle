@@ -68,8 +68,11 @@ type Props = {
   logs?: (start?: LogStart) => ReactNode;
   /** The panel of a Metrics tab, for a node, a pod or an HPA. */
   metrics?: ReactNode;
-  /** The panel of a Relations tab, for an object on the path a request takes. */
-  relations?: ReactNode;
+  /**
+   * The relations of an object on the path a request takes: in its Overview with `onGraph`, which shows the Relations
+   * tab, and as that tab without.
+   */
+  relations?: (onGraph?: () => void) => ReactNode;
   /** The panels of the Diff and History tabs, for an Argo CD Application when the cluster has the Argo CD API. */
   argoCd?: { diff: ReactNode; history: ReactNode };
   /** Lets the user edit the YAML; absent, it stays read-only. */
@@ -219,7 +222,7 @@ type ViewsProps = {
   logs?: ReactNode;
   onLogs?: OpenLogs;
   metrics?: ReactNode;
-  relations?: ReactNode;
+  relations?: Props["relations"];
   argoCd?: Props["argoCd"];
   edit?: Edit;
   editing: boolean;
@@ -230,7 +233,13 @@ type ViewsProps = {
 /** The views of a loaded object, one tab each: a new view is one more entry. */
 function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metrics, relations, argoCd, edit, editing, onEditing, secret }: ViewsProps) {
   const views = [
-    { value: "overview", label: "Overview", panel: <Overview detail={detail} refs={refs} onOpen={onOpen} onLogs={onLogs} onEvents={() => onView("events")} secret={secret} /> },
+    {
+      value: "overview",
+      label: "Overview",
+      panel: (
+        <Overview detail={detail} refs={refs} onOpen={onOpen} onLogs={onLogs} onEvents={() => onView("events")} secret={secret} relations={relations?.(() => onView("relations"))} />
+      ),
+    },
     ...(metrics ? [{ value: "metrics", label: "Metrics", panel: metrics }] : []),
     ...(detail.object.kind === "Node" && detail.object.apiVersion === "v1"
       ? [
@@ -265,7 +274,7 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metric
         ]
       : []),
     ...(logs ? [{ value: "logs", label: "Logs", panel: logs }] : []),
-    ...(relations ? [{ value: "relations", label: "Relations", panel: relations }] : []),
+    ...(relations ? [{ value: "relations", label: "Relations", panel: relations() }] : []),
   ];
   return (
     <Tabs label="Views" tabs={views} value={view} onChange={onView}>
@@ -275,9 +284,9 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metric
   );
 }
 
-type OverviewProps = { detail: Detail; refs: Ref[]; onOpen: (ref: Ref) => void; onLogs?: OpenLogs; onEvents: () => void; secret?: SecretAccess };
+type OverviewProps = { detail: Detail; refs: Ref[]; onOpen: (ref: Ref) => void; onLogs?: OpenLogs; onEvents: () => void; secret?: SecretAccess; relations?: ReactNode };
 
-function Overview({ detail, refs, onOpen, onLogs, onEvents, secret }: OverviewProps) {
+function Overview({ detail, refs, onOpen, onLogs, onEvents, secret, relations }: OverviewProps) {
   const { metadata, status } = detail.object;
   const events = detail.events ?? [];
   // Newest first from Rust; the sort keeps that order within warnings and within the others.
@@ -286,6 +295,7 @@ function Overview({ detail, refs, onOpen, onLogs, onEvents, secret }: OverviewPr
     // Focusable, so the keyboard reaches and scrolls it.
     <div className="dbody" tabIndex={0}>
       <KindSections detail={detail} onOpen={onOpen} secret={secret} onLogs={onLogs} />
+      {relations}
       {status?.conditions && status.conditions.length > 0 && (
         <Section title="Conditions">
           <dl className="kv">

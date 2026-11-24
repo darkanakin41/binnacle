@@ -1,5 +1,6 @@
 // Not named *.test.mjs, so Vitest leaves it to `make e2e`.
-// `make e2e` creates the Deployment, the Service and the Ingress e2e/fixtures/forward.yaml describes.
+// `make e2e` creates the Deployment, the Service and the Ingress e2e/fixtures/forward.yaml describes, and the Certificate of
+// e2e/fixtures/certificate.yaml that issues the Ingress's TLS Secret.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
@@ -60,4 +61,19 @@ test("from a Service, the Relations tab follows the path to its Ingress and open
 
   await click(await driver.findElement(By.xpath(`${relations}//button[.="${pod}"]`)));
   await driver.wait(until.elementLocated(By.css(`section.detail[aria-label="${pod}"]`)), 30_000);
+});
+
+test("the Overview of a Service shows its relations up to the Certificate, and Graph opens the Relations tab", async () => {
+  await resetLayout();
+  await driver.actions().keyDown(Key.CONTROL).sendKeys("k").keyUp(Key.CONTROL).perform();
+  await driver.wait(until.elementLocated(By.css('dialog[open] [role="combobox"]')), 10_000);
+  await driver.actions().sendKeys(`${NAME} :service`).perform();
+  await driver.wait(until.elementLocated(By.xpath(`//*[@role="option" and @aria-selected="true" and contains(., "${NAME}")]`)), 30_000);
+  await driver.actions().sendKeys(Key.ENTER).perform();
+
+  const detail = `//section[@aria-label="Service ${NAME}"]`;
+  const relations = `${detail}//section[@aria-label="Relations"]`;
+  await driver.wait(until.elementLocated(By.xpath(`${relations}//button[.="Certificate e2e-cert"]`)), 30_000);
+  await click(await driver.findElement(By.xpath(`${relations}//button[.="Graph"]`)));
+  await driver.wait(until.elementLocated(By.xpath(`${detail}//*[@role="tab" and .="Relations" and @aria-selected="true"]`)), 10_000);
 });
