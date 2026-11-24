@@ -151,6 +151,10 @@ export const Edit: Story = {
     await expect(await canvas.findByText("Server dry run passed")).toBeVisible();
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web, on the cluster" })).toHaveTextContent("replicas: 1");
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web, your version" })).toHaveTextContent("replicas: 3");
+    await expect(canvas.getByText(/^resourceVersion 4815162 - read \d\d:\d\d:\d\d$/)).toBeVisible();
+    await expect(canvas.getByText("1 line changed")).toBeVisible();
+    await expect(canvas.getByText("Valid against apps/v1 Deployment schema")).toBeVisible();
+    await expect(canvas.getByRole("radio", { name: "Review changes 1" })).toBeChecked();
     const object = expect.objectContaining({ spec: expect.objectContaining({ replicas: 3 }) });
     await expect(args.edit!.save).toHaveBeenCalledWith(object, true);
     await userEvent.click(canvas.getByRole("button", { name: /^Apply/ }));
@@ -176,12 +180,17 @@ export const EditProblems: Story = {
 };
 
 export const DryRunRefused: Story = {
-  args: { ...editArgs, edit: edit(fn(() => Promise.reject({ kind: "failed", message: 'Deployment.apps "web" is invalid: spec.replicas: Invalid value: -1' }))) },
+  // Without the schema of the kind, only the dry run checks the fields.
+  args: {
+    ...editArgs,
+    edit: { ...edit(fn(() => Promise.reject({ kind: "failed", message: 'Deployment.apps "web" is invalid: spec.replicas: Invalid value: -1' }))), schema: () => Promise.reject() },
+  },
   play: async ({ canvas, canvasElement }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
     change(canvasElement, "replicas: 1", "replicas: -1");
     await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
     await expect(await canvas.findByRole("alert")).toHaveTextContent("spec.replicas: Invalid value: -1");
+    await expect(canvas.getByText("No schema for apps/v1 Deployment, the dry run checks it")).toBeVisible();
     await expect(canvas.getByRole("button", { name: /^Apply/ })).toBeDisabled();
     await userEvent.click(canvas.getByRole("button", { name: "Back to edit" }));
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web" })).toHaveTextContent("replicas: -1");

@@ -28,11 +28,12 @@ type Props = {
 export function YamlView({ object, label, edit, ...controlled }: Props) {
   // No line width: long values such as annotations stay on one line, as kubectl prints them.
   const text = useMemo(() => stringify(object, { lineWidth: 0 }), [object]);
+  const readAt = useMemo(() => new Date(), [object]);
   const [own, setOwn] = useState(false);
   const editing = controlled.editing ?? own;
   const setEditing = controlled.onEditing ?? setOwn;
   return editing && edit ? (
-    <YamlEdit text={text} object={object as Named} label={label} edit={edit} onClose={() => setEditing(false)} />
+    <YamlEdit text={text} object={object as Named} readAt={readAt} label={label} edit={edit} onClose={() => setEditing(false)} />
   ) : (
     <Reader text={text} label={label} onEdit={edit && (() => setEditing(true))} denied={edit?.denied} />
   );

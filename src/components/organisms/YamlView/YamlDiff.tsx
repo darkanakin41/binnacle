@@ -40,8 +40,8 @@ export function YamlDiff({ label, a, b }: { label: string; a: Side; b: Side }) {
   return (
     <div className="yaml">
       <div className="yaml-sides" aria-hidden="true">
-        <span>{a.name}</span>
-        <span>{b.name}</span>
+        <span className="codehead">{a.name}</span>
+        <span className="codehead">{b.name}</span>
       </div>
       <div className="yaml-editor" ref={parent} />
     </div>

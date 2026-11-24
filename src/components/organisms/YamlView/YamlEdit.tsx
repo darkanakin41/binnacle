@@ -1,7 +1,7 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { forceLinting, lintGutter, linter } from "@codemirror/lint";
-import { MergeView } from "@codemirror/merge";
-import { EditorState } from "@codemirror/state";
+import { Chunk, MergeView } from "@codemirror/merge";
+import { EditorState, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { parse } from "yaml";
@@ -14,7 +14,7 @@ import type { Denial } from "../../../access";
 import { changedKeys, editedValue, maskedSecret, useRevealed, type SecretAccess, type SecretObject } from "../../../secrets";
 import { yamlEditor } from "./editor";
 import { diffSide } from "./YamlDiff";
-import { problems, type OpenApi } from "./schema";
+import { problems, schemaOf, type OpenApi } from "./schema";
 
 /** How the YAML view reaches the cluster. Both functions reject with the reason the app or the API server gave. */
 export type Edit = {
@@ -35,22 +35,32 @@ export type Edit = {
   guard?: ReactNode;
 };
 
-type Review = { text: string; object: unknown; live: string; edited: string; changed: string[] };
+/** `count` is the changed lines, or for a Secret the changed keys; `schema` whether the schema of the kind checked it. */
+type Review = { text: string; object: unknown; live: string; edited: string; changed: string[]; count: number; schema: boolean };
 
 type Refusal = { kind: string; message: string };
 type Check = { state: "running" | "passed" } | { state: "refused"; refusal: Refusal };
 
-/** The fields of the edited object its head names. */
-export type Named = { kind?: string; metadata?: { name?: string; namespace?: string } };
+/** The fields of the edited object the heads name. */
+export type Named = { apiVersion?: string; kind?: string; metadata?: { name?: string; namespace?: string; resourceVersion?: string } };
 
-type Props = { text: string; object: Named; label: string; edit: Edit; onClose: () => void };
+type Props = { text: string; object: Named; readAt: Date; label: string; edit: Edit; onClose: () => void };
+
+/** The lines a diff changes, counting a replaced line once. */
+export function changedLines(a: string, b: string): number {
+  const [docA, docB] = [Text.of(a.split("\n")), Text.of(b.split("\n"))];
+  const lines = (doc: Text, from: number, to: number, end: number) => (to > from ? doc.lineAt(end).number - doc.lineAt(from).number + 1 : 0);
+  return Chunk.build(docA, docB).reduce((sum, c) => sum + Math.max(lines(docA, c.fromA, c.toA, c.endA), lines(docB, c.fromB, c.toB, c.endB)), 0);
+}
+
+const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 /**
  * Edits the YAML `text` of an object with schema checks, then reviews it: the live and the edited version side by
  * side, and a server dry run. Apply is possible only once the dry run passed.
  * shortcut: the edit is lost when the view closes or the detail switches tab; keep drafts when users ask for it.
  */
-export function YamlEdit({ text, object: named, label, edit, onClose }: Props) {
+export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: Props) {
   const parent = useRef<HTMLDivElement>(null);
   const draft = useRef(text);
   const schema = useRef<OpenApi>(undefined);
@@ -120,11 +130,12 @@ export function YamlEdit({ text, object: named, label, edit, onClose }: Props) {
     if (draft.current === text) return setHint("Nothing changed yet.");
     const object = parse(draft.current);
     setHint(undefined);
+    const checked = !!schemaOf(schema.current, named.apiVersion, named.kind);
     if (edit.secret) {
       const live = parse(text);
       const changed = changedKeys(live, (object ?? {}) as SecretObject);
-      setReview({ text: draft.current, object, live: maskedSecret(live, changed), edited: maskedSecret(object, changed), changed: [...changed].sort() });
-    } else setReview({ text: draft.current, object, live: text, edited: draft.current, changed: [] });
+      setReview({ text: draft.current, object, live: maskedSecret(live, changed), edited: maskedSecret(object, changed), changed: [...changed].sort(), count: changed.size, schema: checked });
+    } else setReview({ text: draft.current, object, live: text, edited: draft.current, changed: [], count: changedLines(text, draft.current), schema: checked });
     setCheck({ state: "running" });
     // A dry run still answering for an earlier review must not report on this one.
     const id = ++checks.current;
@@ -179,7 +190,14 @@ export function YamlEdit({ text, object: named, label, edit, onClose }: Props) {
           onChange={(mode) => (mode === "review" ? toReview() : backToEdit())}
           options={[
             { value: "edit", label: "Edit" },
-            { value: "review", label: "Review changes" },
+            {
+              value: "review",
+              label: (
+                <>
+                  Review changes {review && <span className="n">{review.count}</span>}
+                </>
+              ),
+            },
           ]}
         />
         <Button size="sm" variant="ghost" onClick={onClose}>
@@ -189,9 +207,19 @@ export function YamlEdit({ text, object: named, label, edit, onClose }: Props) {
       {edit.guard}
       {review && edit.secret && review.changed.length > 0 && <ChangedValues keys={review.changed} live={parse(text)} edited={(review.object ?? {}) as SecretObject} access={edit.secret} />}
       {review && (
-        <div className="yaml-sides" aria-hidden="true">
-          <span>On the cluster</span>
-          <span>Your version</span>
+        <div className="yaml-sides">
+          <div className="codehead">
+            <b>On the cluster</b>
+            <span className="faint">{edit.secret ? "values masked" : `resourceVersion ${metadata?.resourceVersion} - read ${readAt.toLocaleTimeString("en-GB")}`}</span>
+          </div>
+          <div className="codehead">
+            <b>Your version</b>
+            <span className="faint">{plural(review.count, edit.secret ? "key" : "line")} changed</span>
+            <span className="check">
+              <StatusIcon status={review.schema ? "ok" : "unk"} small />
+              {review.schema ? `Valid against ${named.apiVersion} ${kind} schema` : `No schema for ${named.apiVersion} ${kind}, the dry run checks it`}
+            </span>
+          </div>
         </div>
       )}
       <div className="yaml-editor" ref={parent} />

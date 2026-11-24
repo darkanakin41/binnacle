@@ -27,6 +27,14 @@ function scalarIs(node: Node, type: string): boolean {
   return is[type] ?? true;
 }
 
+/** The schema of `apiVersion` and `kind` in `openApi`, when it has one. */
+export function schemaOf(openApi: OpenApi | undefined, apiVersion?: string, kind?: string): Schema | undefined {
+  const [group, version] = apiVersion?.includes("/") ? apiVersion.split("/") : ["", apiVersion];
+  return Object.values(openApi?.components?.schemas ?? {}).find((schema) =>
+    schema["x-kubernetes-group-version-kind"]?.some((gvk) => gvk.group === group && gvk.version === version && gvk.kind === kind),
+  );
+}
+
 /**
  * The YAML errors of `text`, then, when `openApi` describes its apiVersion and kind, where it breaks that schema:
  * unknown fields, wrong types and missing required fields.
@@ -39,10 +47,7 @@ export function problems(text: string, openApi?: OpenApi): Problem[] {
   const schemas = openApi?.components?.schemas;
   if (!schemas || !isMap(root)) return [];
   const { apiVersion, kind } = document.toJS() as { apiVersion?: string; kind?: string };
-  const [group, version] = apiVersion?.includes("/") ? apiVersion.split("/") : ["", apiVersion];
-  const schema = Object.values(schemas).find((schema) =>
-    schema["x-kubernetes-group-version-kind"]?.some((gvk) => gvk.group === group && gvk.version === version && gvk.kind === kind),
-  );
+  const schema = schemaOf(openApi, apiVersion, kind);
   if (!schema) return [];
 
   const found: Problem[] = [];
