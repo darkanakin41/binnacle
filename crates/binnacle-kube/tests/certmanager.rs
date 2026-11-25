@@ -118,32 +118,44 @@ async fn chain_then_renew(client: Client, kubeconfig: Kubeconfig, context: Strin
         Api::<DynamicObject>::namespaced_with(client.clone(), &ns, &certificate.resource);
     let status = async || certificates.get("web").await.unwrap().data["status"].clone();
     // The Certificate turns Ready before cert-manager ends the issuance by setting the revision and removing the
-    // Issuing condition; a renewal in between is lost.
-    eventually("the certificate is Ready at revision 1", async || {
-        let status = status().await;
-        status["revision"] == 1
-            && status["conditions"].as_array().is_some_and(|conditions| {
+    // Issuing condition; a renewal in between is lost. cert-manager may also issue it again on its own right after the
+    // first issuance, and keeps only the request of the last revision, so the revision is read rather than assumed.
+    let (mut issued, mut revision, mut read) = (Value::Null, 0, None);
+    eventually(
+        "the certificate is issued, with the request of its revision",
+        async || {
+            issued = status().await;
+            let conditions = issued["conditions"].as_array().cloned().unwrap_or_default();
+            let has = |kind: &str| {
                 conditions
                     .iter()
-                    .any(|condition| condition["type"] == "Ready" && condition["status"] == "True")
-            })
-    })
+                    .any(|condition| condition["type"] == kind && condition["status"] == "True")
+            };
+            let Some(current) = issued["revision"]
+                .as_u64()
+                .filter(|_| has("Ready") && !has("Issuing"))
+            else {
+                return false;
+            };
+            revision = current;
+            // Certificate -> Secret and issuer, and its current request.
+            let detail = detail::read(&client, &certificate, &ns, "web", &[])
+                .await
+                .unwrap();
+            let requests: Vec<_> = detail
+                .children
+                .iter()
+                .flatten()
+                .map(|child| child.name.clone())
+                .collect();
+            read = Some(detail);
+            requests == [format!("web-{revision}")]
+        },
+    )
     .await;
-    let issued = status().await;
-
-    // Certificate -> Secret and issuer, and its first request.
-    let read = detail::read(&client, &certificate, &ns, "web", &[])
-        .await
-        .unwrap();
+    let read = read.unwrap();
     assert!(!read.health.problem, "{:?}", read.health);
     assert_eq!(read.object["spec"]["secretName"], "web-tls");
-    let requests: Vec<_> = read
-        .children
-        .unwrap()
-        .into_iter()
-        .map(|child| child.name)
-        .collect();
-    assert_eq!(requests, ["web-1"]);
 
     // Secret -> Certificate, whose status holds the expiry; the Secret's values stay masked.
     let secret = Kind {
@@ -203,12 +215,17 @@ async fn chain_then_renew(client: Client, kubeconfig: Kubeconfig, context: Strin
         &ns,
         &certmanager::resource("CertificateRequest", "certificaterequests"),
     );
-    eventually("a second CertificateRequest", async || {
-        requests.get_opt("web-2").await.unwrap().is_some()
+    let renewed = revision + 1;
+    eventually("the request of the next revision", async || {
+        requests
+            .get_opt(&format!("web-{renewed}"))
+            .await
+            .unwrap()
+            .is_some()
     })
     .await;
-    eventually("revision 2 issued", async || {
-        status().await["revision"] == 2
+    eventually("the next revision issued", async || {
+        status().await["revision"] == renewed
     })
     .await;
 }
