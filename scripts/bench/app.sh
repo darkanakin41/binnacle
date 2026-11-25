@@ -29,12 +29,22 @@ sum() {
 starts=()
 log=$(mktemp)
 for run in $(seq "$RUNS"); do
+  retried=
   start=$(date +%s%N)
   "$@" >"$log" 2>&1 &
   pid=$!
   until xwininfo -name "$title" 2>/dev/null | grep -q IsViewable; do
     kill -0 "$pid" 2>/dev/null || {
       wait "$pid" && status=0 || status=$?
+      # Xvfb refuses about one connection in 40 while it keeps answering, and GTK then fails to start; start again once.
+      if [ -z "$retried" ] && grep -q "Failed to initialize GTK" "$log"; then
+        echo "$title could not connect to the display at run $run of $RUNS; starting it again" >&2
+        retried=1
+        start=$(date +%s%N)
+        "$@" >"$log" 2>&1 &
+        pid=$!
+        continue
+      fi
       echo "$title exited with status $status before its window showed, at run $run of $RUNS; its last output:" >&2
       tail -n 40 "$log" >&2
       exit 1
