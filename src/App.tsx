@@ -115,7 +115,8 @@ export default function App() {
   // A tab in the workspace; an open one is shown rather than a second one opened.
   const openSettings = (at?: SettingsAt) => {
     setKeys(false);
-    if (at) setSettingsAt(({ n }) => ({ at, n: n + 1 }));
+    // Without a section the last link is dropped, so a later mount opens at the top rather than at that section.
+    setSettingsAt(({ n }) => (at ? { at, n: n + 1 } : { n }));
     setShow({ view: SETTINGS_VIEW, title: "Settings" });
   };
 

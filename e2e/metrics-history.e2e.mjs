@@ -33,6 +33,8 @@ async function click(element) {
 async function settings() {
   await (await driver.wait(until.elementLocated(By.css(".settings-toggle")), 10_000)).click();
   await click(await driver.findElement(By.xpath(`//nav[@aria-label="Settings sections"]//button[.="${process.env.E2E_CONTEXT}"]`)));
+  // Opened without a link, the page starts on the Cluster tab, even after a link opened the Metrics tab.
+  await driver.wait(until.elementLocated(By.xpath('//div[contains(@class, "cpage")]//*[@role="tab" and @aria-selected="true" and .="Cluster"]')), 10_000);
   await click(await driver.wait(until.elementLocated(By.xpath('//div[contains(@class, "cpage")]//*[@role="tab" and .="Metrics"]')), 10_000));
 }
 

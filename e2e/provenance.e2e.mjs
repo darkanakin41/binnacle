@@ -44,10 +44,10 @@ test("an object Helm installed shows Deployed by Helm and its release", async ()
   assert.match(text, /Managed byNone found/);
 });
 
-// The Settings tab keeps the last link it opened at, which leaves the rules open.
+// Settings opened without a link folds the rules again, even after a link opened them.
 async function unfold() {
   const summary = await driver.wait(until.elementLocated(By.xpath('//details[summary[.="Provenance rules"]]/summary')), 10_000);
-  if (await driver.executeScript("return arguments[0].parentElement.open", summary)) return;
+  assert.equal(await driver.executeScript("return arguments[0].parentElement.open", summary), false, "the rules start folded");
   await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", summary);
   await summary.click();
 }
