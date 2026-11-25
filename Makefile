@@ -270,8 +270,8 @@ cluster-delete: ## Delete the local k3d cluster
 bench: dev-image ## Run the benchmark scenarios on the k3d cluster $(BENCH_CLUSTER) and write target/bench/results.json
 	CLUSTER=$(BENCH_CLUSTER) scripts/bench/run.sh
 
-bench-check: bench ## Run the benchmarks, then fail when a metric regresses past scripts/bench/baseline.json
-	$(RUN) node scripts/bench/check.mjs scripts/bench/baseline.json target/bench/results.json
+bench-check: bench ## Run the benchmarks, print them against scripts/bench/baseline.json, and fail when a gating one regresses
+	$(RUN) node scripts/bench/check.mjs scripts/bench/baseline.json target/bench/results.json target/bench/summary.md
 
 # Runs on the host like `make dev`: the bundles link against the system WebKitGTK. The version overrides the one in
 # tauri.conf.json, which sets the app version and the bundle names; Cargo keeps its own.

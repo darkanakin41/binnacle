@@ -34,6 +34,8 @@ jobs:
   bench:
     needs: ci
     runs-on: ubuntu-latest
+    outputs:
+      summary: ${{ steps.summary.outputs.table }}
     steps:
       - uses: actions/checkout@v4
       - uses: https://forgejo.local.darkanakin41.com/components/actions/dind-workspace@v1
@@ -45,6 +47,9 @@ jobs:
       - run: make cluster-delete CLUSTER=binnacle-bench || true
       - run: make bench-check
         timeout-minutes: 60
+      - id: summary
+        run: |
+          { echo 'table<<EOF'; cat target/bench/summary.md; echo EOF; } >> "$GITHUB_OUTPUT"
       - if: always()
         run: |
           make cluster-delete CLUSTER=binnacle-bench || true
@@ -58,3 +63,18 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: components/semantic-release/.forgejo/workflows/release.yml@v1
     secrets: inherit
+
+  # The release exists only once semantic-release has run, after the bench job; its notes get the bench summary.
+  bench-notes:
+    needs: [bench, release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - env:
+          RELEASE_TOKEN: ${{ secrets.SEMANTIC_RELEASE_TOKEN }}
+          SUMMARY: ${{ needs.bench.outputs.summary }}
+        run: |
+          printf '%s\n' "$SUMMARY" > bench.md
+          scripts/bench/release-notes.sh bench.md

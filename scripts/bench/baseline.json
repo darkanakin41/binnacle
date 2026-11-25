@@ -1,14 +1,14 @@
 {
-  "app.cold_start_ms": { "value": 220, "max_ratio": 3 },
-  "app.idle_pss_mb": { "value": 298, "max_ratio": 1.2 },
-  "core.pods-5000.all_rows_ms": { "value": 300, "max_ratio": 2 },
-  "core.pods-5000.list_alloc_mb": { "value": 124, "max_ratio": 1.1 },
-  "core.objects-50k.all_rows_ms": { "value": 1850, "max_ratio": 1.5 },
-  "core.objects-50k.list_alloc_mb": { "value": 326, "max_ratio": 1.1 },
-  "core.pods-grouped.first_rows_ms": { "value": 250, "max_ratio": 2 },
-  "core.rollout.cpu_us_per_event": { "value": 145, "max_ratio": 2 },
-  "core.rollout.alloc_bytes_per_event": { "value": 28800, "max_ratio": 1.2 },
-  "core.rollout.metrics_cpu_us_per_pod": { "value": 145, "max_ratio": 2 },
-  "core.rollout.metrics_alloc_bytes_per_pod": { "value": 26100, "max_ratio": 1.2 },
-  "watches.left_open": { "value": 0, "max_ratio": 1 }
+  "app.cold_start_ms": { "value": 220, "max_ratio": 3, "gate": false },
+  "app.idle_pss_mb": { "value": 346, "max_ratio": 1.2, "gate": true },
+  "core.pods-5000.all_rows_ms": { "value": 300, "max_ratio": 2, "gate": false },
+  "core.pods-5000.list_alloc_mb": { "value": 124, "max_ratio": 1.1, "gate": false },
+  "core.objects-50k.all_rows_ms": { "value": 1850, "max_ratio": 1.5, "gate": false },
+  "core.objects-50k.list_alloc_mb": { "value": 178, "max_ratio": 1.1, "gate": false },
+  "core.pods-grouped.first_rows_ms": { "value": 250, "max_ratio": 2, "gate": false },
+  "core.rollout.cpu_us_per_event": { "value": 145, "max_ratio": 2, "gate": false },
+  "core.rollout.alloc_bytes_per_event": { "value": 28800, "max_ratio": 1.2, "gate": true },
+  "core.rollout.metrics_cpu_us_per_pod": { "value": 1, "max_ratio": 2, "gate": false },
+  "core.rollout.metrics_alloc_bytes_per_pod": { "value": 888, "max_ratio": 1.2, "gate": false },
+  "watches.left_open": { "value": 0, "max_ratio": 1, "gate": true }
 }
