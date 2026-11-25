@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite";
+import { configDefaults } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { storybookTest } from "@storybook/addon-vitest/vitest-plugin";
 import { playwright } from "@vitest/browser-playwright";
@@ -14,6 +15,8 @@ export default defineConfig(() => ({
   // Vitest replaces CSS with an empty string unless told otherwise; the contrast test reads the tokens.
   test: {
     css: { include: /tokens\.css/ },
+    // The agent worktrees under .claude/ are checkouts of other branches, with their own tests.
+    exclude: [...configDefaults.exclude, ".claude/**"],
     projects: [
       { extends: true, test: { name: "unit" } },
       {
