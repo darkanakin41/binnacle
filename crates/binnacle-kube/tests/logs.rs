@@ -8,7 +8,7 @@ use binnacle_kube::logs::{LogOptions, LogQuery, LogStreams, MAX_STREAMS, Order, 
 use binnacle_kube::{Kubeconfig, client};
 use futures::FutureExt;
 use k8s_openapi::api::apps::v1::Deployment;
-use k8s_openapi::api::core::v1::{Namespace, Node, Pod};
+use k8s_openapi::api::core::v1::{Namespace, Node, Pod, ServiceAccount};
 use kube::Client;
 use kube::api::{Api, DeleteParams, ListParams, PostParams, ResourceExt};
 use serde_json::json;
@@ -33,6 +33,14 @@ async fn namespace(client: &Client, prefix: &str, labels: serde_json::Value) -> 
         .create(&PostParams::default(), &namespace)
         .await
         .unwrap();
+    // The API server refuses a pod until a controller creates the namespace's default ServiceAccount.
+    let accounts = Api::<ServiceAccount>::namespaced(client.clone(), &name);
+    wait_until(
+        Duration::from_secs(60),
+        "the default ServiceAccount exists",
+        async || accounts.get_opt("default").await.unwrap().is_some(),
+    )
+    .await;
     name
 }
 

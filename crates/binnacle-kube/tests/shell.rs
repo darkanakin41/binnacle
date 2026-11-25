@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use binnacle_kube::shell::{ShellEvent, ShellSession};
 use binnacle_kube::{Kubeconfig, client};
-use k8s_openapi::api::core::v1::{Namespace, Pod};
+use k8s_openapi::api::core::v1::{Namespace, Pod, ServiceAccount};
 use kube::Client;
 use kube::api::{Api, DeleteParams, PostParams};
 use serde_json::json;
@@ -30,6 +30,16 @@ async fn namespace(client: &Client, prefix: &str) -> String {
         .create(&PostParams::default(), &namespace)
         .await
         .unwrap();
+    // The API server refuses a pod until a controller creates the namespace's default ServiceAccount.
+    let accounts = Api::<ServiceAccount>::namespaced(client.clone(), &name);
+    let start = Instant::now();
+    while accounts.get_opt("default").await.unwrap().is_none() {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "the default ServiceAccount exists within 60 s"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
     name
 }
 
