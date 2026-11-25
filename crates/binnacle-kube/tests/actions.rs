@@ -215,13 +215,25 @@ async fn cordon_and_drain(client: Client) {
     )
     .await
     .unwrap();
+    let budgets = Api::<PodDisruptionBudget>::namespaced(client.clone(), &ns);
     create(
-        &Api::<PodDisruptionBudget>::namespaced(client.clone(), &ns),
+        &budgets,
         json!({
             "metadata": { "name": "guarded" },
             "spec": { "minAvailable": 1, "selector": { "matchLabels": { "app": "guarded" } } }
         }),
     )
+    .await;
+    // Until the disruption controller counts the pod, the eviction API refuses it as "still being processed" with a
+    // Retry-After of 10 s, not by the budget this test means.
+    eventually("the budget counts the guarded pod", async || {
+        let budget = budgets.get("guarded").await.unwrap();
+        budget.status.is_some_and(|status| {
+            status.observed_generation == budget.metadata.generation
+                && status.expected_pods == 1
+                && status.disruptions_allowed == 0
+        })
+    })
     .await;
     create(
         &Api::<DaemonSet>::namespaced(client.clone(), &ns),
@@ -264,7 +276,8 @@ async fn cordon_and_drain(client: Client) {
     cordon(&client, &node, false).await.unwrap();
     assert!(!unschedulable().await);
 
-    let error = drain(&client, &node, Duration::from_secs(5))
+    // The patience bounds every eviction of the drain, so on a busy cluster it must also cover the free pod's.
+    let error = drain(&client, &node, Duration::from_secs(15))
         .await
         .unwrap_err();
     assert!(
@@ -290,7 +303,7 @@ async fn cordon_and_drain(client: Client) {
     assert!(daemon.metadata.deletion_timestamp.is_none());
 
     // Without its budget, the guarded pod goes too, and the drain succeeds.
-    Api::<PodDisruptionBudget>::namespaced(client.clone(), &ns)
+    budgets
         .delete("guarded", &DeleteParams::default())
         .await
         .unwrap();
