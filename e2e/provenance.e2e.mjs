@@ -44,6 +44,14 @@ test("an object Helm installed shows Deployed by Helm and its release", async ()
   assert.match(text, /Managed byNone found/);
 });
 
+// The Settings tab keeps the last link it opened at, which leaves the rules open.
+async function unfold() {
+  const summary = await driver.wait(until.elementLocated(By.xpath('//details[summary[.="Provenance rules"]]/summary')), 10_000);
+  if (await driver.executeScript("return arguments[0].parentElement.open", summary)) return;
+  await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", summary);
+  await summary.click();
+}
+
 test("an object only its field manager names says who manages it is a guess, and opens the provenance rules", async () => {
   await resetLayout();
   await driver.actions().keyDown(Key.CONTROL).sendKeys("k").keyUp(Key.CONTROL).perform();
@@ -58,13 +66,15 @@ test("an object only its field manager names says who manages it is a guess, and
   await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", rule);
   await rule.click();
   await driver.wait(until.elementLocated(By.xpath(`//nav[@aria-label="Settings sections"]//button[@aria-current="page" and .="${process.env.E2E_CONTEXT}"]`)), 10_000);
-  await driver.wait(until.elementLocated(By.css('form[aria-label="Add rule"]')), 10_000);
+  // The link unfolds the rules.
+  assert.ok(await (await driver.wait(until.elementLocated(By.css('form[aria-label="Add rule"]')), 10_000)).isDisplayed());
   await closeSettings(driver);
 });
 
 test("a custom rule from Settings reaches the detection, which the test against a resource shows", async () => {
   await (await driver.wait(until.elementLocated(By.css(".settings-toggle")), 10_000)).click();
   await driver.findElement(By.xpath(`//nav[@aria-label="Settings sections"]//button[.="${process.env.E2E_CONTEXT}"]`)).click();
+  await unfold();
   const add = await driver.wait(until.elementLocated(By.css('form[aria-label="Add rule"]')), 10_000);
   await add.findElement(By.css('input[aria-label="Key"]')).sendKeys("app.kubernetes.io/managed-by");
   await add.findElement(By.css('input[aria-label="Value"]')).sendKeys("Helm");
@@ -105,6 +115,7 @@ test("a global rule from Settings > General applies to every cluster, after the 
   await click(await add.findElement(By.xpath('.//button[.="Add rule"]')));
   try {
     await click(await section(process.env.E2E_CONTEXT));
+    await unfold();
     await driver.wait(until.elementLocated(By.xpath('//table[contains(@class, "rules")]//tr[td[.="E2E global"] and td[.="Global"]]')), 10_000);
     const check = await driver.findElement(By.css('form[aria-label="Test against a resource"]'));
     await check.findElement(By.css('input[aria-label="Kind to test"]')).sendKeys("ConfigMap");

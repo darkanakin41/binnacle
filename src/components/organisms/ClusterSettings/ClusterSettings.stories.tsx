@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { PortForwardList } from "../PortForwardList/PortForwardList";
 import { ClusterSettings } from "./ClusterSettings";
 
@@ -86,11 +86,45 @@ type Story = StoryObj<typeof meta>;
 export const Homelab: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("heading", { name: "homelab" })).toBeVisible();
+    await expect(canvas.getByRole("tab", { name: "Cluster" })).toHaveAttribute("aria-selected", "true");
     await expect(canvas.getByRole("radio", { name: "Development" })).toBeChecked();
     await expect(canvas.getByLabelText("TLS server name")).toHaveValue("k3s.home.arpa");
     await expect(canvas.getByText("Connected, Kubernetes v1.35.5+k3s1")).toBeVisible();
-    // Advanced starts collapsed.
+    // Advanced and the provenance rules start folded.
     await expect(canvas.getByLabelText("Watch linger")).not.toBeVisible();
+    await expect(canvas.getByLabelText("Shows as")).not.toBeVisible();
+  },
+};
+
+/** The section list jumps to a section, opens a folded one, and marks the section scrolled to. */
+export const SectionJump: Story = {
+  play: async ({ canvas }) => {
+    const sections = within(canvas.getByRole("navigation", { name: "Sections" }));
+    const jump = (name: string) => sections.getByRole("button", { name });
+    await expect(jump("Identity")).toHaveAttribute("aria-current", "location");
+
+    await userEvent.click(jump("Safety"));
+    await waitFor(() => expect(Math.abs(canvas.getByRole("region", { name: "Safety" }).getBoundingClientRect().top)).toBeLessThan(2));
+    await expect(jump("Safety")).toHaveAttribute("aria-current", "location");
+    await expect(jump("Identity")).not.toHaveAttribute("aria-current");
+
+    canvas.getByRole("region", { name: "Defaults" }).scrollIntoView({ block: "start" });
+    await waitFor(() => expect(jump("Defaults")).toHaveAttribute("aria-current", "location"));
+
+    await userEvent.click(jump("Advanced"));
+    await expect(canvas.getByLabelText("Watch linger")).toBeVisible();
+    await expect(jump("Advanced")).toHaveAttribute("aria-current", "location");
+  },
+};
+
+/** A link to the query packs, such as from a detail with no metrics, opens the Metrics tab. */
+export const MetricsLink: Story = {
+  args: { at: { section: "packs" }, settings: { metrics: { history: { via: "service", namespace: "monitoring", name: "prometheus", port: 9090, path: "" } } } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("tab", { name: "Metrics" })).toHaveAttribute("aria-selected", "true");
+    await expect(canvas.getByRole("heading", { name: "Query pack" })).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: "Metrics" })).toBeVisible();
+    await expect(canvas.queryByRole("navigation", { name: "Sections" })).toBeNull();
   },
 };
 
@@ -196,7 +230,16 @@ export const PortForwards: Story = {
 export const Keyboard: Story = {
   play: async ({ canvas }) => {
     await userEvent.tab();
-    await expect(canvas.getByLabelText("Display name")).toHaveFocus();
+    await expect(canvas.getByRole("tab", { name: "Cluster" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect(canvas.getByRole("tab", { name: "Metrics" })).toHaveFocus();
+    await expect(canvas.getByRole("tab", { name: "Metrics" })).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect(canvas.getByRole("tab", { name: "Cluster" })).toHaveAttribute("aria-selected", "true");
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Identity" })).toHaveFocus();
+
+    await userEvent.click(canvas.getByLabelText("Display name"));
     await userEvent.tab();
     await expect(canvas.getByRole("radio", { name: "Blue" })).toHaveFocus();
     await userEvent.keyboard("{ArrowRight}");
@@ -207,6 +250,7 @@ export const Keyboard: Story = {
 /** A custom rule runs before the built-in ones; the test evaluates the saved rules against one object. */
 export const ProvenanceRules: Story = {
   play: async ({ canvas, args }) => {
+    await userEvent.click(canvas.getByRole("heading", { name: "Provenance rules" }));
     const add = within(canvas.getByRole("form", { name: "Add rule" }));
     await expect(add.getByRole("button", { name: "Add rule" })).toBeDisabled();
     await userEvent.type(add.getByLabelText("Key"), "app.kubernetes.io/managed-by");
@@ -240,6 +284,7 @@ export const ProvenanceRules: Story = {
 /** Detection lists what answered; the user confirms one, then tests it. A URL source keeps its secret out of the settings. */
 export const Metrics: Story = {
   play: async ({ canvas, args }) => {
+    await userEvent.click(canvas.getByRole("tab", { name: "Metrics" }));
     await userEvent.click(canvas.getByRole("button", { name: "Detect sources" }));
     const found = within(await canvas.findByRole("table", { name: "Found on this cluster" }));
     await expect(found.getByText("kube-system/metrics-server")).toBeVisible();
@@ -324,6 +369,7 @@ export const NoIntegrations: Story = {
 export const QueryPack: Story = {
   args: { settings: { metrics: { history: { via: "service", namespace: "monitoring", name: "prometheus", port: 9090, path: "" } } } },
   play: async ({ canvas, args }) => {
+    await userEvent.click(canvas.getByRole("tab", { name: "Metrics" }));
     await userEvent.click(canvas.getByRole("button", { name: "Check metric names" }));
     const queries = within(await canvas.findByRole("table", { name: "Queries" }));
     await expect(canvas.getByRole("combobox", { name: "Query pack" })).toHaveDisplayValue("Auto: kube-prometheus-stack, VictoriaMetrics k8s-stack");

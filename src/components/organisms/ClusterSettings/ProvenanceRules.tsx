@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { Fragment, useId, useState, type FormEvent } from "react";
 import { provenanceRows, type Provenance, type Rule } from "../../../provenance";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
@@ -18,6 +18,8 @@ type Props = {
   builtIn: Rule[];
   /** Evaluates the saved rules against one object of the cluster; no test without it. */
   onTest?: (target: TestTarget) => Promise<Provenance>;
+  /** Shows only the heading until opened. */
+  folded?: boolean;
 };
 
 const LAYERS = { managed: "Managed by", deployed: "Deployed by" };
@@ -27,7 +29,7 @@ const EMPTY: Rule = { layer: "deployed", field: "label", key: "", shows: "" };
 const match = ({ field, key, value }: Rule) => `${field} ${key}${value === undefined ? "" : `=${value}`}`;
 
 /** Settings > Clusters > Provenance rules: the built-in rules read-only, the custom ones editable, and a test. */
-export function ProvenanceRules({ rules, onChange, source = "Custom", global = [], builtIn, onTest }: Props) {
+export function ProvenanceRules({ rules, onChange, source = "Custom", global = [], builtIn, onTest, folded }: Props) {
   const id = useId();
   const [draft, setDraft] = useState(EMPTY);
   const [kind, setKind] = useState("");
@@ -79,75 +81,80 @@ export function ProvenanceRules({ rules, onChange, source = "Custom", global = [
     </tr>
   );
 
+  const heading = <h3 id={`${id}-provenance`}>Provenance rules</h3>;
+  const Fold = folded ? "details" : Fragment;
+
   return (
     <section className="csec" aria-labelledby={`${id}-provenance`}>
-      <h3 id={`${id}-provenance`}>Provenance rules</h3>
-      <div className="fcard">
-        <p className="callout">
-          How Binnacle decides what manages and what deployed a resource. Rules run top to bottom; the first match per layer wins. Lists opened before a change keep
-          the rules they opened with.
-        </p>
-        <table className="rules">
-          <thead>
-            <tr>
-              <th scope="col">Match</th>
-              <th scope="col">Shows as</th>
-              <th scope="col">Layer</th>
-              <th scope="col">Confidence</th>
-              <th scope="col">Source</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td className="mono">ownerReferences[controller=true]</td>
-              <td>owner kind and name</td>
-              <td>Managed by</td>
-              <td>High</td>
-              <td>Built-in</td>
-            </tr>
-            {rules.map((rule, i) => row(rule, source, () => onChange(rules.filter((_, other) => other !== i))))}
-            {global.map((rule) => row(rule, "Global"))}
-            {builtIn.map((rule) => row(rule, "Built-in"))}
-            <tr>
-              <td className="mono">managedFields[*].manager</td>
-              <td>Last written by {"{manager}"}</td>
-              <td>Fallback</td>
-              <td>Low</td>
-              <td>Built-in</td>
-            </tr>
-          </tbody>
-        </table>
+      <Fold>
+        {folded ? <summary>{heading}</summary> : heading}
+        <div className="fcard">
+          <p className="callout">
+            How Binnacle decides what manages and what deployed a resource. Rules run top to bottom; the first match per layer wins. Lists opened before a change keep
+            the rules they opened with.
+          </p>
+          <table className="rules">
+            <thead>
+              <tr>
+                <th scope="col">Match</th>
+                <th scope="col">Shows as</th>
+                <th scope="col">Layer</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Source</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td className="mono">ownerReferences[controller=true]</td>
+                <td>owner kind and name</td>
+                <td>Managed by</td>
+                <td>High</td>
+                <td>Built-in</td>
+              </tr>
+              {rules.map((rule, i) => row(rule, source, () => onChange(rules.filter((_, other) => other !== i))))}
+              {global.map((rule) => row(rule, "Global"))}
+              {builtIn.map((rule) => row(rule, "Built-in"))}
+              <tr>
+                <td className="mono">managedFields[*].manager</td>
+                <td>Last written by {"{manager}"}</td>
+                <td>Fallback</td>
+                <td>Low</td>
+                <td>Built-in</td>
+              </tr>
+            </tbody>
+          </table>
 
-        <form className="rule-form" onSubmit={add} aria-label="Add rule">
-          <select aria-label="Layer" value={draft.layer} onChange={(e) => setDraft({ ...draft, layer: e.target.value as Rule["layer"] })}>
-            <option value="deployed">Deployed by</option>
-            <option value="managed">Managed by</option>
-          </select>
-          <select aria-label="Field" value={draft.field} onChange={(e) => setDraft({ ...draft, field: e.target.value as Rule["field"] })}>
-            <option value="label">Label</option>
-            <option value="annotation">Annotation</option>
-          </select>
-          <Input aria-label="Key" placeholder="app.kubernetes.io/managed-by" value={draft.key} onChange={(e) => setDraft({ ...draft, key: e.target.value })} />
-          <Input aria-label="Value" placeholder="Any value, which names the owner" value={draft.value ?? ""} onChange={(e) => setDraft({ ...draft, value: e.target.value })} />
-          <Input aria-label="Shows as" placeholder="Ansible" value={draft.shows} onChange={(e) => setDraft({ ...draft, shows: e.target.value })} />
-          <Button size="sm" type="submit" disabled={!draft.key.trim() || !draft.shows.trim()}>
-            Add rule
-          </Button>
-        </form>
-
-        {onTest && (
-          <form className="rule-form" onSubmit={test} aria-label="Test against a resource">
-            <Input aria-label="Kind to test" placeholder="Secret or apps/Deployment" value={kind} onChange={(e) => setKind(e.target.value)} />
-            <Input aria-label="Object to test" placeholder="namespace/name" value={object} onChange={(e) => setObject(e.target.value)} />
-            <Button size="sm" type="submit" loading={tested?.busy} disabled={!kind.trim() || !object.trim()}>
-              Test
+          <form className="rule-form" onSubmit={add} aria-label="Add rule">
+            <select aria-label="Layer" value={draft.layer} onChange={(e) => setDraft({ ...draft, layer: e.target.value as Rule["layer"] })}>
+              <option value="deployed">Deployed by</option>
+              <option value="managed">Managed by</option>
+            </select>
+            <select aria-label="Field" value={draft.field} onChange={(e) => setDraft({ ...draft, field: e.target.value as Rule["field"] })}>
+              <option value="label">Label</option>
+              <option value="annotation">Annotation</option>
+            </select>
+            <Input aria-label="Key" placeholder="app.kubernetes.io/managed-by" value={draft.key} onChange={(e) => setDraft({ ...draft, key: e.target.value })} />
+            <Input aria-label="Value" placeholder="Any value, which names the owner" value={draft.value ?? ""} onChange={(e) => setDraft({ ...draft, value: e.target.value })} />
+            <Input aria-label="Shows as" placeholder="Ansible" value={draft.shows} onChange={(e) => setDraft({ ...draft, shows: e.target.value })} />
+            <Button size="sm" type="submit" disabled={!draft.key.trim() || !draft.shows.trim()}>
+              Add rule
             </Button>
           </form>
-        )}
-        {/* shortcut: shows the winning rule per layer only, not the lower-priority rules that also matched. */}
-        {tested?.provenance && <ManagedBy rows={provenanceRows(tested.provenance).map((row) => ({ ...row, plain: true }))} onOpen={() => {}} />}
-        {tested?.error && <p role="alert">{tested.error}</p>}
-      </div>
+
+          {onTest && (
+            <form className="rule-form" onSubmit={test} aria-label="Test against a resource">
+              <Input aria-label="Kind to test" placeholder="Secret or apps/Deployment" value={kind} onChange={(e) => setKind(e.target.value)} />
+              <Input aria-label="Object to test" placeholder="namespace/name" value={object} onChange={(e) => setObject(e.target.value)} />
+              <Button size="sm" type="submit" loading={tested?.busy} disabled={!kind.trim() || !object.trim()}>
+                Test
+              </Button>
+            </form>
+          )}
+          {/* shortcut: shows the winning rule per layer only, not the lower-priority rules that also matched. */}
+          {tested?.provenance && <ManagedBy rows={provenanceRows(tested.provenance).map((row) => ({ ...row, plain: true }))} onOpen={() => {}} />}
+          {tested?.error && <p role="alert">{tested.error}</p>}
+        </div>
+      </Fold>
     </section>
   );
 }

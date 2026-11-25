@@ -33,6 +33,7 @@ async function click(element) {
 async function settings() {
   await (await driver.wait(until.elementLocated(By.css(".settings-toggle")), 10_000)).click();
   await click(await driver.findElement(By.xpath(`//nav[@aria-label="Settings sections"]//button[.="${process.env.E2E_CONTEXT}"]`)));
+  await click(await driver.wait(until.elementLocated(By.xpath('//div[contains(@class, "cpage")]//*[@role="tab" and .="Metrics"]')), 10_000));
 }
 
 /** Opens the Prometheus pod through the palette, then its Metrics tab, and returns its detail. */
@@ -55,6 +56,7 @@ test("without a PromQL source, the Metrics tab of a pod opens the metrics settin
   await openPrometheusMetrics();
   await click(await driver.wait(until.elementLocated(By.xpath(`//section[contains(@class, "detail")]//button[.="Set up metrics for ${context}"]`)), 30_000));
   await driver.wait(until.elementLocated(By.xpath(`//nav[@aria-label="Settings sections"]//button[@aria-current="page" and .="${context}"]`)), 10_000);
+  await driver.wait(until.elementLocated(By.xpath('//div[contains(@class, "cpage")]//*[@role="tab" and @aria-selected="true" and .="Metrics"]')), 10_000);
   await driver.wait(until.elementLocated(By.xpath('//button[.="Detect sources"]')), 10_000);
   await closeSettings(driver);
   await driver.findElement(By.css('button[popovertarget="ws-layouts"]')).click();

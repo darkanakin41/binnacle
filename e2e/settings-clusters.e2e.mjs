@@ -73,3 +73,25 @@ test("keeps the scrolled settings below the cluster tabs", async () => {
     await closeSettings(driver);
   }
 });
+
+test("switches to the Metrics tab and back, then jumps to a section of the Cluster tab", async () => {
+  const tab = (name) => By.xpath(`//div[contains(@class, "cpage")]//*[@role="tab" and .="${name}"]`);
+  await openClusterSettings(context);
+  try {
+    await driver.findElement(tab("Metrics")).click();
+    await driver.wait(until.elementLocated(By.xpath('//button[.="Detect sources"]')), 10_000);
+    assert.equal((await driver.findElements(By.css('nav[aria-label="Sections"]'))).length, 0);
+
+    await driver.findElement(tab("Cluster")).click();
+    const safety = await driver.wait(until.elementLocated(By.xpath('//nav[@aria-label="Sections"]//button[.="Safety"]')), 10_000);
+    await safety.click();
+    await driver.wait(async () => (await safety.getAttribute("aria-current")) === "location", 10_000, "Safety is marked");
+    // The pane scrolls the section to its top.
+    const offset = await driver.executeScript(`
+      const section = document.querySelector('.cpage section[aria-labelledby$="-safety"]');
+      return section.getBoundingClientRect().top - section.closest(".ws-view").getBoundingClientRect().top;`);
+    assert.ok(Math.abs(offset) < 2, `Safety at the top of the pane: ${offset}`);
+  } finally {
+    await closeSettings(driver);
+  }
+});

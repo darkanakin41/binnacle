@@ -19,6 +19,7 @@ test("detection finds the k3d Prometheus, which answers a test query and the que
   driver = await startApp();
   await (await driver.wait(until.elementLocated(By.css(".settings-toggle")), 10_000)).click();
   await driver.findElement(By.xpath(`//nav[@aria-label="Settings sections"]//button[.="${process.env.E2E_CONTEXT}"]`)).click();
+  await click(await driver.wait(until.elementLocated(By.xpath('//div[contains(@class, "cpage")]//*[@role="tab" and .="Metrics"]')), 10_000));
   await click(await driver.wait(until.elementLocated(By.xpath('//button[.="Detect sources"]')), 10_000));
   const use = await driver.wait(until.elementLocated(By.css('button[aria-label="Use monitoring/prometheus:9090"]')), 30_000);
   try {

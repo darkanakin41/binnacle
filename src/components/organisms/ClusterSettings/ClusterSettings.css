@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--s6);
-  max-width: 880px;
+  max-width: 1060px;
   min-width: 0;
 }
 
@@ -71,12 +71,74 @@
   font-weight: 600;
 }
 
-details.csec summary {
+.csec summary {
   cursor: pointer;
 }
 
-details.csec summary h3 {
+.csec summary h3 {
   display: inline;
+}
+
+.cpage .tabs {
+  padding: 0;
+}
+
+.csecs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s6);
+  min-width: 0;
+  padding-top: var(--s4);
+}
+
+.cbody {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: var(--s6);
+}
+
+/* Sticks to the top of the pane that scrolls the settings. */
+.jumps {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: var(--s4);
+}
+
+.jumps button {
+  padding: var(--s1) var(--s2);
+  border-left: 2px solid var(--line);
+  border-radius: 0 var(--r1) var(--r1) 0;
+  color: var(--fg2);
+  font-size: var(--t12);
+  text-align: left;
+}
+
+.jumps button:hover {
+  background: var(--bg2);
+  color: var(--fg);
+}
+
+.jumps button[aria-current="location"] {
+  border-left-color: var(--accent);
+  color: var(--fg);
+}
+
+/* Too narrow for a side column: the list wraps above the sections and scrolls with them. */
+@media (max-width: 1100px) {
+  .cbody {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .jumps {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
 }
 
 .fcard {

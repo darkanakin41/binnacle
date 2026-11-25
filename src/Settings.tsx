@@ -61,6 +61,8 @@ export function SettingsView({ at, theme, onTheme, clusters, settings, onChange,
   useEffect(() => {
     const section = at && document.querySelector<HTMLElement>(`.spage section[aria-labelledby$="-${at.section}"]`);
     if (!section) return;
+    const fold = section.querySelector<HTMLDetailsElement>(":scope > details");
+    if (fold) fold.open = true;
     section.scrollIntoView({ block: "start" });
     section.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
   }, [at]);
@@ -132,6 +134,7 @@ export function SettingsView({ at, theme, onTheme, clusters, settings, onChange,
         {cluster ? (
           <ClusterSettings
             key={cluster.context}
+            at={at?.context === cluster.context ? at : undefined}
             cluster={cluster}
             kubeconfig={kubeconfig}
             settings={settings[cluster.context] ?? {}}
