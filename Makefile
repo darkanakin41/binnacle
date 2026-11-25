@@ -72,7 +72,7 @@ e2e: dev-image cluster eso cert-manager argo-cd promql ## Run the end-to-end tes
 	(umask 077 && k3d kubeconfig get $(CLUSTER) \
 		| sed -e 's#server: https://[^:]*:#server: https://host.docker.internal:#' -e '/server: /a\    tls-server-name: localhost' > $(E2E_KUBECONFIG))
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/widget-crd.yaml
-	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established crd/widgets.e2e.binnacle.dev
+	timeout 60 sh -c 'until docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established crd/widgets.e2e.binnacle.dev --timeout=10s; do sleep 1; done'
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/unhealthy-pod.yaml
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for=jsonpath='{.status.containerStatuses[0].state.waiting.reason}'=InvalidImageName pod/e2e-unhealthy
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/crashloop-pod.yaml
@@ -227,7 +227,7 @@ traefik: cluster
 		docker exec k3d-$(CLUSTER)-server-0 kubectl get crd ingressroutes.traefik.io >/dev/null 2>&1 && break; \
 		sleep 2; \
 	done
-	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established crd/ingressroutes.traefik.io --timeout=60s
+	timeout 60 sh -c 'until docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for condition=established crd/ingressroutes.traefik.io --timeout=10s; do sleep 1; done'
 
 # A Prometheus and a VictoriaMetrics single for the tests of the PromQL source detection, queries and query packs,
 # with the exporters they scrape. kube-state-metrics comes from its stored example manifest, moved to `monitoring`.

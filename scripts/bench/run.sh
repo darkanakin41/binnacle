@@ -28,7 +28,8 @@ cluster() {
 # The kwok controller alone, for tests that add fake nodes of their own (`make it`).
 kwok_controller() {
   kubectl apply -f - <"e2e/vendor/kwok-${KWOK_VERSION:?set by the Makefile}.yaml" >/dev/null
-  kubectl wait --for condition=established crd/stages.kwok.x-k8s.io
+  # The kubectl function does not reach the child shell, so it names the server container itself.
+  timeout 60 sh -c "until docker exec k3d-$CLUSTER-server-0 kubectl wait --for condition=established crd/stages.kwok.x-k8s.io --timeout=10s; do sleep 1; done"
   kubectl apply -f - <"e2e/vendor/kwok-stage-fast-$KWOK_VERSION.yaml" >/dev/null
   kubectl -n kube-system rollout status deploy/kwok-controller --timeout=180s
 }
