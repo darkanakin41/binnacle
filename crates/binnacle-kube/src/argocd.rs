@@ -159,13 +159,68 @@ pub async fn call(
                 .unwrap_or_default(),
         )
         .map_err(kube::Error::HttpError)?;
-    server.request(request).await.map_err(|error| match error {
-        // Argo CD answers an error as `{"error", "code", "message"}`, which reads as a Kubernetes Status.
-        kube::Error::Api(status) if !status.message.is_empty() => ConnectError::Failed {
-            message: format!("Argo CD: {}", status.message),
+    server.request(request).await.map_err(explain)
+}
+
+/// The name of the Argo CD account the token belongs to, which proves the URL reaches Argo CD and Argo CD accepts the
+/// token.
+pub async fn account(server: &Client) -> Result<String, ConnectError> {
+    let user = call(server, http::Method::GET, "/api/v1/session/userinfo", None).await?;
+    match user["username"].as_str() {
+        Some(name) if user["loggedIn"] == true => Ok(name.to_owned()),
+        _ => Err(not_accepted()),
+    }
+}
+
+fn not_accepted() -> ConnectError {
+    ConnectError::Failed {
+        message: "Argo CD did not accept the token. Use an API key of an account with the apiKey capability \
+                  (Settings > Accounts in Argo CD)."
+            .into(),
+    }
+}
+
+/// The error of an API call in plain words: the raw ones, such as "no session information", say nothing to a user
+/// who saved the wrong kind of token.
+fn explain(error: kube::Error) -> ConnectError {
+    let status = match error {
+        kube::Error::Api(status) => status,
+        error => {
+            let cause =
+                std::iter::successors(Some(&error as &dyn std::error::Error), |e| e.source())
+                    .last()
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+            return ConnectError::Failed {
+                message: format!("The Argo CD API URL is wrong or unreachable: {cause}"),
+            };
+        }
+    };
+    // Argo CD answers an error as `{"error", "code", "message"}`, which reads as a Kubernetes Status with the gRPC code;
+    // an answer that is not JSON keeps the HTTP code.
+    let message = status.message.trim();
+    match status.code {
+        16 | 401 => not_accepted(),
+        _ if message.contains("no session information") => not_accepted(),
+        7 | 403 => {
+            // "permission denied: applications, sync, default/app, sub: ..., iat: ...", as Argo CD's RBAC enforcer says it.
+            let right: Vec<_> = message
+                .strip_prefix("permission denied: ")
+                .map(|rest| rest.splitn(4, ", ").take(3).collect())
+                .unwrap_or_default();
+            let message = match right[..] {
+                [resource, action, object] => format!(
+                    "The Argo CD account may not {action} {resource} {object}: give it this right in an Argo CD role."
+                ),
+                _ => "The Argo CD account lacks a right for this: give it the right in an Argo CD role.".into(),
+            };
+            ConnectError::Failed { message }
+        }
+        _ if !message.is_empty() => ConnectError::Failed {
+            message: format!("Argo CD: {message}"),
         },
-        error => error.into(),
-    })
+        _ => kube::Error::Api(status).into(),
+    }
 }
 
 #[cfg(test)]
@@ -213,5 +268,51 @@ mod tests {
             "The Argo CD API URL must not hold a query."
         );
         assert_eq!(refusal("https://a b"), "The Argo CD API URL is not a URL.");
+    }
+
+    fn answer(code: u16, message: &str) -> String {
+        let status = kube::core::Status::failure(message, "").with_code(code);
+        match explain(kube::Error::Api(status.boxed())) {
+            ConnectError::Failed { message } => message,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn argo_cd_errors_read_in_plain_words() {
+        let token = "Argo CD did not accept the token. Use an API key of an account with the apiKey capability \
+                     (Settings > Accounts in Argo CD).";
+        assert_eq!(answer(16, "no session information"), token);
+        assert_eq!(answer(16, "invalid session: token is malformed"), token);
+        assert_eq!(answer(401, "Unauthorized"), token);
+        assert_eq!(answer(2, "rpc error: no session information"), token);
+        assert_eq!(
+            answer(
+                7,
+                "permission denied: applications, sync, default/web, sub: binnacle-viewer, iat: 2026-11-25T10:00:00Z"
+            ),
+            "The Argo CD account may not sync applications default/web: give it this right in an Argo CD role."
+        );
+        assert_eq!(
+            answer(403, "Forbidden"),
+            "The Argo CD account lacks a right for this: give it the right in an Argo CD role."
+        );
+        assert_eq!(
+            answer(5, "application web not found"),
+            "Argo CD: application web not found"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_url_says_so() {
+        // Port 1 of this computer refuses the connection.
+        let server = server("http://127.0.0.1:1", "t".into()).unwrap();
+        let ConnectError::Failed { message } = account(&server).await.unwrap_err() else {
+            panic!("refused");
+        };
+        assert!(
+            message.starts_with("The Argo CD API URL is wrong or unreachable: "),
+            "{message}"
+        );
     }
 }

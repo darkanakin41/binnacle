@@ -10,13 +10,24 @@ type Props = {
   onChange: (url?: string) => void;
   /** Keeps the token in the OS keychain; an empty one removes it. */
   onSaveToken: (token: string) => Promise<void>;
+  /** Calls the API at the saved URL with the saved token: the account name, or why it failed. */
+  onTest: () => Promise<string>;
 };
 
 /** Settings > Clusters > Argo CD API: where the diff, history and rollback of Applications come from. */
-export function ArgoCdApi({ url, onChange, onSaveToken }: Props) {
+export function ArgoCdApi({ url, onChange, onSaveToken, onTest }: Props) {
   const id = useId();
   const [token, setToken] = useState("");
   const [saved, setSaved] = useState<Outcome>();
+  const [tested, setTested] = useState<Outcome>();
+
+  const test = () => {
+    setTested({ busy: true });
+    onTest().then(
+      (account) => setTested({ text: `Connected as ${account}` }),
+      (reason) => setTested(failed(reason)),
+    );
+  };
 
   const save = (e: FormEvent) => {
     e.preventDefault();
@@ -50,6 +61,13 @@ export function ArgoCdApi({ url, onChange, onSaveToken }: Props) {
           </form>
           {saved?.text && <span className="faint">{saved.text}</span>}
           {saved?.error && <p role="alert">{saved.error}</p>}
+        </Row>
+        <Row label="Test" hint="Calls the API at the saved URL with the saved token">
+          <Button size="sm" loading={tested?.busy} disabled={!url} onClick={test}>
+            Test
+          </Button>
+          {tested?.text && <span role="status">{tested.text}</span>}
+          {tested?.error && <p role="alert">{tested.error}</p>}
         </Row>
       </div>
     </section>

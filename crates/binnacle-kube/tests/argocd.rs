@@ -110,6 +110,8 @@ async fn sync_to(client: &Client, name: &str, version: &str) {
     .await;
 }
 
+const NOT_ACCEPTED: &str = "Argo CD did not accept the token.";
+
 fn message(refused: Result<impl Sized, ConnectError>) -> String {
     match refused {
         Err(ConnectError::Failed { message }) => message,
@@ -194,10 +196,11 @@ async fn diffs_lists_the_history_and_rolls_back_an_application() {
             2
         );
         let refused = message(argocd::rollback(&viewer, ARGOCD, &name, first).await);
-        assert!(refused.contains("permission denied"), "{refused}");
+        // Argo CD v3.6 names no right for a rollback, so the message only says one lacks.
+        assert!(refused.starts_with("The Argo CD account "), "{refused}");
         let stranger = argocd::server(&url, "not-a-token".into()).unwrap();
         let refused = message(argocd::history(&stranger, ARGOCD, &name).await);
-        assert!(refused.starts_with("Argo CD: "), "{refused}");
+        assert!(refused.starts_with(NOT_ACCEPTED), "{refused}");
 
         argocd::rollback(&admin, ARGOCD, &name, first)
             .await
@@ -219,5 +222,27 @@ async fn diffs_lists_the_history_and_rolls_back_an_application() {
     remove_fakes(&client).await;
     if let Err(panic) = run {
         std::panic::resume_unwind(panic);
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs the k3d cluster with Argo CD; run make it"]
+async fn the_test_names_the_account_of_a_token_argo_cd_accepts() {
+    let client = k3d().await;
+    let target = Target {
+        namespace: ARGOCD.into(),
+        kind: TargetKind::Service,
+        name: "argocd-server".into(),
+        port: 80,
+    };
+    let forward = Forward::start(&client, target, 0).await.unwrap();
+    let url = format!("http://127.0.0.1:{}", forward.local_port);
+
+    let admin = argocd::server(&url, admin_token(&client).await).unwrap();
+    assert_eq!(argocd::account(&admin).await.unwrap(), "admin");
+    for wrong in ["not-a-token", "eyJhbGciOiJIUzI1NiJ9.e30.c2lnbmF0dXJl"] {
+        let stranger = argocd::server(&url, wrong.into()).unwrap();
+        let refused = message(argocd::account(&stranger).await);
+        assert!(refused.starts_with(NOT_ACCEPTED), "{wrong}: {refused}");
     }
 }

@@ -121,13 +121,15 @@ type Props = {
   onSaveArgoCdToken: (token: string) => Promise<void>;
   /** Whether the OS keychain holds an Argo CD token for the cluster. */
   onArgoCdTokenSaved: () => Promise<boolean>;
+  /** The Argo CD account of the saved token, at the saved URL. */
+  onTestArgoCd: () => Promise<string>;
   /** The port forwards of the cluster. */
   forwards?: ReactNode;
 };
 
 /** Settings > Clusters for one context. Every change is reported at once; the app saves as the user goes. */
 export function ClusterSettings(props: Props) {
-  const { at, cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, globalRules, onTestProvenance, onDetectMetrics, onTestMetrics, onProbeMetrics, onSaveMetricsSecret, onSaveArgoCdToken, onArgoCdTokenSaved, forwards } = props;
+  const { at, cluster, kubeconfig, settings, onChange, overrides, onOverridesChange, connection, onConnect, groups, layouts, builtInRules, globalRules, onTestProvenance, onDetectMetrics, onTestMetrics, onProbeMetrics, onSaveMetricsSecret, onSaveArgoCdToken, onArgoCdTokenSaved, onTestArgoCd, forwards } = props;
   const id = useId();
   const [tab, setTab] = useState(() => tabOf(at));
   // Each new link selects its tab during the render, so the section is on the page when Settings scrolls to it.
@@ -444,6 +446,7 @@ export function ClusterSettings(props: Props) {
                 url={settings.argocd?.url}
                 onChange={(url) => set({ argocd: url ? { url } : undefined })}
                 onSaveToken={(token) => onSaveArgoCdToken(token).then(() => setTokenSaved(token !== ""))}
+                onTest={onTestArgoCd}
               />
 
               <ProvenanceRules

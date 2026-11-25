@@ -155,6 +155,7 @@ export function SettingsView({ at, theme, onTheme, clusters, settings, onChange,
             onSaveMetricsSecret={(secret) => invoke<void>("save_metrics_secret", { context: cluster.context, secret })}
             onSaveArgoCdToken={(token) => invoke<void>("save_argocd_token", { context: cluster.context, token })}
             onArgoCdTokenSaved={() => invoke<boolean>("argocd_token_saved", { context: cluster.context })}
+            onTestArgoCd={() => invoke<string>("argocd_test", { context: cluster.context })}
           />
         ) : page === "general" ? (
           <>

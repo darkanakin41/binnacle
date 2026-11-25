@@ -979,6 +979,7 @@ pub fn run() {
             argocd::argocd_diff,
             argocd::argocd_history,
             argocd::argocd_rollback,
+            argocd::argocd_test,
             argocd::save_argocd_token,
             argocd::argocd_token_saved,
             built_in_provenance_rules,

@@ -79,6 +79,13 @@ pub async fn argocd_rollback(
     argocd::rollback(&argocd::server(&url, token)?, &namespace, &name, id).await
 }
 
+/// The Argo CD account the saved token belongs to, at the saved URL, for the Test button of Settings > Clusters.
+#[tauri::command]
+pub async fn argocd_test(app: tauri::AppHandle, context: String) -> Result<String, ConnectError> {
+    let (url, token) = connection(&app, &context)?;
+    argocd::account(&argocd::server(&url, token)?).await
+}
+
 /// Whether the OS keychain holds an Argo CD token for `context`, for the summary of Settings > Clusters.
 #[tauri::command]
 pub fn argocd_token_saved(context: String) -> Result<bool, ConnectError> {

@@ -59,6 +59,7 @@ const meta = {
     onSaveMetricsSecret: fn(async () => {}),
     onSaveArgoCdToken: fn(async () => {}),
     onArgoCdTokenSaved: fn(async () => false),
+    onTestArgoCd: fn(async () => "binnacle-viewer"),
   },
   render: function Render(args) {
     const [settings, setSettings] = useState(args.settings);
@@ -330,6 +331,36 @@ export const ArgoCd: Story = {
     const integrations = within(canvas.getByRole("region", { name: "Integrations" }));
     await expect(integrations.getByText("https://argocd.example.com")).toBeVisible();
     await expect(integrations.getByText("Token saved in the OS keychain")).toBeVisible();
+    await userEvent.click(section.getByRole("button", { name: "Test" }));
+    await expect(args.onTestArgoCd).toHaveBeenCalled();
+    await expect(await section.findByRole("status")).toHaveTextContent("Connected as binnacle-viewer");
+  },
+};
+
+/** A token Argo CD refuses: the Test button says why in plain words. */
+export const ArgoCdTestFails: Story = {
+  args: {
+    settings: { argocd: { url: "https://argocd.example.com" } },
+    onTestArgoCd: fn(async () => {
+      throw {
+        kind: "failed",
+        message: "Argo CD did not accept the token. Use an API key of an account with the apiKey capability (Settings > Accounts in Argo CD).",
+      };
+    }),
+  },
+  play: async ({ canvas }) => {
+    const section = within(canvas.getByRole("region", { name: "Argo CD API" }));
+    await userEvent.click(section.getByRole("button", { name: "Test" }));
+    await expect(await section.findByRole("alert")).toHaveTextContent("Argo CD did not accept the token.");
+  },
+};
+
+/** Without an API URL there is nothing to test. */
+export const ArgoCdTestWithoutUrl: Story = {
+  play: async ({ canvas, args }) => {
+    const section = within(canvas.getByRole("region", { name: "Argo CD API" }));
+    await expect(section.getByRole("button", { name: "Test" })).toBeDisabled();
+    await expect(args.onTestArgoCd).not.toHaveBeenCalled();
   },
 };
 
