@@ -10,7 +10,8 @@ import { PermissionSummary, type Summary } from "./components/molecules/Permissi
 import type { SettingsAt } from "./Settings";
 import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
 import type { ServedKind } from "./components/organisms/Sidebar/kinds";
-import { closeTable, entryKey, openTable, tableWindow, type Column, type Counts, type Entry, type Filter, type Grouping, type Outage, type Sort } from "./table";
+import type { LiveBadge } from "./ClusterSidebar";
+import { badgeOf, closeTable, entryKey, openTable, tableWindow, type Column, type Counts, type Entry, type Filter, type Grouping, type Outage, type Sort } from "./table";
 
 type Shown = { total: number; offset: number; count: number; all: number; hidden: number; remaining: number; columns: Column[]; rows: Entry[]; counts: Counts };
 
@@ -27,6 +28,8 @@ type Props = {
   onClose: () => void;
   /** Tells whether the watch of the list is down, and that it no longer is when the list closes. */
   onOutage: (context: string, outage?: Outage) => void;
+  /** Tells the badge of the list's rows as they change, and that there is none when the list closes. */
+  onBadge: (context: string, kind: string, badge?: LiveBadge) => void;
   /** Opens the palette on this query, which searches every cluster. */
   onSearch: (query: string) => void;
   /** Whether the cluster served the metrics API when it connected; false shows why the CPU and memory columns are empty. */
@@ -41,7 +44,7 @@ type Props = {
  * The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust; for a kind
  * the sidebar locks, why the user may not list it. While its watch is down, it keeps the rows and says why.
  */
-export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onSearch, metricsApi, onSettings, onSwitchCluster }: Props) {
+export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onBadge, onSearch, metricsApi, onSettings, onSwitchCluster }: Props) {
   const slash = id.lastIndexOf("/");
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
@@ -89,6 +92,12 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     return () => clearInterval(tick);
   }, [context, outage, onOutage]);
   useEffect(() => () => onOutage(context, undefined), [context, onOutage]);
+
+  const loaded = shown.columns.length > 0;
+  useEffect(() => {
+    if (loaded) onBadge(context, id, { problems: badgeOf(shown.counts), namespace: picked });
+  }, [context, id, loaded, shown.counts, picked, onBadge]);
+  useEffect(() => () => onBadge(context, id, undefined), [context, id, onBadge]);
 
   const expired = outage?.error.kind === "login";
   useEffect(() => {

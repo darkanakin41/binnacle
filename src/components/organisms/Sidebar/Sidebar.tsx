@@ -3,7 +3,7 @@ import { addProblems } from "../../../theme/status";
 import { Input } from "../../atoms/Input/Input";
 import { Kbd } from "../../atoms/Kbd/Kbd";
 import { editable } from "../../../keyboard/keys";
-import { SidebarGroup, type Problems, type SidebarItem } from "../SidebarGroup/SidebarGroup";
+import { SidebarGroup, type Badge, type Problems, type SidebarItem } from "../SidebarGroup/SidebarGroup";
 import { findKinds, groupKinds, GROUPS, type KindGroup, type ServedKind, type SidebarKind } from "./kinds";
 import "./Sidebar.css";
 
@@ -20,7 +20,7 @@ type Props = {
   currentId?: string;
   onSelect: (id: string) => void;
   counts?: Record<string, number>;
-  problems?: Record<string, Problems>;
+  problems?: Record<string, Badge>;
 };
 
 const icon = (path: ReactNode) => (

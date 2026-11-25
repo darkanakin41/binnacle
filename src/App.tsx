@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button } from "./components/atoms/Button/Button";
-import { ClusterSidebar } from "./ClusterSidebar";
+import { ClusterSidebar, type LiveBadge } from "./ClusterSidebar";
 import { SETTINGS_VIEW, SettingsView, type SettingsAt } from "./Settings";
 import { allowedNamespaces, displayName, environmentOf, readOnlyWhileDown, type AllClusterSettings, type ClusterSettings, type SavedForward } from "./clusters";
 import type { Outage } from "./table";
@@ -62,6 +62,19 @@ export default function App() {
   // shortcut: only an open kind list detects an outage, and the last list to report wins; track it per context in Rust if an object view alone must turn read-only.
   const [outages, setOutages] = useState<Record<string, Outage | undefined>>({});
   const reportOutage = useCallback((context: string, outage?: Outage) => setOutages((all) => ({ ...all, [context]: outage })), []);
+  // Per context and kind id, the badge of the open list; the Overview Refresh counts the snapshot's again.
+  const [liveBadges, setLiveBadges] = useState<Record<string, Record<string, LiveBadge>>>({});
+  const [recounts, setRecounts] = useState(0);
+  const reportBadge = useCallback(
+    (context: string, kind: string, badge?: LiveBadge) =>
+      setLiveBadges((all) => {
+        const { [kind]: before, ...others } = all[context] ?? {};
+        // Rows change often, so an unchanged badge keeps the state and re-renders nothing.
+        if (JSON.stringify(before) === JSON.stringify(badge)) return all;
+        return { ...all, [context]: badge ? { ...others, [kind]: badge } : others };
+      }),
+    [],
+  );
   // Per context, for this run only: the namespace picked in the context bar (null for all), who the context acts as,
   // and how many times its identity changed, which remounts its views so they ask again as the new identity.
   const [picked, setPicked] = useState<Record<string, string | null>>({});
@@ -249,6 +262,8 @@ export default function App() {
               context={connected}
               settings={clusterSettings?.[connected]}
               namespace={namespaceOf(connected)}
+              live={liveBadges[connected]}
+              recount={recounts}
               onOpen={(kind) => setShow({ view: `kind:${kind.id}`, title: kind.label })}
             />
           </div>
@@ -328,7 +343,10 @@ export default function App() {
                           context={connected}
                           settings={clusterSettings?.[connected]}
                           onOpen={(resource, tab) => openResource(resource, true, tab)}
-                          onRefresh={() => contexts.forEach(home.probe)}
+                          onRefresh={() => {
+                            contexts.forEach(home.probe);
+                            setRecounts((recounts) => recounts + 1);
+                          }}
                           strip={
                             contexts.length > 1 && (
                               <ClusterStrip
@@ -357,6 +375,7 @@ export default function App() {
                           onOpen={(resource) => openResource(resource, true)}
                           onClose={() => setShow({ closeBeside: true })}
                           onOutage={reportOutage}
+                          onBadge={reportBadge}
                           metricsApi={home.clusters.find((cluster) => cluster.context === connected)?.snapshot?.metricsApi}
                           onSettings={(section) => openSettings({ context: connected, section })}
                           onSwitchCluster={() => setShow({ view: "clusters", title: "Home" })}

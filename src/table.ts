@@ -1,7 +1,7 @@
 // The contract of the list views whose rows live in Rust, see src-tauri/src/table.rs.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ConnectError } from "./App";
-import type { Status } from "./theme/status";
+import type { Problems, Status } from "./theme/status";
 
 export type Column = { name: string; type: string; format: string; priority: number };
 
@@ -58,6 +58,16 @@ export type Counts = {
   /** Events only: the rows received, new or changed, which tells how many arrived while the list holds still. */
   received?: number;
 };
+
+/**
+ * The sidebar badge of a list's rows, as crates/binnacle-kube/src/snapshot.rs makes it: the problems in the colour of
+ * the worst, or else the rows at their limit. A problem is Failing, Unknown or stuck Pending, so the problems beyond
+ * the Unknown rows are stuck Pending ones.
+ */
+export function badgeOf({ statuses, problems }: Counts): Problems | undefined {
+  if (problems > 0) return { status: statuses.fail ? "fail" : problems > (statuses.unk ?? 0) ? "pend" : "unk", count: problems };
+  return statuses.limit ? { status: "limit", count: statuses.limit } : undefined;
+}
 
 // `total` counts the entries, `count` the rows that pass the filter, `all` every row, `hidden` the rows it hides by default:
 // completed pods, Helm release Secrets. `remaining` is set while the first list pages in: the rows not received yet, as

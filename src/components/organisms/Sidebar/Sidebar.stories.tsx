@@ -110,6 +110,23 @@ export const AtLimit: Story = {
   },
 };
 
+/** A badge's tooltip names what it counts, where and as of when. */
+export const BadgeTooltip: Story = {
+  args: {
+    open: ["pinned", "workloads"],
+    problems: {
+      "/Pod": { status: "fail", count: 2, title: "Pods: 2 with problems in default, live" },
+      "batch/Job": { status: "fail", count: 1, title: "Jobs: 1 with problems in all namespaces, as of 14:02" },
+    },
+  },
+  play: async ({ canvas }) => {
+    const pods = canvas.getAllByRole("button", { name: "Pods Failed 2" })[0];
+    await expect(within(pods).getByTitle("Pods: 2 with problems in default, live")).toHaveTextContent("2");
+    const jobs = canvas.getByRole("button", { name: "Jobs Failed 1" });
+    await expect(within(jobs).getByTitle("Jobs: 1 with problems in all namespaces, as of 14:02")).toBeVisible();
+  },
+};
+
 export const IconRail: Story = {
   args: { rail: true },
   play: async ({ canvas, args }) => {

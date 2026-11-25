@@ -57,7 +57,7 @@ it: dev-image cluster eso cert-manager argo-cd promql traefik ## Run the Rust in
 
 # The app under test gets a kubeconfig with only the k3d cluster, so it never sees the host one. It reaches the API
 # through the Docker host gateway, a name the server certificate lacks, so TLS checks the name localhost instead.
-# The kubectl inside the k3d node installs the test CRD, the unhealthy and the crash-looping pods, the pod to delete,
+# The kubectl inside the k3d node installs the test CRD, the unhealthy and the crash-looping pods, the pods to delete,
 # the objects of the kind details, the logging pods, the deployment to edit, the pod to open shells in, the service to forward with its Ingress, an object as
 # Helm labels it, the Secret to reveal, the ESO chains, a Secret an ExternalSecret owns and the self-signed Certificate
 # to renew, the Argo CD Applications to list, with the cluster's own admin credentials. The Application whose diff the
@@ -77,6 +77,8 @@ e2e: dev-image cluster eso cert-manager argo-cd promql ## Run the end-to-end tes
 	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for=jsonpath='{.status.containerStatuses[0].state.waiting.reason}'=InvalidImageName pod/e2e-unhealthy
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/crashloop-pod.yaml
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/delete-pod.yaml
+	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/badge-pod.yaml
+	docker exec k3d-$(CLUSTER)-server-0 kubectl wait --for=jsonpath='{.status.containerStatuses[0].state.waiting.reason}'=InvalidImageName pod/e2e-badge-gone
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/kind-details.yaml
 	docker exec k3d-$(CLUSTER)-server-0 kubectl create job e2e-cron-manual --from=cronjob/e2e-cron --dry-run=client -o yaml \
 		| docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f -

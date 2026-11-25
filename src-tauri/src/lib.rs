@@ -290,14 +290,10 @@ fn save_favourites(app: tauri::AppHandle, favourites: Vec<String>) -> Result<(),
 }
 
 /// The kinds of a context the sidebar shows: the ones it serves with list and watch, each locked when RBAC denies the
-/// user a list in `namespace`, else the namespace of the context, which a namespaced kind names, with the badge of its
-/// snapshot, so the sidebar and Home agree.
-/// shortcut: the badges are as of the last connection; make them live when a cluster watch of the checked kinds is
-/// affordable.
+/// user a list in `namespace`, else the namespace of the context, which a namespaced kind names.
 #[tauri::command]
 async fn sidebar_kinds(
     watches: State<'_, WatchManager>,
-    snapshots: State<'_, Snapshots>,
     reviews: State<'_, access::Reviews>,
     context: String,
     namespace: Option<String>,
@@ -312,13 +308,6 @@ async fn sidebar_kinds(
     };
     let kinds = watches.kinds(&context).await?;
     let rules = reviews.rules(&watches, &context, &namespace).await?;
-    let problems = snapshots
-        .0
-        .lock()
-        .unwrap()
-        .get(&context)
-        .map(|snapshot| snapshot.problems.clone())
-        .unwrap_or_default();
     Ok(kinds
         .iter()
         .map(|kind| {
@@ -329,10 +318,36 @@ async fn sidebar_kinds(
                 "plural": resource.plural,
                 "namespace": kind.namespaced.then_some(&namespace),
                 "locked": !rules.allows("list", &resource.group, &resource.plural),
-                "problems": problems.get(&format!("{}/{}", resource.group, resource.kind)),
             })
         })
         .collect())
+}
+
+/// The sidebar badges of a context in every namespace and when they were counted: those of its snapshot, or with
+/// `recount`, counted again and kept in its snapshot, so the sidebar and Home agree.
+#[tauri::command]
+async fn sidebar_problems(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    snapshots: State<'_, Snapshots>,
+    context: String,
+    recount: bool,
+) -> Result<serde_json::Value, ConnectError> {
+    if recount {
+        let problems = binnacle_kube::snapshot::problems(&watches.client(&context).await?).await?;
+        let at = binnacle_kube::snapshot::now_ms();
+        snapshots.update(&app, &context, |all| {
+            if let Some(snapshot) = all.get_mut(&context) {
+                snapshot.set_problems(problems, at);
+            }
+        })?;
+    }
+    let all = snapshots.0.lock().unwrap();
+    let snapshot = all.get(&context);
+    Ok(serde_json::json!({
+        "problems": snapshot.map(|snapshot| &snapshot.problems),
+        "at": snapshot.map(Snapshot::problems_at),
+    }))
 }
 
 /// Who a context acts as now, for the As picker of the context bar.
@@ -958,6 +973,7 @@ pub fn run() {
             load_favourites,
             save_favourites,
             sidebar_kinds,
+            sidebar_problems,
             cluster_identity,
             impersonate,
             cluster_status,

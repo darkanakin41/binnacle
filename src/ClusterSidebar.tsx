@@ -1,11 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { Sidebar } from "./components/organisms/Sidebar/Sidebar";
-import { groupKinds, HELM_RELEASES, kindId, OVERVIEW, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
+import { groupKinds, HELM_RELEASES, OVERVIEW, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
 import type { ConnectError } from "./App";
 import { DEFAULT_OPEN, DEFAULT_PINNED, type ClusterSettings } from "./clusters";
+import type { Problems } from "./theme/status";
 
 type Layout = { open: string[]; rail: boolean };
+
+/** The badges of the snapshot in every namespace and when they were counted; null before the first connection. */
+type Counted = { problems: Record<string, Problems> | null; at: number | null };
+
+/** The badge of an open list, from its live rows in `namespace`, undefined for all. */
+export type LiveBadge = { problems?: Problems; namespace?: string };
+
+const RECOUNT_MS = 60_000;
+const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 // The open groups and the rail are remembered in the webview's localStorage per context; Settings > Clusters only
 // sets the groups open on a first visit.
@@ -23,12 +33,18 @@ export function ClusterSidebar({
   context,
   settings,
   namespace,
+  live = {},
+  recount,
   onOpen,
 }: {
   context: string;
   settings?: ClusterSettings;
   /** The namespace of the context bar, where the kinds the user may not list get locked; undefined for all. */
   namespace?: string;
+  /** The badges of the open lists by kind id, which replace those of the snapshot. */
+  live?: Record<string, LiveBadge>;
+  /** Changes to count the problems again now, such as on the Overview Refresh. */
+  recount: number;
   onOpen: (kind: SidebarKind) => void;
 }) {
   const key = `binnacle.sidebar.${context}`;
@@ -36,17 +52,42 @@ export function ClusterSidebar({
   const [kinds, setKinds] = useState<ServedKind[]>([]);
   const [current, setCurrent] = useState<string>();
   const [error, setError] = useState<string>();
+  const [counted, setCounted] = useState<Counted>();
 
   useEffect(() => {
     invoke<ServedKind[]>("sidebar_kinds", { context, namespace }).then((served) => setKinds([OVERVIEW, HELM_RELEASES, ...served]), (error: ConnectError) => setError(error.message));
   }, [context, namespace]);
   useEffect(() => localStorage.setItem(key, JSON.stringify(layout)), [key, layout]);
+  // The snapshot's badges first, then counted again every minute while the sidebar shows the cluster. A failed count
+  // keeps the last badges, whose tooltip says how old they are.
+  useEffect(() => {
+    let current = true;
+    const read = (again: boolean) => invoke<Counted>("sidebar_problems", { context, recount: again }).then((read) => current && setCounted(read), () => {});
+    read(recount > 0);
+    const timer = setInterval(() => read(true), RECOUNT_MS);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [context, recount]);
+
+  const badges = Object.fromEntries(
+    groupKinds(kinds).all.flatMap((kind) => {
+      const shown = live[kind.id];
+      const problems = shown ? shown.problems : counted?.problems?.[kind.id];
+      if (!problems) return [];
+      const where = kind.namespace == null ? "in the cluster" : shown?.namespace ? `in ${shown.namespace}` : "in all namespaces";
+      const when = shown ? "live" : `as of ${time(counted!.at!)}`;
+      const what = problems.status === "limit" ? "at their limit" : "with problems";
+      return [[kind.id, { ...problems, title: `${kind.label}: ${problems.count} ${what} ${where}, ${when}` }]];
+    }),
+  );
 
   return (
     <>
       <Sidebar
         kinds={kinds}
-        problems={Object.fromEntries(kinds.flatMap((kind) => (kind.problems ? [[kindId(kind), kind.problems]] : [])))}
+        problems={badges}
         pinned={settings?.pinned ?? DEFAULT_PINNED}
         open={layout.open}
         onToggleGroup={(id) =>

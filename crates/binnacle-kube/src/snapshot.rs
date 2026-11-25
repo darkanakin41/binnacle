@@ -56,6 +56,10 @@ pub struct Snapshot {
     /// The badge of each checked kind that has one, by sidebar id.
     #[serde(default)]
     pub problems: BTreeMap<String, Problems>,
+    /// When the problems were counted, in milliseconds since the Unix epoch; 0 in snapshots saved before the app
+    /// counted them again while connected, whose problems are as of `last_connected`.
+    #[serde(default)]
+    pub problems_at: u64,
     /// Whether the cluster serves the metrics API (metrics-server or another adapter).
     pub metrics_api: bool,
     pub argo_cd: bool,
@@ -97,8 +101,41 @@ pub async fn probe(client: &Client) -> Result<Probe, ConnectError> {
     })
 }
 
+impl Snapshot {
+    /// Keeps problems counted again at `at`, and the unhealthy total Home shows with them.
+    pub fn set_problems(&mut self, problems: BTreeMap<String, Problems>, at: u64) {
+        self.unhealthy = problems.values().map(Problems::unhealthy).sum();
+        self.problems = problems;
+        self.problems_at = at;
+    }
+
+    /// When the problems were counted.
+    pub fn problems_at(&self) -> u64 {
+        self.problems_at.max(self.last_connected)
+    }
+}
+
 pub async fn snapshot(client: &Client) -> Result<Snapshot, ConnectError> {
     let probe = probe(client).await?;
+    let problems = problems(client).await?;
+    let now = now_ms();
+    let mut snapshot = Snapshot {
+        probe,
+        namespaces: count(client, "/api/v1/namespaces").await?,
+        pods: count(client, "/api/v1/pods").await?,
+        unhealthy: 0,
+        problems: BTreeMap::new(),
+        problems_at: 0,
+        metrics_api: served(client, "/apis/metrics.k8s.io").await?,
+        argo_cd: served(client, "/apis/argoproj.io").await?,
+        last_connected: now,
+    };
+    snapshot.set_problems(problems, now);
+    Ok(snapshot)
+}
+
+/// The badge of each checked kind that has one, by sidebar id, in every namespace.
+pub async fn problems(client: &Client) -> Result<BTreeMap<String, Problems>, ConnectError> {
     let mut problems = BTreeMap::new();
     for (id, path) in CHECKED {
         let kind = id.rsplit('/').next().unwrap_or(id);
@@ -106,20 +143,16 @@ pub async fn snapshot(client: &Client) -> Result<Snapshot, ConnectError> {
             problems.insert(id.to_string(), found);
         }
     }
-    Ok(Snapshot {
-        probe,
-        namespaces: count(client, "/api/v1/namespaces").await?,
-        pods: count(client, "/api/v1/pods").await?,
-        unhealthy: problems.values().map(Problems::unhealthy).sum(),
-        problems,
-        metrics_api: served(client, "/apis/metrics.k8s.io").await?,
-        argo_cd: served(client, "/apis/argoproj.io").await?,
-        last_connected: duration_ms(
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default(),
-        ),
-    })
+    Ok(problems)
+}
+
+/// Milliseconds since the Unix epoch.
+pub fn now_ms() -> u64 {
+    duration_ms(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default(),
+    )
 }
 
 fn get(path: &str) -> Result<http::Request<Vec<u8>>, ConnectError> {
@@ -311,6 +344,35 @@ mod tests {
         });
         let snapshot: Snapshot = serde_json::from_value(saved).unwrap();
         assert_eq!((snapshot.unhealthy, snapshot.problems.len()), (2, 0));
+        assert_eq!(snapshot.problems_at(), 1, "problems as of the connection");
+    }
+
+    #[test]
+    fn problems_counted_again_replace_the_badges_and_the_unhealthy_total() {
+        let saved = json!({
+            "version": "v1.33.1", "distribution": "k3s", "nodesReady": 1, "nodes": 1, "latencyMs": 3, "namespaces": 4,
+            "pods": 9, "unhealthy": 2, "problems": { "/Pod": { "status": "fail", "count": 2 } },
+            "metricsApi": false, "argoCd": false, "lastConnected": 1,
+        });
+        let mut snapshot: Snapshot = serde_json::from_value(saved).unwrap();
+        let limit = Problems {
+            status: Status::Limit,
+            count: 3,
+        };
+        snapshot.set_problems(
+            BTreeMap::from([("/PersistentVolumeClaim".into(), limit)]),
+            5,
+        );
+        assert_eq!(
+            snapshot.unhealthy, 0,
+            "objects at their limit are not unhealthy"
+        );
+        assert_eq!(
+            snapshot.problems.get("/Pod"),
+            None,
+            "a pod that recovered leaves its badge"
+        );
+        assert_eq!(snapshot.problems_at(), 5);
     }
 
     #[test]

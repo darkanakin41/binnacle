@@ -5,12 +5,14 @@ import "./SidebarGroup.css";
 
 // A count of resources in a bad state; it replaces the plain count.
 export type { Problems };
+/** A badge with its tooltip, which names what it counts and as of when. */
+export type Badge = Problems & { title?: string };
 
 export type SidebarItem = {
   id: string;
   label: string;
   count?: number;
-  problems?: Problems;
+  problems?: Badge;
   /** The user may not list this kind; the item still opens, to say why. */
   locked?: boolean;
 };
@@ -28,10 +30,10 @@ type Props = {
   children?: ReactNode;
 };
 
-function Count({ count, problems }: { count?: number; problems?: Problems }) {
+function Count({ count, problems }: { count?: number; problems?: Badge }) {
   if (problems) {
     return (
-      <span className={`n bad ${problems.status}`}>
+      <span className={`n bad ${problems.status}`} title={problems.title}>
         <StatusIcon status={problems.status} label={STATUS[problems.status].label} small />
         {problems.count}
       </span>
