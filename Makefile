@@ -19,6 +19,8 @@ BENCH_CLUSTER ?= binnacle-bench
 E2E_KUBECONFIG := target/e2e/kubeconfig
 E2E_READONLY_KUBECONFIG := target/e2e/kubeconfig-readonly
 E2E_ARGOCD_TOKEN := target/e2e/argocd-token
+# The e2e files `make e2e` runs, a glob node --test expands, such as E2E_FILES=e2e/edit.e2e.mjs for one.
+E2E_FILES ?= e2e/*.e2e.mjs
 IT_KUBECONFIG := target/it/kubeconfig
 # The release version comes from the nearest `v*` tag; CI passes the pushed tag as `VERSION=`.
 VERSION ?= $(patsubst v%,%,$(shell git describe --tags --match 'v[0-9]*' 2>/dev/null || echo v0.0.0))
@@ -117,7 +119,7 @@ e2e: dev-image cluster eso cert-manager argo-cd promql ## Run the end-to-end tes
 		-v $(CURDIR)/$(E2E_READONLY_KUBECONFIG):/kubeconfig-readonly:ro -e E2E_READONLY_KUBECONFIG=/kubeconfig-readonly \
 		-v $(CURDIR)/$(E2E_ARGOCD_TOKEN):/argocd-token:ro -e E2E_ARGOCD_TOKEN=/argocd-token -e E2E_CONTEXT=k3d-$(CLUSTER) -e BINNACLE_APP=/cargo-target/debug/binnacle e2e \
 		sh -c '$(INSTALL) && $(PNPM) build && cargo build -p binnacle --locked --features tauri/custom-protocol \
-		&& echo "e2e:x:$$(id -u):$$(id -g)::/tmp:/bin/sh" >> /etc/passwd && xvfb-run -a dbus-run-session -- sh -ec "printf e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null; node --test --test-concurrency=1 --test-force-exit \"e2e/*.e2e.mjs\""'
+		&& echo "e2e:x:$$(id -u):$$(id -g)::/tmp:/bin/sh" >> /etc/passwd && xvfb-run -a dbus-run-session -- sh -ec "printf e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null; node --test --test-concurrency=1 --test-force-exit \"$(E2E_FILES)\""'
 
 # A view left open for MINUTES on the built app, with the memory of the web process and of the app printed every 30 s
 # (#94). VIEW is logs, pods, overview, metrics, shell or idle. For pods, a deployment scales between 1 and 8 replicas

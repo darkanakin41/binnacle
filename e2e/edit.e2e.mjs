@@ -35,6 +35,21 @@ async function click(element) {
   await element.click();
 }
 
+/**
+ * Puts the cursor at the end of the first `text` line of the open editor with its search (Ctrl F). A click on the line
+ * can land on another one when the layout moves between the lookup and the click, as on a slow runner (#102).
+ */
+async function cursorAtEndOf(text) {
+  await driver.executeScript("arguments[0].focus()", await driver.findElement(By.css('section.detail .cm-content[contenteditable="true"]')));
+  await driver.actions().keyDown(Key.CONTROL).sendKeys(Key.HOME, "f").keyUp(Key.CONTROL).perform();
+  const field = await driver.wait(until.elementLocated(By.css('section.detail .cm-search input[name="search"]')), 10_000);
+  await field.sendKeys(text, Key.ENTER, Key.ESCAPE);
+  await driver.actions().sendKeys(Key.END).perform();
+}
+
+/** Waits until the open editor shows the line `text`. */
+const editedLine = (text) => driver.wait(until.elementLocated(By.xpath(`//section[contains(@class, "detail")]//*[contains(@class, "cm-line") and normalize-space()="${text}"]`)), 10_000);
+
 const ctrlEnter = () => driver.actions().keyDown(Key.CONTROL).sendKeys(Key.ENTER).keyUp(Key.CONTROL).perform();
 
 /** The replicas of the deployment, as the API server has them. */
@@ -58,9 +73,9 @@ test("editing the replicas of a deployment shows the diff, passes the dry run an
   await click(await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//button[.="Edit"]')), 10_000));
 
   // The spec comes before the status, so the first such line is spec.replicas.
-  const line = await driver.wait(until.elementLocated(By.xpath('(//*[contains(@class, "cm-line") and normalize-space()="replicas: 1"])[1]')), 10_000);
-  await click(line);
-  await driver.actions().sendKeys(Key.END, Key.BACK_SPACE, "2").perform();
+  await cursorAtEndOf("replicas: 1");
+  await driver.actions().sendKeys(Key.BACK_SPACE, "2").perform();
+  await editedLine("replicas: 2");
   await click(await detail.findElement(By.xpath('.//button[starts-with(normalize-space(), "Review changes")]')));
 
   const live = await driver.wait(until.elementLocated(By.css('[role="textbox"][aria-label$=", on the cluster"]')), 10_000);
@@ -96,8 +111,9 @@ test("Ctrl Enter reviews an edit of a ConfigMap, names the manager of the change
   await click(await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//*[@role="tab" and .="YAML"]')), 30_000));
   await click(await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//button[.="Edit"]')), 10_000));
 
-  await click(await driver.wait(until.elementLocated(By.xpath('//*[contains(@class, "cm-line") and normalize-space()="key: before"]')), 10_000));
-  await driver.actions().sendKeys(Key.END, ...Array(6).fill(Key.BACK_SPACE), "after").perform();
+  await cursorAtEndOf("key: before");
+  await driver.actions().sendKeys(...Array(6).fill(Key.BACK_SPACE), "after").perform();
+  await editedLine("key: after");
   await ctrlEnter();
   await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Server dry run passed"]')), 30_000);
   // `make e2e` creates the ConfigMap with kubectl apply, so kubectl owns the field.
