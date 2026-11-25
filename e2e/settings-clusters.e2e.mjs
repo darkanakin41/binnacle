@@ -64,10 +64,11 @@ test("keeps the scrolled settings below the cluster tabs", async () => {
       const page = document.scrollingElement;
       return {
         pageScrolls: page.scrollHeight > page.clientHeight,
+        paneScrolls: [...document.querySelectorAll(".dv-view")].some((view) => view.scrollHeight > view.clientHeight),
         tabsTop: document.querySelector(".ctabs").getBoundingClientRect().top,
         open: document.querySelector("details.csec").open,
       };`);
-    assert.deepEqual(layout, { pageScrolls: false, tabsTop: 0, open: true });
+    assert.deepEqual(layout, { pageScrolls: false, paneScrolls: false, tabsTop: 0, open: true });
   } finally {
     await closeSettings(driver);
   }

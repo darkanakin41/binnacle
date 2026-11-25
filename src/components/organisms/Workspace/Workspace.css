@@ -24,6 +24,8 @@
 .ws-view {
   height: 100%;
   overflow: auto;
+  /* Contains absolute descendants such as .sr, which would otherwise make the pane scroll its tabs out of view. */
+  position: relative;
 }
 
 .ws-action {
