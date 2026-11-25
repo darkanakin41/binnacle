@@ -142,7 +142,8 @@ pub(crate) fn error_message(error: &ConnectError) -> &str {
     match error {
         ConnectError::Login { message }
         | ConnectError::Failed { message }
-        | ConnectError::Conflict { message } => message,
+        | ConnectError::Conflict { message }
+        | ConnectError::FieldConflict { message, .. } => message,
     }
 }
 

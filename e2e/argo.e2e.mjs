@@ -111,7 +111,7 @@ async function actAsController() {
   rest.status.sync.status = "Synced";
   rest.status.resources = rest.status.resources.map((resource) => ({ ...resource, status: "Synced" }));
   rest.status.operationState = { operation, phase: "Succeeded", message: "successfully synced (all tasks run)", startedAt: now, finishedAt: now };
-  const applied = await invoke("apply_resource", { ...SYNCED, object: rest, dryRun: false });
+  const applied = await invoke("apply_resource", { ...SYNCED, object: rest, force: true, dryRun: false });
   assert.equal(applied?.error, undefined);
 }
 

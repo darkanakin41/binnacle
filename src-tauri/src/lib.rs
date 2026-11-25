@@ -574,8 +574,8 @@ async fn delete_resource(
     binnacle_kube::actions::delete(&client, &served, &namespace, &name).await
 }
 
-/// Replaces the object `name` of the `group`/`kind` of a context with the edited `object` and returns it as stored;
-/// with `dry_run`, the API server only checks it. Refused on a context in read-only mode, whatever the webview shows.
+/// Saves the edited `object` as the object `name` of the `group`/`kind` of a context with server-side apply and returns
+/// it as stored; `force` takes the fields other managers own, and with `dry_run`, the API server only checks it. Refused on a context in read-only mode, whatever the webview shows.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn apply_resource(
@@ -587,12 +587,14 @@ async fn apply_resource(
     namespace: String,
     name: String,
     object: serde_json::Value,
+    force: bool,
     dry_run: bool,
 ) -> Result<serde_json::Value, ConnectError> {
     refuse_read_only(&app, &context)?;
     let client = watches.client(&context).await?;
     let served = served(&watches, &context, &group, &kind).await?;
-    binnacle_kube::actions::replace(&client, &served, &namespace, &name, &object, dry_run).await
+    binnacle_kube::actions::apply(&client, &served, &namespace, &name, &object, force, dry_run)
+        .await
 }
 
 /// The fields the edited `object` changes in the object `name` of the `group`/`kind` of a context that another field

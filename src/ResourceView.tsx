@@ -93,7 +93,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const [done, setDone] = useState<{ action: ObjectAction; replicas: number }>();
   const [reads, setReads] = useState(0);
   // The apply of a managed object waits on its confirm.
-  const [confirmingApply, setConfirmingApply] = useState<{ resolve: () => void; reject: (refusal: { kind: string; message: string }) => void }>();
+  const [confirmingApply, setConfirmingApply] = useState<{ force: boolean; resolve: () => void; reject: (refusal: { kind: string; message: string }) => void }>();
 
   useEffect(() => {
     let current = true;
@@ -211,13 +211,13 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
             secret,
             schema: () => invoke("resource_schema", { context, group, kind }),
             foreignFields: (object) => invoke("foreign_fields", { context, group, kind, namespace, name, object }),
-            save: (object, dryRun) => {
+            save: (object, dryRun, force) => {
               // Read again after an apply, so the health and the related objects follow the change too.
               const apply = () =>
-                invoke<void>("apply_resource", { context, group, kind, namespace, name, object, dryRun }).then(() => {
+                invoke<void>("apply_resource", { context, group, kind, namespace, name, object, force, dryRun }).then(() => {
                   if (!dryRun) setReads((count) => count + 1);
                 });
-              return dryRun || !guard ? apply() : new Promise<void>((resolve, reject) => setConfirmingApply({ resolve, reject })).then(apply);
+              return dryRun || (!guard && !force) ? apply() : new Promise<void>((resolve, reject) => setConfirmingApply({ force, resolve, reject })).then(apply);
             },
             reload: () => setReads((count) => count + 1),
             denied: editDenied,
@@ -490,7 +490,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
           )}
         </ConfirmDialog>
       )}
-      {confirmingApply && applyCheck.allowed && guard && (
+      {confirmingApply && applyCheck.allowed && (
         <ConfirmDialog
           open
           title={`Apply to a managed ${what}?`}
@@ -512,7 +512,12 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
             setConfirmingApply(undefined);
           }}
         >
-          <strong>{guard.headline}.</strong> {guard.text}
+          {guard && (
+            <>
+              <strong>{guard.headline}.</strong> {guard.text}{" "}
+            </>
+          )}
+          {confirmingApply.force && "The force takes the fields you changed from the field managers that own them, which may set them back."}
         </ConfirmDialog>
       )}
     </>

@@ -156,9 +156,9 @@ export const Edit: Story = {
     await expect(canvas.getByText("Valid against apps/v1 Deployment schema")).toBeVisible();
     await expect(canvas.getByRole("radio", { name: "Review changes 1" })).toBeChecked();
     const object = expect.objectContaining({ spec: expect.objectContaining({ replicas: 3 }) });
-    await expect(args.edit!.save).toHaveBeenCalledWith(object, true);
+    await expect(args.edit!.save).toHaveBeenCalledWith(object, true, false);
     await userEvent.click(canvas.getByRole("button", { name: /^Apply/ }));
-    await expect(args.edit!.save).toHaveBeenLastCalledWith(object, false);
+    await expect(args.edit!.save).toHaveBeenLastCalledWith(object, false, false);
     // Applied, the view is read-only again.
     await waitFor(() => expect(canvas.getByRole("button", { name: "Edit" })).toBeVisible());
   },
@@ -207,6 +207,32 @@ export const Conflict: Story = {
     await expect(canvas.getByRole("button", { name: /^Apply/ })).toBeDisabled();
     await userEvent.click(canvas.getByRole("button", { name: "Reload" }));
     await expect(args.edit!.reload).toHaveBeenCalled();
+  },
+};
+
+/** A changed field another manager owns refuses the dry run; Force apply checks again with force, then applies with it. */
+export const FieldConflict: Story = {
+  args: {
+    ...editArgs,
+    edit: edit(
+      fn((_object: unknown, _dryRun: boolean, force: boolean) =>
+        force ? Promise.resolve() : Promise.reject({ kind: "fieldConflict", message: "Apply failed with 1 conflict", fields: [{ field: "spec.replicas", manager: "helm" }] }),
+      ),
+    ),
+  },
+  play: async ({ args, canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    change(canvasElement, "replicas: 1", "replicas: 2");
+    await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("Field spec.replicas belongs to helm. Nothing was applied.");
+    await expect(canvas.getByRole("button", { name: /^Apply/ })).toBeDisabled();
+    await userEvent.click(canvas.getByRole("button", { name: "Force apply" }));
+    await expect(await canvas.findByText("Server dry run passed")).toBeVisible();
+    await expect(canvas.getByText("Applies with server-side apply, forced, field manager binnacle")).toBeVisible();
+    const object = expect.objectContaining({ spec: expect.objectContaining({ replicas: 2 }) });
+    await expect(args.edit!.save).toHaveBeenLastCalledWith(object, true, true);
+    await userEvent.click(canvas.getByRole("button", { name: /^Apply anyway/ }));
+    await expect(args.edit!.save).toHaveBeenLastCalledWith(object, false, true);
   },
 };
 
@@ -311,7 +337,7 @@ export const CtrlEnterApplies: Story = {
     await expect(await canvas.findByText("Server dry run passed")).toBeVisible();
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web, your version" })).toHaveFocus();
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
-    await expect(args.edit!.save).toHaveBeenLastCalledWith(expect.objectContaining({ spec: expect.objectContaining({ replicas: 4 }) }), false);
+    await expect(args.edit!.save).toHaveBeenLastCalledWith(expect.objectContaining({ spec: expect.objectContaining({ replicas: 4 }) }), false, false);
     await waitFor(() => expect(canvas.getByRole("button", { name: "Edit" })).toBeVisible());
   },
 };

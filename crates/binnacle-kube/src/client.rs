@@ -45,6 +45,11 @@ pub enum ConnectError {
     Conflict {
         message: String,
     },
+    /// The write changes fields that other field managers own; a forced apply takes them.
+    FieldConflict {
+        message: String,
+        fields: Vec<crate::actions::ForeignField>,
+    },
 }
 
 impl<E: std::error::Error + 'static> From<E> for ConnectError {

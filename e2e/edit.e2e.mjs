@@ -50,6 +50,25 @@ async function cursorAtEndOf(text) {
 /** Waits until the open editor shows the line `text`. */
 const editedLine = (text) => driver.wait(until.elementLocated(By.xpath(`//section[contains(@class, "detail")]//*[contains(@class, "cm-line") and normalize-space()="${text}"]`)), 10_000);
 
+/**
+ * Forces the apply after the dry run names `field` as owned by the kubectl that `make e2e` applies the fixtures with,
+ * and waits for the dry run with force to pass.
+ */
+async function forceOver(field) {
+  const refused = await driver.wait(until.elementLocated(By.xpath('//*[@role="alert" and contains(., "Nothing was applied.")]')), 30_000);
+  assert.match(await refused.getText(), new RegExp(`Field ${field} belongs to kubectl`));
+  await click(await refused.findElement(By.xpath('.//button[.="Force apply"]')));
+  await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Server dry run passed"]')), 30_000);
+}
+
+/** Applies from the review, and confirms the force. */
+async function applyForced(detail) {
+  await click(await detail.findElement(By.xpath('.//button[starts-with(normalize-space(), "Apply anyway")]')));
+  const dialog = await driver.wait(until.elementLocated(By.css("dialog[open]")), 10_000);
+  assert.match(await dialog.getText(), /The force takes the fields you changed/);
+  await dialog.findElement(By.xpath('.//button[.="Apply anyway"]')).click();
+}
+
 const ctrlEnter = () => driver.actions().keyDown(Key.CONTROL).sendKeys(Key.ENTER).keyUp(Key.CONTROL).perform();
 
 /** The replicas of the deployment, as the API server has them. */
@@ -60,7 +79,7 @@ const liveReplicas = () =>
     deployment,
   );
 
-test("editing the replicas of a deployment shows the diff, passes the dry run and applies", async () => {
+test("editing the replicas of a deployment shows the diff, forces over kubectl, passes the dry run and applies", async () => {
   await resetLayout();
   assert.equal(await liveReplicas(), 1);
   await driver.actions().keyDown(Key.CONTROL).sendKeys("k").keyUp(Key.CONTROL).perform();
@@ -82,16 +101,16 @@ test("editing the replicas of a deployment shows the diff, passes the dry run an
   const edited = await detail.findElement(By.css('[role="textbox"][aria-label$=", your version"]'));
   assert.match(await live.getText(), /replicas: 1/);
   assert.match(await edited.getText(), /replicas: 2/);
-  await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Server dry run passed"]')), 30_000);
+  await forceOver("spec.replicas");
   assert.equal(await liveReplicas(), 1, "the dry run stores nothing");
 
-  await click(await detail.findElement(By.xpath('.//button[starts-with(normalize-space(), "Apply")]')));
+  await applyForced(detail);
   // Applied, the YAML is read-only again and shows the stored object.
   await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//button[.="Edit"]')), 30_000);
   assert.equal(await liveReplicas(), 2);
 });
 
-test("Ctrl Enter reviews an edit of a ConfigMap, names the manager of the changed field, then applies it", async () => {
+test("Ctrl Enter reviews an edit of a ConfigMap, names the manager of the changed field, then forces it", async () => {
   const name = "e2e-edit-config";
   const config = { context, group: "", kind: "ConfigMap", namespace: "default", name };
   const liveKey = () =>
@@ -115,14 +134,11 @@ test("Ctrl Enter reviews an edit of a ConfigMap, names the manager of the change
   await driver.actions().sendKeys(...Array(6).fill(Key.BACK_SPACE), "after").perform();
   await editedLine("key: after");
   await ctrlEnter();
-  await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Server dry run passed"]')), 30_000);
   // `make e2e` creates the ConfigMap with kubectl apply, so kubectl owns the field.
-  const owned = await driver.wait(until.elementLocated(By.xpath('//span[contains(@class, "check") and contains(., "Field data.key belongs to kubectl")]')), 30_000);
-  assert.ok(await owned.isDisplayed());
+  await forceOver("data.key");
   assert.equal(await liveKey(), "before", "the dry run stores nothing");
 
-  // The diff has the focus, so a second Ctrl Enter applies.
-  await ctrlEnter();
+  await applyForced(detail);
   await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//button[.="Edit"]')), 30_000);
   await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//*[contains(@class, "cm-line") and normalize-space()="key: after"]')), 30_000);
   assert.equal(await liveKey(), "after");

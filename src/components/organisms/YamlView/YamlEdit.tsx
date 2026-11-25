@@ -23,10 +23,11 @@ export type Edit = {
   /** The OpenAPI v3 document that holds the schema of the kind. */
   schema: () => Promise<unknown>;
   /**
-   * Replaces the object with the edited one; a dry run only checks it. "conflict" means it changed since the read,
-   * "cancelled" that the user declined the confirm of a managed object.
+   * Saves the edited object with server-side apply; a dry run only checks it, and `force` takes the fields other
+   * managers own. "conflict" means it changed since the read, "fieldConflict" that it changes fields other managers
+   * own, "cancelled" that the user declined the confirm of a managed object or of a force.
    */
-  save: (object: unknown, dryRun: boolean) => Promise<void>;
+  save: (object: unknown, dryRun: boolean, force: boolean) => Promise<void>;
   /** The fields the edited object changes that another field manager owns; a failure shows nothing. */
   foreignFields?: (object: unknown) => Promise<ForeignField[]>;
   /** Reads the live object again. */
@@ -44,7 +45,7 @@ type Review = { text: string; object: unknown; live: string; edited: string; cha
 
 export type ForeignField = { field: string; manager: string };
 
-type Refusal = { kind: string; message: string };
+type Refusal = { kind: string; message: string; fields?: ForeignField[] };
 type Check = { state: "running" | "passed" } | { state: "refused"; refusal: Refusal };
 
 /** The fields of the edited object the heads name. */
@@ -76,6 +77,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
   const [check, setCheck] = useState<Check>();
   const [hint, setHint] = useState<string>();
   const [applying, setApplying] = useState(false);
+  const [force, setForce] = useState(false);
   const [foreign, setForeign] = useState<ForeignField[]>([]);
   const [discarding, setDiscarding] = useState(false);
 
@@ -144,22 +146,34 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
       const changed = changedKeys(live, (object ?? {}) as SecretObject);
       setReview({ text: draft.current, object, live: maskedSecret(live, changed), edited: maskedSecret(object, changed), changed: [...changed].sort(), count: changed.size, schema: checked });
     } else setReview({ text: draft.current, object, live: text, edited: draft.current, changed: [], count: changedLines(text, draft.current), schema: checked });
-    setCheck({ state: "running" });
-    // A dry run still answering for an earlier review must not report on this one.
-    const id = ++checks.current;
-    edit.save(object, true).then(
-      () => id === checks.current && setCheck({ state: "passed" }),
-      (refusal: Refusal) => id === checks.current && setCheck({ state: "refused", refusal }),
-    );
+    setForce(false);
+    const id = dryRun(object, false);
     edit.foreignFields?.(object).then(
       (fields) => id === checks.current && setForeign(fields),
       () => {},
     );
   };
 
+  /** Runs the server dry run of `object` and returns its id. */
+  const dryRun = (object: unknown, forced: boolean) => {
+    setCheck({ state: "running" });
+    // A dry run still answering for an earlier review must not report on this one.
+    const id = ++checks.current;
+    edit.save(object, true, forced).then(
+      () => id === checks.current && setCheck({ state: "passed" }),
+      (refusal: Refusal) => id === checks.current && setCheck({ state: "refused", refusal }),
+    );
+    return id;
+  };
+
+  const forceApply = () => {
+    setForce(true);
+    dryRun(review!.object, true);
+  };
+
   const apply = () => {
     setApplying(true);
-    edit.save(review!.object, false).then(onClose, (refusal: Refusal) => {
+    edit.save(review!.object, false, force).then(onClose, (refusal: Refusal) => {
       setApplying(false);
       if (refusal.kind !== "cancelled") setCheck({ state: "refused", refusal });
     });
@@ -173,6 +187,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
     setReview(undefined);
     setCheck(undefined);
     setForeign([]);
+    setForce(false);
   };
 
   // Captured before CodeMirror, whose default keymap inserts a blank line on Ctrl Enter. The review applies only once
@@ -247,14 +262,14 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
         <div className="checks">
           {review ? (
             <>
-              <Outcome check={check} onReload={edit.reload} />
+              <Outcome check={check} onReload={edit.reload} onForce={forceApply} />
               {foreign.map(({ field, manager }) => (
                 <span key={`${field} ${manager}`} className="check">
                   <StatusIcon status="pend" small />
                   Field <code>{field}</code> belongs to {manager}
                 </span>
               ))}
-              <span className="faint">Applies as an update, field manager binnacle</span>
+              <span className="faint">Applies with server-side apply{force && ", forced"}, field manager binnacle</span>
             </>
           ) : (
             <span className="faint" role="status">
@@ -268,8 +283,8 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
               <Button variant="ghost" onClick={backToEdit}>
                 Back to edit
               </Button>
-              <Button variant={edit.guard ? "default" : "primary"} aria-keyshortcuts="Control+Enter" disabled={check?.state !== "passed"} loading={applying} onClick={apply}>
-                {edit.guard ? "Apply anyway\u2026" : "Apply"} <Kbd>Ctrl</Kbd>
+              <Button variant={edit.guard || force ? "default" : "primary"} aria-keyshortcuts="Control+Enter" disabled={check?.state !== "passed"} loading={applying} onClick={apply}>
+                {edit.guard || force ? "Apply anyway\u2026" : "Apply"} <Kbd>Ctrl</Kbd>
                 <Kbd>Enter</Kbd>
               </Button>
             </>
@@ -302,7 +317,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
   );
 }
 
-function Outcome({ check, onReload }: { check?: Check; onReload: () => void }) {
+function Outcome({ check, onReload, onForce }: { check?: Check; onReload: () => void; onForce: () => void }) {
   if (check?.state !== "refused")
     return (
       <span className="check" role="status">
@@ -310,7 +325,22 @@ function Outcome({ check, onReload }: { check?: Check; onReload: () => void }) {
         {check?.state === "passed" ? "Server dry run passed" : "Server dry run..."}
       </span>
     );
-  const { kind, message } = check.refusal;
+  const { kind, message, fields } = check.refusal;
+  if (kind === "fieldConflict")
+    return (
+      <span className="check yaml-refused" role="alert">
+        <StatusIcon status="fail" small />
+        {fields?.map(({ field, manager }) => (
+          <span key={`${field} ${manager}`}>
+            Field <code>{field}</code> belongs to {manager}.{" "}
+          </span>
+        ))}
+        Nothing was applied.{" "}
+        <Button size="sm" onClick={onForce}>
+          Force apply
+        </Button>
+      </span>
+    );
   return kind === "conflict" ? (
     <span className="check yaml-refused" role="alert">
       <StatusIcon status="fail" small />

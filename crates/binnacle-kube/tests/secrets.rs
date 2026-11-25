@@ -134,7 +134,7 @@ async fn read_then_reveal(client: Client, requests: Requests) {
     // An edit of the masked object changes only the value the user typed.
     let mut edited = read.object.clone();
     edited["data"]["user"] = json!("cm9vdA==");
-    let stored = actions::replace(&client, &kind, &ns, "db", &edited, false)
+    let stored = actions::apply(&client, &kind, &ns, "db", &edited, true, false)
         .await
         .unwrap();
     assert_eq!(stored["data"], json!({ "password": MASK, "user": MASK }));

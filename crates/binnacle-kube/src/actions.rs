@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use k8s_openapi::api::core::v1::{Node, Pod};
 use kube::Client;
-use kube::api::{Api, DeleteParams, EvictParams, ListParams, Patch, PatchParams, PostParams};
+use kube::api::{
+    Api, DeleteParams, EvictParams, ListParams, Patch, PatchParams, PostParams, ValidationDirective,
+};
 use kube::core::{DynamicObject, Request, Resource};
 use serde_json::{Map, Value, json};
 
@@ -30,11 +32,111 @@ pub async fn delete(
     Ok(())
 }
 
+/// Saves the edited `object` as the object `name` of `kind` with server-side apply, field manager binnacle, and returns it
+/// as stored. The API server refuses it with a conflict when its `metadata.resourceVersion` is no longer the live one,
+/// with a field conflict when it changes a field another field manager owns, unless `force` takes that field, and names
+/// every unknown or duplicate field. With `dry_run`, the server runs every check and stores nothing.
+/// A Secret gets its masked values back from the live one, and returns masked.
+pub async fn apply(
+    client: &Client,
+    kind: &Kind,
+    namespace: &str,
+    name: &str,
+    object: &Value,
+    force: bool,
+    dry_run: bool,
+) -> Result<Value, ConnectError> {
+    // Without it the API server writes over whatever is live, which would overwrite a change made since the read.
+    if !object["metadata"]["resourceVersion"].is_string() {
+        return Err(ConnectError::Failed {
+            message: "metadata.resourceVersion is missing: the app saves only the version it read"
+                .into(),
+        });
+    }
+    let edited = if crate::secrets::is_secret(kind) {
+        &crate::secrets::unmasked(client, namespace, name, object.clone()).await?
+    } else {
+        object
+    };
+    let params = PatchParams {
+        dry_run,
+        force,
+        field_manager: Some("binnacle".into()),
+        field_validation: Some(ValidationDirective::Strict),
+    };
+    let stored = match api(client, kind, namespace)
+        .patch(name, &params, &Patch::Apply(edited))
+        .await
+    {
+        Err(kube::Error::Api(status)) if status.code == 409 => {
+            let fields = field_conflicts(&status);
+            return Err(if fields.is_empty() {
+                ConnectError::Conflict {
+                    message: status.message,
+                }
+            } else {
+                ConnectError::FieldConflict {
+                    message: status.message,
+                    fields,
+                }
+            });
+        }
+        stored => crate::detail::shown(serde_json::to_value(stored?)?),
+    };
+    if !keeps_removed(&stored, edited) {
+        return Ok(crate::secrets::masked(kind, stored));
+    }
+    // Apply removes a deleted field only when no other manager owns it; the replace removes the rest. A dry run stored
+    // nothing, so its replace checks against the version read.
+    let mut object = object.clone();
+    if !dry_run {
+        object["metadata"]["resourceVersion"] = stored["metadata"]["resourceVersion"].clone();
+    }
+    replace(client, kind, namespace, name, &object, dry_run).await
+}
+
+/// The fields a refused apply changes that other field managers own, from causes such as
+/// `conflict with "kubectl-client-side-apply" using v1` on `.data.key`.
+fn field_conflicts(status: &kube::core::Status) -> Vec<ForeignField> {
+    status
+        .details
+        .iter()
+        .flat_map(|details| &details.causes)
+        .filter(|cause| cause.reason == "FieldManagerConflict")
+        .map(|cause| ForeignField {
+            field: cause.field.trim_start_matches('.').into(),
+            manager: cause
+                .message
+                .split('"')
+                .nth(1)
+                .unwrap_or(&cause.message)
+                .into(),
+        })
+        .collect()
+}
+
+/// Whether `stored` holds a map key or a list item that `edited` lacks, such as a deleted field another manager owns.
+/// shortcut: compares list items by index, so a reordered list also counts; that costs only a replace.
+fn keeps_removed(stored: &Value, edited: &Value) -> bool {
+    match (stored, edited) {
+        (Value::Object(stored), Value::Object(edited)) => stored.iter().any(|(key, value)| {
+            edited
+                .get(key)
+                .is_none_or(|edited| keeps_removed(value, edited))
+        }),
+        (Value::Array(stored), Value::Array(edited)) => {
+            stored.len() > edited.len()
+                || stored.iter().zip(edited).any(|(a, b)| keeps_removed(a, b))
+        }
+        _ => false,
+    }
+}
+
 /// Replaces the object `name` of `kind` with `object`, as `kubectl edit` does, and returns it as stored. The API server
 /// refuses it with a conflict when its `metadata.resourceVersion` is no longer the live one, and names every unknown or
 /// duplicate field. With `dry_run`, the server runs every check and stores nothing.
 /// A Secret gets its masked values back from the live one, and returns masked.
-pub async fn replace(
+async fn replace(
     client: &Client,
     kind: &Kind,
     namespace: &str,
@@ -42,14 +144,6 @@ pub async fn replace(
     object: &Value,
     dry_run: bool,
 ) -> Result<Value, ConnectError> {
-    // Without it the API server replaces whatever is live, which would overwrite a change made since the read.
-    if !object["metadata"]["resourceVersion"].is_string() {
-        return Err(ConnectError::Failed {
-            message:
-                "metadata.resourceVersion is missing: the app replaces only the version it read"
-                    .into(),
-        });
-    }
     let object = if crate::secrets::is_secret(kind) {
         &crate::secrets::unmasked(client, namespace, name, object.clone()).await?
     } else {
@@ -81,7 +175,7 @@ fn item(list: Option<&Value>, is: impl Fn(&&Value) -> bool) -> Option<&Value> {
 }
 
 /// A field an edit changes that another field manager owns, so that manager may set it back.
-#[derive(Debug, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ForeignField {
     /// Its path, such as `spec.containers[web].resources.limits.memory`.
     pub field: String,
@@ -377,6 +471,34 @@ mod tests {
         assert_eq!(
             owned_by_others(&live, &pod("1Gi", json!(["-q"]))),
             [foreign("spec.args[-v]", "argocd-controller")]
+        );
+    }
+
+    #[test]
+    fn a_key_or_a_list_item_the_edit_lacks_is_kept() {
+        let edited = json!({ "metadata": { "resourceVersion": "2", "labels": { "a": "1" } },
+            "spec": { "ports": [{ "port": 80 }] } });
+        let mut stored = edited.clone();
+        stored["metadata"]["resourceVersion"] = json!("3");
+        assert!(!keeps_removed(&stored, &edited));
+        stored["metadata"]["labels"]["b"] = json!("2");
+        assert!(keeps_removed(&stored, &edited));
+        let mut stored = edited.clone();
+        stored["spec"]["ports"] = json!([{ "port": 80 }, { "port": 443 }]);
+        assert!(keeps_removed(&stored, &edited));
+    }
+
+    #[test]
+    fn a_field_conflict_names_the_field_and_its_manager() {
+        let status: kube::core::Status = serde_json::from_value(json!({
+            "code": 409, "reason": "Conflict", "message": "Apply failed with 1 conflict",
+            "details": { "causes": [{ "reason": "FieldManagerConflict",
+                "message": "conflict with \"kubectl-client-side-apply\" using v1", "field": ".data.key" }] }
+        }))
+        .unwrap();
+        assert_eq!(
+            field_conflicts(&status),
+            [foreign("data.key", "kubectl-client-side-apply")]
         );
     }
 

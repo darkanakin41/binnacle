@@ -64,6 +64,8 @@ test("editing a Secret an ExternalSecret owns warns, asks before an apply and li
   await click(line);
   await driver.actions().sendKeys(Key.END, ...Array(6).fill(Key.BACK_SPACE), "after").perform();
   await click(await detail.findElement(By.xpath('.//button[starts-with(normalize-space(), "Review changes")]')));
+  // `make e2e` applies the Secret with kubectl, which owns the annotation.
+  await click(await driver.wait(until.elementLocated(By.xpath('//*[@role="alert"]//button[.="Force apply"]')), 30_000));
   await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Server dry run passed"]')), 30_000);
 
   await click(await detail.findElement(By.xpath('.//button[starts-with(normalize-space(), "Apply anyway")]')));
