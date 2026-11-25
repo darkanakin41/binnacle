@@ -3,6 +3,7 @@ import { displayName, sameForward, type AllClusterSettings, type SavedForward } 
 import { shortcutOf } from "../../../keyboard/keys";
 import { STATUS, type Status } from "../../../theme/status";
 import { Button } from "../../atoms/Button/Button";
+import { ExternalLink } from "../../atoms/ExternalLink/ExternalLink";
 import { Kbd } from "../../atoms/Kbd/Kbd";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { ConfirmDialog } from "../../molecules/ConfirmDialog/ConfirmDialog";
@@ -84,10 +85,9 @@ export function PortForwardList({ forwards, error, settings, title, now = Date.n
       render: (forward) => (
         <span className="pfw-acts">
           {!forward.failed && (
-            // shortcut: a plain link, which the webview opens itself; #90 opens it in the system browser.
-            <a className="btn sm" href={`http://localhost:${forward.localPort}`} target="_blank" rel="noreferrer">
+            <ExternalLink className="btn sm" href={`http://localhost:${forward.localPort}`}>
               Open
-            </a>
+            </ExternalLink>
           )}
           <Button size="sm" variant="ghost" onClick={() => onStop([forward])}>
             Stop

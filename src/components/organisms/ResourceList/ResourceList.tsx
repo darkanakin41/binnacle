@@ -3,6 +3,7 @@ import { editable } from "../../../keyboard/keys";
 import { entryKey, type Counts, type Entry, type Column as ServerColumn, type Filter, type Sort } from "../../../table";
 import type { Status } from "../../../theme/status";
 import { Button } from "../../atoms/Button/Button";
+import { ExternalLink } from "../../atoms/ExternalLink/ExternalLink";
 import { Input } from "../../atoms/Input/Input";
 import { Kbd } from "../../atoms/Kbd/Kbd";
 import { FilterChips } from "../../molecules/FilterChips/FilterChips";
@@ -165,9 +166,9 @@ export function ResourceList(props: Props) {
       <h3>No {label} yet</h3>
       <p>{about.text}</p>
       <div className="rlist-empty-actions">
-        <a className="btn sm ghost" href={about.docs} target="_blank" rel="noreferrer">
+        <ExternalLink className="btn sm ghost" href={about.docs}>
           Kubernetes docs
-        </a>
+        </ExternalLink>
       </div>
     </div>
   ) : (

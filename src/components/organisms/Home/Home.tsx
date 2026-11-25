@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "../../atoms/Button/Button";
+import { ExternalLink } from "../../atoms/ExternalLink/ExternalLink";
 import { Input } from "../../atoms/Input/Input";
 import { ClusterCard, type HomeCluster, type Reach } from "../../molecules/ClusterCard/ClusterCard";
 import { PasteKubeconfig } from "../../molecules/PasteKubeconfig/PasteKubeconfig";
@@ -49,10 +50,7 @@ export function Home({ clusters, settings, favourites, reach, opening, adding, n
               Choose a kubeconfig file
             </Button>
             <Button onClick={() => setPasting(true)}>Paste a kubeconfig</Button>
-            {/* shortcut: a plain link until the app opens links in the browser; #90 adds that. */}
-            <a href={KUBECONFIG_DOCS} target="_blank" rel="noreferrer">
-              How to get one for EKS, GKE or k3s
-            </a>
+            <ExternalLink href={KUBECONFIG_DOCS}>How to get one for EKS, GKE or k3s</ExternalLink>
           </div>
         )}
       </section>

@@ -5,6 +5,10 @@ all-features = true
 ignore = [
     # proc-macro-error is unmaintained; tauri pulls it through gtk-rs 0.18 and has no newer gtk binding yet.
     { id = "RUSTSEC-2024-0370", reason = "transitive through tauri's gtk 0.18" },
+    # zbus folded these into itself and marked the standalone crates unmaintained; tauri-plugin-opener pulls zbus 5 on Linux.
+    { id = "RUSTSEC-2026-0370", reason = "zvariant, transitive through tauri-plugin-opener's zbus" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names, transitive through tauri-plugin-opener's zbus" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive, transitive through tauri-plugin-opener's zbus" },
 ]
 
 # Keep in step with the allowlist in scripts/check-licences.mjs.
