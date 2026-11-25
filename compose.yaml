@@ -41,6 +41,8 @@ services:
     # The container has no accessibility bus; without this, GTK logs an AT-SPI warning at each app start.
     environment:
       NO_AT_BRIDGE: "1"
+      # #94/#99: the WebKit Skia GPU worker segfaults in Mesa swrast under Xvfb, which renders on the CPU anyway.
+      WEBKIT_SKIA_ENABLE_CPU_RENDERING: "1"
 
   # `make release-windows`: the dev volumes, and a cache of the MSVC SDK that cargo-xwin downloads.
   windows:
