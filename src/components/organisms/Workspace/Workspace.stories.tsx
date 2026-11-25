@@ -66,6 +66,41 @@ export const PaneKeys: Story = {
   },
 };
 
+const active = (root: HTMLElement) => root.querySelector(".dv-active-group")!;
+
+/** Ctrl Alt Right, Left and Down split the active pane to that side; not while typing in a field. */
+export const SplitArrowKeys: Story = {
+  args: {
+    views: {
+      pods: {
+        title: "Pods",
+        content: (
+          <>
+            <button type="button">Pods pane</button>
+            <input aria-label="Filter" />
+          </>
+        ),
+      },
+    },
+  },
+  play: async ({ canvas, canvasElement }) => {
+    (await canvas.findByRole("button", { name: "Pods pane" })).focus();
+    const splits = async (arrow: string, count: number, beside: (before: DOMRect, after: DOMRect) => boolean) => {
+      const before = active(canvasElement);
+      await userEvent.keyboard(`{Control>}{Alt>}{${arrow}}{/Alt}{/Control}`);
+      await waitFor(() => expect(groups(canvasElement)).toHaveLength(count));
+      await expect(beside(before.getBoundingClientRect(), active(canvasElement).getBoundingClientRect())).toBe(true);
+    };
+    await splits("ArrowRight", 2, (before, after) => after.left >= before.right - 1);
+    await splits("ArrowLeft", 3, (before, after) => after.right <= before.left + 1);
+    await splits("ArrowDown", 4, (before, after) => after.top >= before.bottom - 1);
+
+    canvas.getAllByRole("textbox", { name: "Filter" })[0].focus();
+    await userEvent.keyboard("{Control>}{Alt>}{ArrowDown}{/Alt}{/Control}");
+    await expect(groups(canvasElement)).toHaveLength(4);
+  },
+};
+
 /** A tab dragged over the bottom of a pane: the overlay shows where it will land. */
 export const DropZoneOverlay: Story = {
   play: async ({ canvas, canvasElement, args }) => {

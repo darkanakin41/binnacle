@@ -156,6 +156,9 @@ export const KEYMAP: ShortcutGroup[] = [
     title: "Tabs, panes and layouts",
     shortcuts: [
       { keys: ["Ctrl", "1-9"], label: "Go to a cluster tab" },
+      { keys: ["Ctrl", "Alt", "Right"], label: "Split right" },
+      { keys: ["Ctrl", "Alt", "Left"], label: "Split left" },
+      { keys: ["Ctrl", "Alt", "Down"], label: "Split down" },
       { keys: ["Ctrl", "\\"], label: "Split right" },
       { keys: ["Ctrl", "-"], label: "Split down" },
       { keys: ["Ctrl", "Shift", "Arrows"], label: "Move between panes" },

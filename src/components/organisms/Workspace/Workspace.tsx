@@ -89,13 +89,15 @@ function Tab({ api }: IDockviewPanelHeaderProps) {
   );
 }
 
-/** Opens a copy of the active view of `group` in a new pane on its right or below it. */
-function split(api: DockviewApi, group: DockviewApi["activeGroup"], views: Record<string, View>, direction: "right" | "below") {
+/** Opens a copy of the active view of `group` in a new pane beside it, on the side of `direction`. */
+function split(api: DockviewApi, group: DockviewApi["activeGroup"], views: Record<string, View>, direction: "left" | "right" | "below") {
   const panel = group?.activePanel;
   if (!panel) return;
   const { view, title } = panel.params as ViewParams;
   openView(api, view, title ?? views[view]?.title ?? view, { referenceGroup: group, direction });
 }
+
+const SPLITS: Record<string, "left" | "right" | "below"> = { ArrowLeft: "left", ArrowRight: "right", ArrowDown: "below" };
 
 const ARROWS: Record<string, (from: DOMRect, to: DOMRect) => number | undefined> = {
   ArrowRight: (from, to) => (to.left >= from.right - 1 ? to.left - from.right : undefined),
@@ -128,8 +130,8 @@ function SplitRight({ containerApi, group }: IDockviewHeaderActionsProps) {
       type="button"
       className="ws-action"
       aria-label="Split right"
-      title="Split right (Ctrl \)"
-      aria-keyshortcuts="Control+\"
+      title="Split right (Ctrl Alt Right or Ctrl \)"
+      aria-keyshortcuts="Control+Alt+ArrowRight Control+\"
       onClick={() => split(containerApi, group, views, "right")}
     >
       <svg className="ico sm" viewBox="0 0 16 16" aria-hidden="true">
@@ -224,6 +226,8 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
       // Alt is not checked: on some layouts \ needs AltGr.
       if (!api || !e.ctrlKey || e.metaKey) return;
       if (!e.shiftKey && (e.key === "\\" || e.key === "-")) split(api, api.activeGroup, live.current.views, e.key === "-" ? "below" : "right");
+      // Ctrl Alt arrows add cursors in the YAML editor and reach the shell in the terminal.
+      else if (!e.shiftKey && e.altKey && SPLITS[e.key] && !editable(e.target)) split(api, api.activeGroup, live.current.views, SPLITS[e.key]);
       else if (e.shiftKey && e.key.toLowerCase() === "w") api.activePanel?.api.close();
       // Ctrl Shift arrows select words while typing.
       else if (e.shiftKey && ARROWS[e.key] && !editable(e.target)) movePane(api, e.key);
