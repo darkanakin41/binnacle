@@ -144,10 +144,20 @@ async fn chain_and_force_sync(client: Client) {
     let external_secrets = api(&client, &es_kind, &id);
     create(&external_secrets, external_secret("db", "db-password")).await;
     create(&external_secrets, external_secret("broken", "missing")).await;
-    let secrets = Api::<Secret>::namespaced(client.clone(), &id);
-    eventually("ESO writes the Secret", async || {
-        secrets.get_opt("db").await.unwrap().is_some()
-    })
+    // ESO writes the Secret before it reports the sync, and its first sync fails until the new store turns Ready, so the
+    // Secret can exist while the ExternalSecret still says SecretSyncedError. Its Ready condition turns True only after
+    // it writes the Secret (pkg/controllers/externalsecret, markAsDone).
+    eventually(
+        "ESO reports the sync of the db ExternalSecret",
+        async || {
+            let db = external_secrets.get("db").await.unwrap();
+            db.data["status"]["conditions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|condition| condition["type"] == "Ready" && condition["status"] == "True")
+        },
+    )
     .await;
 
     // The failing one reports why on its Ready condition.
