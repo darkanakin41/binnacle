@@ -1,5 +1,6 @@
 # The object the provenance e2e test opens: the labels and annotations Helm sets on every object of a release
-# (helm pkg/action/validate.go setMetadataVisitor), and one only its field manager names. `make e2e` creates them.
+# (helm pkg/action/validate.go setMetadataVisitor), one only kubectl wrote, and one only its field manager names, which
+# `make e2e` labels as the field manager e2e-operator after it creates them.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -17,6 +18,14 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: e2e-provenance-guess
+  namespace: default
+data:
+  key: value
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: e2e-provenance-kubectl
   namespace: default
 data:
   key: value

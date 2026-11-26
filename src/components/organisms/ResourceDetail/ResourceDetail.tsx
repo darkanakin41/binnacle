@@ -122,7 +122,7 @@ export function ResourceDetail({ start = "overview", kind, name, detail, error, 
   const own = object && summaryStatus(object);
   const summary = object && (own && !(detail.health.problem && own.status === "ok") ? own : health && health !== "ok" ? { status: health, reason: undefined } : undefined);
   const refs = object ? related(object) : [];
-  const guess = detail && guessedOwner(detail.provenance);
+  const guess = detail && guessedOwner(kind, detail.provenance);
   const created = object?.metadata.creationTimestamp;
   const meta = [object?.metadata.namespace, object?.spec?.nodeName, object?.status?.podIP, created && `created ${age(created)} ago`];
 

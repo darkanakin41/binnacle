@@ -62,9 +62,23 @@ test("Flux links to the HelmRelease its labels name; Helm and custom rules have 
 test("names the guess only when no layer is known with medium or high confidence", () => {
   const writer: Owner = { kind: "", name: "kustomize-controller", confidence: "low", source: "managedFields" };
   const helm: Owner = { kind: "Helm", name: "web", confidence: "med", source: "annotation meta.helm.sh/release-name" };
-  expect(guessedOwner({ managedBy: null, deployedBy: null, lastWrittenBy: writer })).toBe(writer);
-  expect(guessedOwner({ managedBy: null, deployedBy: helm, lastWrittenBy: writer })).toBeUndefined();
+  expect(guessedOwner("ConfigMap", { managedBy: null, deployedBy: null, lastWrittenBy: writer })).toBe(writer);
+  expect(guessedOwner("ConfigMap", { managedBy: null, deployedBy: helm, lastWrittenBy: writer })).toBeUndefined();
   const low = { ...helm, confidence: "low" as const };
-  expect(guessedOwner({ managedBy: null, deployedBy: low, lastWrittenBy: writer })).toBe(low);
-  expect(guessedOwner({ managedBy: null, deployedBy: null, lastWrittenBy: null })).toBeUndefined();
+  expect(guessedOwner("ConfigMap", { managedBy: null, deployedBy: low, lastWrittenBy: writer })).toBe(low);
+  expect(guessedOwner("ConfigMap", { managedBy: null, deployedBy: null, lastWrittenBy: null })).toBeUndefined();
+});
+
+// Rust leaves kubectl and the cluster's own field managers out of lastWrittenBy: crates/binnacle-kube/src/provenance.rs.
+test("guesses only where an unknown tool or a low-confidence rule names the owner", () => {
+  const unknown: Owner = { kind: "", name: "e2e-operator", confidence: "low", source: "managedFields" };
+  const guess = (kind: string, deployedBy: Owner | null, lastWrittenBy: Owner | null = null) => guessedOwner(kind, { managedBy: null, deployedBy, lastWrittenBy });
+  expect(guess("ConfigMap", null), "kubectl-applied").toBeUndefined();
+  expect(guess("Node", null, unknown), "Node").toBeUndefined();
+  expect(guess("Event", null, unknown), "Event").toBeUndefined();
+  expect(guess("ConfigMap", owner("Helm", "", "med"), unknown), "Helm label").toBeUndefined();
+  expect(guess("ConfigMap", owner("Argo CD", "web", "med"), unknown), "Argo CD tracking").toBeUndefined();
+  expect(guess("ConfigMap", null, unknown), "unknown manager").toBe(unknown);
+  const instance = owner("Argo CD", "web", "low");
+  expect(guess("ConfigMap", instance), "low-confidence rule").toBe(instance);
 });

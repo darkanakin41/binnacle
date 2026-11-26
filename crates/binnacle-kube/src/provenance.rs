@@ -68,7 +68,8 @@ pub struct Owner {
 pub struct Provenance {
     pub managed_by: Option<Owner>,
     pub deployed_by: Option<Owner>,
-    /// The field manager that wrote the object last, for operators no rule knows. Lists leave it out.
+    /// The field manager that wrote the object last, for operators no rule knows: kubectl, the cluster's own
+    /// components and binnacle do not count. Lists leave it out.
     pub last_written_by: Option<Owner>,
 }
 
@@ -276,7 +277,11 @@ pub fn evaluate(facts: &Facts, custom: &[Rule]) -> Provenance {
     provenance.last_written_by = facts
         .managers
         .iter()
-        .filter(|entry| entry.subresource.is_empty() && !entry.manager.is_empty())
+        .filter(|entry| {
+            entry.subresource.is_empty()
+                && !entry.manager.is_empty()
+                && !is_built_in(&entry.manager)
+        })
         .max_by(|a, b| a.time.cmp(&b.time))
         .map(|entry| Owner {
             kind: String::new(),
@@ -285,6 +290,21 @@ pub fn evaluate(facts: &Facts, custom: &[Rule]) -> Provenance {
             source: "managedFields".into(),
         });
     provenance
+}
+
+/// A field manager that is no operator: kubectl (`kubectl-client-side-apply`, `kubectl-edit`, ...), the Kubernetes
+/// components, k3s (`k3s`, `k3s-supervisor@<node>`) and binnacle itself.
+fn is_built_in(manager: &str) -> bool {
+    manager.starts_with("kubectl")
+        || manager.starts_with("k3s")
+        || [
+            "kubelet",
+            "kube-controller-manager",
+            "kube-scheduler",
+            "kube-apiserver",
+            "binnacle",
+        ]
+        .contains(&manager)
 }
 
 #[cfg(test)]
@@ -486,6 +506,29 @@ mod tests {
             owner("", "kustomize-controller", Confidence::Low, "managedFields")
         );
         assert_eq!(provenance.kind(), "");
+    }
+
+    #[test]
+    fn leaves_out_kubectl_the_cluster_and_binnacle_as_last_writers() {
+        let written = |manager: &str| {
+            of(json!({ "managedFields": [{ "manager": manager, "operation": "Update", "time": "2026-01-01T00:00:00Z" }] }), &[])
+                .last_written_by
+        };
+        for manager in [
+            "kubectl-client-side-apply",
+            "kubectl-edit",
+            "kubelet",
+            "kube-controller-manager",
+            "k3s",
+            "k3s-supervisor@node-0",
+            "binnacle",
+        ] {
+            assert_eq!(written(manager), None, "{manager}");
+        }
+        assert_eq!(
+            written("e2e-operator"),
+            owner("", "e2e-operator", Confidence::Low, "managedFields")
+        );
     }
 
     #[test]

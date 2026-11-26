@@ -35,8 +35,12 @@ export function provenanceRows({ managedBy, deployedBy, lastWrittenBy }: Provena
   return rows;
 }
 
-/** The owner a low-confidence guess names when no layer is known with medium or high confidence; undefined otherwise. */
-export function guessedOwner({ managedBy, deployedBy, lastWrittenBy }: Provenance): Owner | undefined {
+/**
+ * The owner a low-confidence guess names when no layer is known with medium or high confidence; undefined otherwise,
+ * and for a Node or an Event, which the cluster writes itself.
+ */
+export function guessedOwner(kind: string, { managedBy, deployedBy, lastWrittenBy }: Provenance): Owner | undefined {
+  if (kind === "Node" || kind === "Event") return undefined;
   if ([managedBy, deployedBy].some((owner) => owner && owner.confidence !== "low")) return undefined;
   return managedBy ?? deployedBy ?? lastWrittenBy ?? undefined;
 }

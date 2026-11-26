@@ -94,6 +94,7 @@ e2e: dev-image cluster eso cert-manager argo-cd promql ## Run the end-to-end tes
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/forward.yaml
 	docker exec k3d-$(CLUSTER)-server-0 kubectl rollout status deploy/e2e-forward --timeout=180s
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/provenance.yaml
+	docker exec k3d-$(CLUSTER)-server-0 kubectl label --overwrite --field-manager=e2e-operator configmap e2e-provenance-guess e2e.binnacle.dev/written-by=e2e-operator
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/secret.yaml
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/external-secrets.yaml
 	docker exec -i k3d-$(CLUSTER)-server-0 kubectl apply -f - < e2e/fixtures/managed-secret.yaml
