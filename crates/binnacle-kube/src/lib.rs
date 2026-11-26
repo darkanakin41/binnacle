@@ -28,6 +28,7 @@ pub mod traefik;
 mod watch;
 
 pub use client::{ConnectError, ConnectionOverride, Impersonation, client, client_as};
+pub use kube::Client;
 pub use kube::config::{Kubeconfig, KubeconfigError};
 pub use watch::{Kind, Outage, Subscription, Update, WatchCounts, WatchManager, WatchSettings};
 

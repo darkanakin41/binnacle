@@ -110,10 +110,12 @@ type Discovered = (Instant, Arc<Vec<Kind>>);
 struct Inner {
     kubeconfig: Mutex<Kubeconfig>,
     overrides: Mutex<HashMap<String, ConnectionOverride>>,
-    /// Never saved: it lasts until the user changes it or the app stops.
-    impersonations: Mutex<HashMap<String, Impersonation>>,
+    /// Who each context impersonates, and its identity epoch: how many times its identity changed. Never saved: it
+    /// lasts until the user changes it or the app stops.
+    impersonations: Mutex<HashMap<String, (u64, Option<Impersonation>)>>,
     settings: WatchSettings,
-    clients: Mutex<HashMap<String, Client>>,
+    /// Each with the identity epoch it acts in.
+    clients: Mutex<HashMap<String, (u64, Client)>>,
     kinds: Mutex<HashMap<String, Discovered>>,
     watches: Mutex<HashMap<Key, Watch>>,
     /// Wakes the failed watches of a context before their delay is up.
@@ -180,19 +182,41 @@ impl WatchManager {
 
     /// The client of `context`, built on first use. A failed connection is not kept, so the next call tries again.
     pub async fn client(&self, context: &str) -> Result<Client, ConnectError> {
+        Ok(self.epoch_client(context).await?.1)
+    }
+
+    /// The client of `context` with the identity epoch it acts in, to tell an answer of the identity the user left.
+    pub async fn epoch_client(&self, context: &str) -> Result<(u64, Client), ConnectError> {
         if let Some(client) = self.inner.clients.lock().unwrap().get(context) {
             return Ok(client.clone());
         }
         let overrides = self.overrides(context);
-        let impersonation = self.impersonation(context);
+        let (epoch, impersonation) = self
+            .inner
+            .impersonations
+            .lock()
+            .unwrap()
+            .get(context)
+            .cloned()
+            .unwrap_or_default();
         let kubeconfig = self.inner.kubeconfig.lock().unwrap().clone();
         let client = client_as(&kubeconfig, context, &overrides, impersonation.as_ref()).await?;
         let mut clients = self.inner.clients.lock().unwrap();
         // A client built while the identity changed acts as the old one, so only the current identity's is kept.
-        if self.impersonation(context) == impersonation {
-            clients.insert(context.into(), client.clone());
+        if self.identity_epoch(context) == epoch {
+            clients.insert(context.into(), (epoch, client.clone()));
         }
-        Ok(client)
+        Ok((epoch, client))
+    }
+
+    /// How many times the identity of `context` changed.
+    pub fn identity_epoch(&self, context: &str) -> u64 {
+        self.inner
+            .impersonations
+            .lock()
+            .unwrap()
+            .get(context)
+            .map_or(0, |(epoch, _)| *epoch)
     }
 
     /// Who `context` impersonates now, if anyone.
@@ -202,7 +226,7 @@ impl WatchManager {
             .lock()
             .unwrap()
             .get(context)
-            .cloned()
+            .and_then(|(_, impersonation)| impersonation.clone())
     }
 
     /// Has every request of `context` act as `impersonation`, or as the kubeconfig user for None, and stops its watches
@@ -220,20 +244,23 @@ impl WatchManager {
             review(&client).await?;
         }
         {
-            let mut all = self.inner.impersonations.lock().unwrap();
-            match impersonation {
-                Some(wanted) => all.insert(context.into(), wanted),
-                None => all.remove(context),
-            };
-        }
-        self.inner.clients.lock().unwrap().remove(context);
-        self.inner.watches.lock().unwrap().retain(|key, watch| {
-            let kept = key.context != context;
-            if !kept {
-                watch.task.abort();
+            // `join` compares a client's epoch under this lock, so no watch opens as the old identity after it.
+            let mut watches = self.inner.watches.lock().unwrap();
+            {
+                let mut all = self.inner.impersonations.lock().unwrap();
+                let (epoch, current) = all.entry(context.into()).or_default();
+                *epoch += 1;
+                *current = impersonation;
             }
-            kept
-        });
+            self.inner.clients.lock().unwrap().remove(context);
+            watches.retain(|key, watch| {
+                let kept = key.context != context;
+                if !kept {
+                    watch.task.abort();
+                }
+                kept
+            });
+        }
         self.identity(context).await
     }
 
@@ -326,7 +353,24 @@ impl WatchManager {
         resource: &ApiResource,
         namespace: Option<&str>,
     ) -> Result<Subscription, ConnectError> {
-        let client = self.client(context).await?;
+        loop {
+            let (epoch, client) = self.epoch_client(context).await?;
+            if let Some(subscription) = self.join(context, resource, namespace, epoch, client) {
+                return Ok(subscription);
+            }
+        }
+    }
+
+    /// Joins the watch as `subscribe` does, unless the identity of `context` changed since `epoch`, the one `client`
+    /// acts in.
+    fn join(
+        &self,
+        context: &str,
+        resource: &ApiResource,
+        namespace: Option<&str>,
+        epoch: u64,
+        client: Client,
+    ) -> Option<Subscription> {
         let key = Key {
             context: context.into(),
             resource: resource.clone(),
@@ -335,6 +379,10 @@ impl WatchManager {
         let (sender, updates) = mpsc::unbounded_channel();
         let retry = self.retry_signal(context);
         let mut watches = self.inner.watches.lock().unwrap();
+        // Under the lock `impersonate` takes to stop the watches of the old identity.
+        if self.identity_epoch(context) != epoch {
+            return None;
+        }
         let watch = watches.entry(key.clone()).or_insert_with(|| {
             let events = resource.group.is_empty() && resource.kind == "Event";
             let cells: Option<fn(&mut Value)> = if crate::certmanager::is_certificate(resource) {
@@ -388,7 +436,7 @@ impl WatchManager {
         }
         rows.subscribers.push(sender);
         drop(rows);
-        Ok(Subscription {
+        Some(Subscription {
             updates,
             manager: self.inner.clone(),
             key,
@@ -775,6 +823,34 @@ users:
         );
 
         assert!(manager.client("lab").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn opens_no_watch_with_a_client_of_the_identity_the_user_left() {
+        let kubeconfig = Kubeconfig::from_yaml(
+            r#"
+clusters: [{ name: lab, cluster: { server: "https://127.0.0.1:1" } }]
+contexts: [{ name: lab, context: { cluster: lab, user: admin } }]
+users: [{ name: admin, user: { token: secret } }]
+"#,
+        )
+        .unwrap();
+        let manager = WatchManager::new(kubeconfig, HashMap::new(), WatchSettings::default());
+        let pods = ApiResource::erase::<k8s_openapi::api::core::v1::Pod>(&());
+        let (old_epoch, old_client) = manager.epoch_client("lab").await.unwrap();
+
+        manager.impersonate("lab", None).await.unwrap();
+
+        assert!(
+            manager
+                .join("lab", &pods, None, old_epoch, old_client)
+                .is_none()
+        );
+        assert_eq!(manager.open_watches(), 0);
+        let (epoch, client) = manager.epoch_client("lab").await.unwrap();
+        assert_eq!(epoch, old_epoch + 1);
+        assert!(manager.join("lab", &pods, None, epoch, client).is_some());
+        assert_eq!(manager.open_watches(), 1);
     }
 
     #[tokio::test]

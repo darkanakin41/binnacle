@@ -3,16 +3,45 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use binnacle_kube::access::Rules;
-use binnacle_kube::{ConnectError, WatchManager};
+use binnacle_kube::{Client, ConnectError, WatchManager};
 use serde_json::{Value, json};
 use tauri::State;
 
+/// Answers by (context, question), each with the identity epoch of the context it was asked in.
+type Cache<V> = Mutex<HashMap<(String, String), (u64, V)>>;
+
 #[derive(Default)]
 pub struct Reviews {
-    /// By (context, namespace).
-    rules: Mutex<HashMap<(String, String), Rules>>,
-    /// By (context, the check as `can_i` names it), with the namespace in the check.
-    verdicts: Mutex<HashMap<(String, String), Value>>,
+    /// The question is the namespace.
+    rules: Cache<Rules>,
+    /// The question is the check as `can_i` names it, with the namespace in the check.
+    verdicts: Cache<Value>,
+}
+
+/// The answer to `key` from `cache`, else from `ask` and kept. An answer asked as an identity the user left since is
+/// neither kept nor returned: `ask` runs again as the identity of the context now.
+async fn cached<V: Clone, F: Future<Output = Result<V, ConnectError>>>(
+    cache: &Cache<V>,
+    watches: &WatchManager,
+    key: (String, String),
+    ask: impl Fn(Client) -> F,
+) -> Result<V, ConnectError> {
+    let context = key.0.clone();
+    loop {
+        if let Some((epoch, answer)) = cache.lock().unwrap().get(&key)
+            && *epoch == watches.identity_epoch(&context)
+        {
+            return Ok(answer.clone());
+        }
+        let (epoch, client) = watches.epoch_client(&context).await?;
+        let answer = ask(client).await?;
+        // Compared and kept under one lock, so no answer of the old identity is kept once the epoch moved on.
+        let mut cache = cache.lock().unwrap();
+        if watches.identity_epoch(&context) == epoch {
+            cache.insert(key, (epoch, answer.clone()));
+            return Ok(answer);
+        }
+    }
 }
 
 impl Reviews {
@@ -24,12 +53,10 @@ impl Reviews {
         namespace: &str,
     ) -> Result<Rules, ConnectError> {
         let key = (context.to_string(), namespace.to_string());
-        if let Some(rules) = self.rules.lock().unwrap().get(&key) {
-            return Ok(rules.clone());
-        }
-        let rules = Rules::review(&watches.client(context).await?, namespace).await?;
-        self.rules.lock().unwrap().insert(key, rules.clone());
-        Ok(rules)
+        cached(&self.rules, watches, key, |client| async move {
+            Rules::review(&client, namespace).await
+        })
+        .await
     }
 
     /// Drops the reviews of `context`, so a role granted or revoked since shows after a reconnect.
@@ -68,20 +95,15 @@ pub async fn can_i(
         context.clone(),
         format!("{verb} {group}/{plural}/{subresource} {namespace}/{name}"),
     );
-    if let Some(verdict) = reviews.verdicts.lock().unwrap().get(&key) {
-        return Ok(verdict.clone());
-    }
-    let client = watches.client(&context).await?;
-    let verdict =
-        binnacle_kube::access::can_i(&client, &verb, &served, &subresource, &namespace, &name)
-            .await?;
-    let verdict = json!({ "allowed": verdict.allowed, "reason": verdict.reason, "plural": plural });
-    reviews
-        .verdicts
-        .lock()
-        .unwrap()
-        .insert(key, verdict.clone());
-    Ok(verdict)
+    let (verb, served, subresource, namespace, name) =
+        (&verb, &served, &subresource, &namespace, &name);
+    cached(&reviews.verdicts, &watches, key, |client| async move {
+        let verdict =
+            binnacle_kube::access::can_i(&client, verb, served, subresource, namespace, name)
+                .await?;
+        Ok(json!({ "allowed": verdict.allowed, "reason": verdict.reason, "plural": plural }))
+    })
+    .await
 }
 
 /// What the user can do in `namespace` of a context, a line per common task, from the cached SelfSubjectRulesReview.
@@ -106,15 +128,50 @@ mod tests {
     fn forgets_the_verdicts_of_one_context_only() {
         let reviews = Reviews::default();
         for context in ["a", "b"] {
-            reviews
-                .verdicts
-                .lock()
-                .unwrap()
-                .insert((context.into(), "delete /pods default/x".into()), json!({}));
+            reviews.verdicts.lock().unwrap().insert(
+                (context.into(), "delete /pods default/x".into()),
+                (0, json!({})),
+            );
         }
         reviews.forget("a");
         let verdicts = reviews.verdicts.lock().unwrap();
         assert_eq!(verdicts.len(), 1);
         assert!(verdicts.contains_key(&("b".into(), "delete /pods default/x".into())));
+    }
+
+    #[test]
+    fn drops_a_verdict_answered_as_the_identity_the_user_left() {
+        let kubeconfig = binnacle_kube::Kubeconfig::from_yaml(
+            "clusters: [{name: lab, cluster: {server: 'https://127.0.0.1:1'}}]\n\
+             users: [{name: admin, user: {token: secret}}]\n\
+             contexts: [{name: lab, context: {cluster: lab, user: admin}}]\n",
+        )
+        .unwrap();
+        let watches = WatchManager::new(kubeconfig, HashMap::new(), Default::default());
+        let reviews = Reviews::default();
+        let key = ("lab".to_string(), "get /pods default/x".to_string());
+        let asked = Mutex::new(0);
+
+        let verdict = tauri::async_runtime::block_on(cached(
+            &reviews.verdicts,
+            &watches,
+            key.clone(),
+            |_| async {
+                *asked.lock().unwrap() += 1;
+                if *asked.lock().unwrap() == 1 {
+                    // The user changes the identity while the first review is on its way.
+                    watches.impersonate("lab", None).await?;
+                    return Ok(json!("old identity"));
+                }
+                Ok(json!("new identity"))
+            },
+        ))
+        .unwrap();
+
+        assert_eq!(verdict, json!("new identity"));
+        assert_eq!(
+            reviews.verdicts.lock().unwrap()[&key],
+            (1, json!("new identity"))
+        );
     }
 }
