@@ -31,6 +31,8 @@ The other cluster settings (display name, colour, environment, group, defaults) 
 
 The Helm view runs the `helm` binary found on the `PATH`, or the one set in Settings > Clusters > Helm. The app passes it the kubeconfig files above in `KUBECONFIG`, the context, and the overrides of the context.
 
+Helm > Repositories lists the chart repositories that the Argo CD Applications and the Flux HelmRepositories and HelmReleases of the cluster deploy from, and the ones added by hand, which go in `helmrepositories.json` for all clusters. The app reads `index.yaml`, the OCI registry API and the chart archives itself; the `helm repo` list of the host is not used. Repository credentials go in the OS keychain, and the app sends them only to their repository, over HTTPS or to this computer.
+
 ## Licence
 
 Apache-2.0, see [LICENSE](LICENSE). `make licences` fails on a dependency whose licence is not in the allowlist in `deny.toml` (Rust) and `scripts/check-licences.mjs` (npm).
