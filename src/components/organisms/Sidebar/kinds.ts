@@ -13,6 +13,8 @@ export const OVERVIEW: ServedKind = { group: "", kind: "Overview", plural: "over
 
 /** Not a kind either: the Helm releases, which the helm binary lists. */
 export const HELM_RELEASES: ServedKind = { group: "", kind: "HelmRelease", plural: "helmreleases", locked: false };
+/** Nor the chart repositories, which the app reads from the objects that deploy charts and over HTTP. */
+export const HELM_REPOSITORIES: ServedKind = { group: "", kind: "HelmRepository", plural: "helmrepositories", locked: false };
 
 export const kindId = ({ group, kind }: { group: string; kind: string }) => `${group}/${kind}`;
 
@@ -69,7 +71,7 @@ export const GROUPS: { id: string; title: string; kinds: string[] }[] = [
       "rbac.authorization.k8s.io/ClusterRoleBinding",
     ],
   },
-  { id: "helm", title: "Helm", kinds: ["/HelmRelease"] },
+  { id: "helm", title: "Helm", kinds: ["/HelmRelease", "/HelmRepository"] },
   { id: "argo", title: "Argo CD", kinds: ["argoproj.io/Application", "argoproj.io/ApplicationSet", "argoproj.io/AppProject"] },
 ];
 
@@ -82,6 +84,7 @@ const SHORT: Record<string, string> = {
   "/PersistentVolumeClaim": "PVCs",
   "/PersistentVolume": "PVs",
   "/HelmRelease": "Releases",
+  "/HelmRepository": "Repositories",
 };
 
 /** The plural in the case of the kind: NetworkPolicy and networkpolicies give NetworkPolicies. */

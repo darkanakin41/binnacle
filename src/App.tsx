@@ -27,6 +27,7 @@ import { PodShell, shellView, viewShell, type ShellTarget } from "./PodShell";
 import { FORWARDS_VIEW, PortForwards, type SavedForwards } from "./PortForwards";
 import { Overview } from "./OverviewView";
 import { HELM_VIEW, HelmView } from "./HelmView";
+import { HELM_REPOSITORIES_VIEW, HelmRepositoriesView } from "./HelmRepositoriesView";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
@@ -361,6 +362,8 @@ export default function App() {
                         />,
                       );
                     if (view === HELM_VIEW) return asIdentity(connected, <HelmView key={connected} context={connected} settings={clusterSettings?.[connected]} />);
+                    if (view === HELM_REPOSITORIES_VIEW)
+                      return asIdentity(connected, <HelmRepositoriesView key={connected} context={connected} settings={clusterSettings?.[connected]} />);
                     return (
                       view.startsWith("kind:") &&
                       asIdentity(

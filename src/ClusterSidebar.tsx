@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { Sidebar } from "./components/organisms/Sidebar/Sidebar";
-import { groupKinds, HELM_RELEASES, OVERVIEW, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
+import { groupKinds, HELM_RELEASES, HELM_REPOSITORIES, OVERVIEW, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
 import type { ConnectError } from "./App";
 import { DEFAULT_OPEN, DEFAULT_PINNED, type ClusterSettings } from "./clusters";
 import type { Problems } from "./theme/status";
@@ -55,7 +55,7 @@ export function ClusterSidebar({
   const [counted, setCounted] = useState<Counted>();
 
   useEffect(() => {
-    invoke<ServedKind[]>("sidebar_kinds", { context, namespace }).then((served) => setKinds([OVERVIEW, HELM_RELEASES, ...served]), (error: ConnectError) => setError(error.message));
+    invoke<ServedKind[]>("sidebar_kinds", { context, namespace }).then((served) => setKinds([OVERVIEW, HELM_RELEASES, HELM_REPOSITORIES, ...served]), (error: ConnectError) => setError(error.message));
   }, [context, namespace]);
   useEffect(() => localStorage.setItem(key, JSON.stringify(layout)), [key, layout]);
   // The snapshot's badges first, then counted again every minute while the sidebar shows the cluster. A failed count
