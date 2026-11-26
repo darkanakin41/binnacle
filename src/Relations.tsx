@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { ConnectError } from "./App";
 import type { Resource } from "./Palette";
 import { Section } from "./components/organisms/ResourceDetail/Section";
@@ -13,22 +13,14 @@ const ON_PATH = new Set(["apps/Deployment", "apps/ReplicaSet", "/Pod", "/Service
 
 export const onPath = (group: string, kind: string) => ON_PATH.has(`${group}/${kind}`);
 
-type Props = {
-  resource: Resource;
-  onOpen: (resource: Resource) => void;
-  /** The Argo CD Application that deployed the object, which heads the path. */
-  app?: ArgoApplication | null;
-  /** Shows the Relations tab, from the chain in the Overview; absent, this is that tab. */
-  onGraph?: () => void;
-};
-
-/** The objects a request goes through with this one, owners first, each opening its detail: in the Overview, or as the Relations tab. */
-export function Relations({ resource, onOpen, app, onGraph }: Props) {
-  const { context, group, kind, namespace, name } = resource;
+/** The path of an object, read once asked: shared by its Overview chain and its Relations tab, so one detail lists once. */
+export function useRelations({ context, group, kind, namespace, name }: Resource) {
+  const [asked, setAsked] = useState(false);
   const [path, setPath] = useState<Node[][]>();
   const [error, setError] = useState<string>();
 
   useEffect(() => {
+    if (!asked) return;
     let current = true;
     invoke<Node[][]>("resource_relations", { context, group, kind, namespace, name }).then(
       (read) => current && setPath(read),
@@ -37,7 +29,38 @@ export function Relations({ resource, onOpen, app, onGraph }: Props) {
     return () => {
       current = false;
     };
-  }, [context, group, kind, namespace, name]);
+  }, [asked, context, group, kind, namespace, name]);
+
+  return { asked, path, error, ask: () => setAsked(true) };
+}
+
+type Props = {
+  resource: Resource;
+  relations: ReturnType<typeof useRelations>;
+  onOpen: (resource: Resource) => void;
+  /** The Argo CD Application that deployed the object, which heads the path. */
+  app?: ArgoApplication | null;
+  /** Shows the Relations tab, from the chain in the Overview; absent, this is that tab. */
+  onGraph?: () => void;
+};
+
+/**
+ * The objects a request goes through with this one, owners first, each opening its detail: in the Overview, read once
+ * the chain scrolls into view or on a click, or as the Relations tab, read when it opens.
+ */
+export function Relations({ resource, relations, onOpen, app, onGraph }: Props) {
+  const { context, kind, namespace, name } = resource;
+  const { asked, path, error, ask } = relations;
+  const placeholder = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    if (!onGraph) ask();
+    const element = placeholder.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && ask());
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [asked]);
 
   const steps = path && (app ? [[{ group: "argoproj.io", kind: "Application", name: app.name, namespace: app.namespace }], ...path] : path);
   const section = (
@@ -54,6 +77,12 @@ export function Relations({ resource, onOpen, app, onGraph }: Props) {
       {error ? (
         <p className="detail-error" role="alert">
           {error}
+        </p>
+      ) : !asked ? (
+        <p ref={placeholder} className="faint">
+          <button type="button" className="more" onClick={ask}>
+            Show relations
+          </button>
         </p>
       ) : !steps ? (
         <p className="faint">Reading the objects of {namespace}...</p>

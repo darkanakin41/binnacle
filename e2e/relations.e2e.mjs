@@ -73,6 +73,9 @@ test("the Overview of a Service shows its relations up to the Certificate, and G
 
   const detail = `//section[@aria-label="Service ${NAME}"]`;
   const relations = `${detail}//section[@aria-label="Relations"]`;
+  // The chain reads its objects once it scrolls into view.
+  const section = await driver.wait(until.elementLocated(By.xpath(relations)), 30_000);
+  await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", section);
   await driver.wait(until.elementLocated(By.xpath(`${relations}//button[.="Certificate e2e-cert"]`)), 30_000);
   await click(await driver.findElement(By.xpath(`${relations}//button[.="Graph"]`)));
   await driver.wait(until.elementLocated(By.xpath(`${detail}//*[@role="tab" and .="Relations" and @aria-selected="true"]`)), 10_000);

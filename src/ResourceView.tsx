@@ -19,7 +19,7 @@ import { apiGroup, type KubeObject } from "./components/organisms/ResourceDetail
 import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
 import { ResourceMetrics } from "./ResourceMetrics";
-import { onPath, Relations } from "./Relations";
+import { onPath, Relations, useRelations } from "./Relations";
 import { ArgoDiff, ArgoHistory } from "./ArgoCd";
 import type { ShellTarget } from "./PodShell";
 import type { Edit } from "./components/organisms/YamlView/YamlView";
@@ -88,6 +88,7 @@ const either = (a: Denial | null | undefined, b: Denial | null | undefined) => (
 export function ResourceView({ resource, start, settings, onOpen, onLogs, onShell, onForwarded, onSettings }: Props) {
   const { context, group, kind, namespace, name } = resource;
   const [detail, setDetail] = useState<Detail>();
+  const relations = useRelations(resource);
   const [error, setError] = useState<string>();
   const [running, setRunning] = useState<{ action: ObjectAction; replicas: number; busy?: boolean; error?: string }>();
   const [done, setDone] = useState<{ action: ObjectAction; replicas: number }>();
@@ -318,7 +319,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
             <ResourceMetrics context={context} object={object} settings={settings} onSettings={onSettings} />
           )
         }
-        relations={onPath(group, kind) ? (onGraph) => <Relations resource={resource} onOpen={onOpen} app={detail?.argoApplication} onGraph={onGraph} /> : undefined}
+        relations={onPath(group, kind) ? (onGraph) => <Relations resource={resource} relations={relations} onOpen={onOpen} app={detail?.argoApplication} onGraph={onGraph} /> : undefined}
         argoCd={
           group === "argoproj.io" && kind === "Application" && settings?.argocd?.url
             ? { diff: <ArgoDiff resource={resource} />, history: <ArgoHistory resource={resource} settings={settings} /> }
