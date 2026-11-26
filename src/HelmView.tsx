@@ -7,12 +7,37 @@ import { TAGS } from "./components/atoms/EnvTag/EnvTag";
 import { Input } from "./components/atoms/Input/Input";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
 import { HelmReleases, type Release, type Revision } from "./components/organisms/HelmReleases/HelmReleases";
+import type { ChartVersion, Repository } from "./components/organisms/HelmRepositories/HelmRepositories";
 import { confirmation } from "./safety";
 
 /** The sidebar entry of the Helm releases, a view rather than a kind. */
 export const HELM_VIEW = "kind:/HelmRelease";
 
-type Running = { busy?: boolean; error?: string } & ({ action: "rollback"; revision: number } | { action: "upgrade"; chart: string; version: string; values: string });
+/** A repository that holds the chart of the release, with its versions newest first. */
+type Source = { url: string; name: string; versions: string[] };
+
+type Running = { busy?: boolean; error?: string } & (
+  | { action: "rollback"; revision: number }
+  // `sources` is undefined while the repositories are read; with none, the chart is typed as before.
+  | { action: "upgrade"; chart: string; version: string; values: string; sources?: Source[]; source?: string }
+);
+
+/** The chart name in helm's `<chart>-<version>`: up to the first dash before a digit. */
+export const chartName = (chart: string) => chart.match(/^(.*?)-v?\d/)?.[1] ?? chart;
+
+/** The repositories of the cluster, or added by hand, that hold `chart`, each with its versions. */
+async function sourcesOf(context: string, chart: string): Promise<Source[]> {
+  const repositories = await invoke<Repository[]>("helm_repositories", { context }).catch(() => []);
+  const candidates = repositories.filter((repository) => !repository.url.startsWith("oci://") || repository.users.some((user) => user.chart === chart));
+  const found = await Promise.allSettled(
+    candidates.map(async (repository) => ({
+      url: repository.url,
+      name: repository.name,
+      versions: (await invoke<ChartVersion[]>("helm_chart_versions", { url: repository.url, chart })).map((one) => one.version),
+    })),
+  );
+  return found.flatMap((one) => (one.status === "fulfilled" && one.value.versions.length > 0 ? [one.value] : []));
+}
 
 /** The Helm releases of a connected cluster through its helm binary, read when the view opens and on Refresh. */
 export function HelmView({ context, settings }: { context: string; settings?: ClusterSettings }) {
@@ -73,15 +98,33 @@ export function HelmView({ context, settings }: { context: string; settings?: Cl
     setDone(undefined);
   };
 
+  const upgrade = () => {
+    if (!release) return;
+    setRunning({ action: "upgrade", chart: "", version: "", values: values ?? "" });
+    sourcesOf(context, chartName(release.chart)).then((sources) =>
+      // Only into the dialog still open for this upgrade, keeping what the user typed meanwhile.
+      setRunning((now) => (now?.action === "upgrade" && now.sources === undefined ? { ...now, sources, source: sources[0]?.url, version: sources[0]?.versions[0] ?? now.version } : now)),
+    );
+  };
+
   const confirm = () => {
     if (!running || !release) return;
     const target = { context, namespace: release.namespace, name: release.name };
-    if (running.action === "upgrade" && !running.chart.trim()) return setRunning({ ...running, error: "Enter the chart to upgrade to." });
+    const source = running.action === "upgrade" ? running.sources?.find((one) => one.url === running.source) : undefined;
+    if (running.action === "upgrade" && !source && !running.chart.trim()) return setRunning({ ...running, error: "Enter the chart to upgrade to." });
     setRunning({ ...running, busy: true, error: undefined });
     const call =
       running.action === "rollback"
         ? invoke<void>("helm_rollback", { ...target, revision: running.revision })
-        : invoke<void>("helm_upgrade", { ...target, chart: running.chart, version: running.version, values: running.values });
+        : source
+          ? invoke<void>("helm_upgrade_from_repository", {
+              ...target,
+              url: source.url,
+              chart: chartName(release.chart),
+              version: running.version || source.versions[0],
+              values: running.values,
+            })
+          : invoke<void>("helm_upgrade", { ...target, chart: running.chart, version: running.version, values: running.values });
     call.then(
       () => {
         setRunning(undefined);
@@ -105,7 +148,7 @@ export function HelmView({ context, settings }: { context: string; settings?: Cl
         history={history}
         detailError={detailError}
         done={done}
-        onUpgrade={check.allowed ? () => setRunning({ action: "upgrade", chart: "", version: "", values: values ?? "" }) : undefined}
+        onUpgrade={check.allowed ? upgrade : undefined}
         onRollback={check.allowed ? (revision) => setRunning({ action: "rollback", revision }) : undefined}
         denied={denied}
       />
@@ -129,8 +172,54 @@ export function HelmView({ context, settings }: { context: string; settings?: Cl
         >
           {running.action === "rollback" ? (
             `Helm applies the manifests and values of revision ${running.revision} again, as a new revision. Changes made since are undone.`
+          ) : running.sources === undefined ? (
+            <>
+              <p className="faint">Looking for {chartName(release.chart)} in the chart repositories...</p>
+              It is {release.chart} now.
+            </>
+          ) : running.sources.length > 0 ? (
+            <>
+              <label>
+                Repository{" "}
+                <select
+                  className="input"
+                  value={running.source}
+                  onChange={(e) => {
+                    const source = running.sources?.find((one) => one.url === e.target.value);
+                    setRunning({ ...running, source: e.target.value, version: source?.versions[0] ?? "" });
+                  }}
+                >
+                  {running.sources.map((one) => (
+                    <option key={one.url} value={one.url}>
+                      {one.name} ({one.url})
+                    </option>
+                  ))}
+                </select>
+              </label>{" "}
+              <label>
+                Version{" "}
+                <select className="input" value={running.version} onChange={(e) => setRunning({ ...running, version: e.target.value })}>
+                  {running.sources
+                    .find((one) => one.url === running.source)
+                    ?.versions.map((version) => (
+                      <option key={version} value={version}>
+                        {version}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <br />
+              <label>
+                Values, which replace the current ones
+                <br />
+                <textarea className="input mono" rows={8} spellCheck={false} value={running.values} onChange={(e) => setRunning({ ...running, values: e.target.value })} />
+              </label>
+              <br />
+              It is {release.chart} now. Helm applies {chartName(release.chart)} {running.version} with these values as a new revision.
+            </>
           ) : (
             <>
+              <p className="faint">No chart repository of the cluster holds {chartName(release.chart)}: name the chart.</p>
               <label>
                 Chart{" "}
                 <Input
