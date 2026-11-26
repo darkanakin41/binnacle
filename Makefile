@@ -188,9 +188,15 @@ dev-image:
 # pressure and no pod schedules. Absolute floors keep a test cluster usable while a few GiB stay free.
 K3D_EVICTION := --k3s-arg '--kubelet-arg=eviction-hard=imagefs.available<2Gi,nodefs.available<2Gi@server:*'
 # k3d waits forever by default for a k3s server that never gets ready: fail after a bounded wait and show why.
-cluster: ## Create the local k3d cluster if it does not exist
-	k3d cluster list $(CLUSTER) >/dev/null 2>&1 || k3d cluster create $(CLUSTER) --timeout 5m --no-rollback --kubeconfig-update-default=false --kubeconfig-switch-context=false $(K3D_EVICTION) \
-		|| { docker logs --tail 200 k3d-$(CLUSTER)-server-0; k3d cluster delete $(CLUSTER); exit 1; }
+# k3s can also stop at startup (an RBAC bootstrap race) while its container stays Up, so a cluster is kept only once
+# its API server answers; one that does not is created again, at most twice.
+cluster: ## Create the local k3d cluster if it does not exist, or again if its API server does not answer
+	answers() { for attempt in $$(seq 60); do docker exec k3d-$(CLUSTER)-server-0 kubectl get --raw /readyz --request-timeout=5s >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }; \
+	k3d cluster list $(CLUSTER) >/dev/null 2>&1 && { answers && exit 0; echo 'the API server of $(CLUSTER) did not answer within 120 s: creating it again' >&2; k3d cluster delete $(CLUSTER); }; \
+	for attempt in 1 2; do \
+		k3d cluster create $(CLUSTER) --timeout 5m --no-rollback --kubeconfig-update-default=false --kubeconfig-switch-context=false $(K3D_EVICTION) && answers && exit 0; \
+		docker logs --tail 200 k3d-$(CLUSTER)-server-0; k3d cluster delete $(CLUSTER); \
+	done; exit 1
 
 # cert-manager for the tests of its integration, from its stored official static manifest.
 # Applied only when the cluster runs another version. The webhook serves only once its CA is injected, after the
