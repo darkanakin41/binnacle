@@ -2,7 +2,7 @@
 use binnacle_kube::{ConnectError, Kind, Kubeconfig, WatchManager, actions, detail};
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::ConfigMap;
-use kube::api::{Api, DeleteParams, PostParams};
+use kube::api::{Api, DeleteParams, Patch, PatchParams, PostParams};
 use kube::{Client, core::ObjectMeta};
 use serde_json::{Value, json};
 
@@ -233,4 +233,103 @@ async fn a_save_changes_and_removes_fields_and_names_the_manager_of_a_field_it_c
         .await
         .unwrap();
     assert_eq!(stored["metadata"]["annotations"]["owned"], "two");
+}
+
+/// The leaf paths of a FieldsV1 set, such as `data.c`.
+fn leaves(set: &Value, path: &str, out: &mut Vec<String>) {
+    let fields = set.as_object().unwrap();
+    if fields.keys().all(|key| key == ".") {
+        out.push(path.into());
+    }
+    for (key, child) in fields.iter().filter(|(key, _)| *key != ".") {
+        let at = key.strip_prefix("f:").unwrap_or(key);
+        leaves(
+            child,
+            &if path.is_empty() {
+                at.into()
+            } else {
+                format!("{path}.{at}")
+            },
+            out,
+        );
+    }
+}
+
+/// The fields the apply of binnacle owns in the ConfigMap `name`.
+async fn owned_by_binnacle(client: &Client, name: &str) -> Vec<String> {
+    let live = Api::<ConfigMap>::namespaced(client.clone(), "default")
+        .get(name)
+        .await
+        .unwrap();
+    let mut out = Vec::new();
+    for entry in live.metadata.managed_fields.unwrap_or_default() {
+        if entry.manager.as_deref() == Some("binnacle")
+            && entry.operation.as_deref() == Some("Apply")
+        {
+            leaves(&entry.fields_v1.unwrap().0, "", &mut out);
+        }
+    }
+    out.sort();
+    out
+}
+
+#[tokio::test]
+#[ignore = "needs the k3d cluster; run make it"]
+async fn a_save_owns_only_what_it_changes_so_another_applier_still_removes_its_fields() {
+    let name = "binnacle-it-edit-own";
+    let (client, kind) = admin("", "ConfigMap").await;
+    let config_maps = Api::<ConfigMap>::namespaced(client.clone(), "default");
+    match config_maps.delete(name, &DeleteParams::default()).await {
+        Err(kube::Error::Api(status)) if status.code == 404 => {}
+        deleted => {
+            deleted.unwrap();
+        }
+    }
+    // A GitOps tool that applies the ConfigMap, as Flux or Argo CD with server-side apply do.
+    let gitops = |data: Value| {
+        let config_maps = config_maps.clone();
+        async move {
+            let applied = json!({ "apiVersion": "v1", "kind": "ConfigMap", "metadata": { "name": name }, "data": data });
+            config_maps
+                .patch(name, &PatchParams::apply("gitops"), &Patch::Apply(applied))
+                .await
+                .unwrap();
+        }
+    };
+    gitops(json!({ "a": "1", "b": "2" })).await;
+
+    let read = live(&client, &kind, name).await;
+    let unchanged = actions::apply(&client, &kind, "default", name, &read, false, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        unchanged["metadata"]["resourceVersion"], read["metadata"]["resourceVersion"],
+        "nothing sent"
+    );
+    assert_eq!(owned_by_binnacle(&client, name).await, Vec::<String>::new());
+
+    let mut edited = read.clone();
+    edited["data"]["c"] = json!("3");
+    actions::apply(&client, &kind, "default", name, &edited, false, false)
+        .await
+        .unwrap();
+    assert_eq!(owned_by_binnacle(&client, name).await, ["data.c"]);
+
+    let mut edited = live(&client, &kind, name).await;
+    edited["data"]["d"] = json!("4");
+    actions::apply(&client, &kind, "default", name, &edited, false, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        owned_by_binnacle(&client, name).await,
+        ["data.c", "data.d"],
+        "a save keeps what binnacle applied before"
+    );
+
+    gitops(json!({ "a": "1" })).await;
+    assert_eq!(
+        live(&client, &kind, name).await["data"],
+        json!({ "a": "1", "c": "3", "d": "4" }),
+        "binnacle owns nothing of b, so the GitOps tool removes it"
+    );
 }

@@ -33,7 +33,8 @@ pub async fn delete(
 }
 
 /// Saves the edited `object` as the object `name` of `kind` with server-side apply, field manager binnacle, and returns it
-/// as stored. The API server refuses it with a conflict when its `metadata.resourceVersion` is no longer the live one,
+/// as stored. The apply sends only what the edit changes and what binnacle applied before, so binnacle owns nothing
+/// else; an edit that changes nothing sends nothing. The API server refuses it with a conflict when its `metadata.resourceVersion` is no longer the live one,
 /// with a field conflict when it changes a field another field manager owns, unless `force` takes that field, and names
 /// every unknown or duplicate field. With `dry_run`, the server runs every check and stores nothing.
 /// A Secret gets its masked values back from the live one, and returns masked.
@@ -58,14 +59,19 @@ pub async fn apply(
     } else {
         object
     };
+    let api = api(client, kind, namespace);
+    let live = serde_json::to_value(api.get(name).await?)?;
+    if *edited == crate::detail::shown(live.clone()) {
+        return Ok(crate::secrets::masked(kind, crate::detail::shown(live)));
+    }
     let params = PatchParams {
         dry_run,
         force,
         field_manager: Some("binnacle".into()),
         field_validation: Some(ValidationDirective::Strict),
     };
-    let stored = match api(client, kind, namespace)
-        .patch(name, &params, &Patch::Apply(edited))
+    let stored = match api
+        .patch(name, &params, &Patch::Apply(configuration(&live, edited)))
         .await
     {
         Err(kube::Error::Api(status)) if status.code == 409 => {
@@ -93,6 +99,130 @@ pub async fn apply(
         object["metadata"]["resourceVersion"] = stored["metadata"]["resourceVersion"].clone();
     }
     replace(client, kind, namespace, name, &object, dry_run).await
+}
+
+/// The apply configuration of an edit of `live`: the identity of the object, its resourceVersion as the precondition, and
+/// the fields of `edited` that differ from `live` or that binnacle applied before, which it keeps.
+fn configuration(live: &Value, edited: &Value) -> Value {
+    let entries = live["metadata"]["managedFields"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let sets: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| entry["fieldsV1"].as_object())
+        .collect();
+    let owned = entries
+        .iter()
+        .find(|entry| {
+            entry["manager"] == "binnacle"
+                && entry["operation"] == "Apply"
+                && entry.get("subresource").is_none()
+        })
+        .and_then(|entry| entry["fieldsV1"].as_object());
+    let shown = crate::detail::shown(live.clone());
+    let mut configuration = part(edited, Some(&shown), &sets, owned).unwrap_or_else(|| json!({}));
+    configuration["apiVersion"] = edited["apiVersion"].clone();
+    configuration["kind"] = edited["kind"].clone();
+    for field in ["name", "namespace", "resourceVersion"] {
+        if let Some(value) = edited["metadata"].get(field) {
+            configuration["metadata"][field] = value.clone();
+        }
+    }
+    configuration
+}
+
+/// The part of `edited` an apply sends: what differs from `live`, and what binnacle `owned`. `sets` are what each field
+/// manager owns at this node, a FieldsV1 set, from which the merge keys of a list and whether a node is atomic come.
+/// shortcut: a node no manager describes, such as a list no one set, goes whole, as atomic; read the schema of the
+/// kind if that claims too much.
+fn part(
+    edited: &Value,
+    live: Option<&Value>,
+    sets: &[&Map<String, Value>],
+    owned: Option<&Map<String, Value>>,
+) -> Option<Value> {
+    if owned.is_none() && live == Some(edited) {
+        return None;
+    }
+    // An empty set owns the node whole: a scalar, an atomic map or an atomic list.
+    if sets.is_empty() || sets.iter().any(|set| set.is_empty()) {
+        return Some(edited.clone());
+    }
+    match edited {
+        Value::Object(fields) => {
+            let mut out = Map::new();
+            for (key, value) in fields {
+                let field = format!("f:{key}");
+                let sets: Vec<_> = sets
+                    .iter()
+                    .filter_map(|set| set.get(&field)?.as_object())
+                    .collect();
+                let owned = owned.and_then(|owned| owned.get(&field)?.as_object());
+                if let Some(value) = part(value, live.and_then(|live| live.get(key)), &sets, owned)
+                {
+                    out.insert(key.clone(), value);
+                }
+            }
+            (!out.is_empty() || owned.is_some()).then_some(Value::Object(out))
+        }
+        Value::Array(items) => {
+            // A list with merge keys names each item by them, as `k:{"name":"web"}`; a set list goes whole.
+            let Some(names) = sets
+                .iter()
+                .flat_map(|set| set.keys())
+                .find_map(|key| list_key(key))
+                .map(|key| key.keys().cloned().collect::<Vec<_>>())
+            else {
+                return Some(edited.clone());
+            };
+            let mut out = Vec::new();
+            for item in items {
+                let id: Map<String, Value> = names
+                    .iter()
+                    .filter_map(|name| Some((name.clone(), item.get(name)?.clone())))
+                    .collect();
+                if id.len() < names.len() {
+                    return Some(edited.clone());
+                }
+                let sets: Vec<_> = sets.iter().filter_map(|set| item_set(set, &id)).collect();
+                let live = live.and_then(Value::as_array).and_then(|list| {
+                    list.iter()
+                        .find(|live| id.iter().all(|(key, value)| live.get(key) == Some(value)))
+                });
+                match part(
+                    item,
+                    live,
+                    &sets,
+                    owned.and_then(|owned| item_set(owned, &id)),
+                ) {
+                    Some(Value::Object(mut fields)) => {
+                        fields.extend(id);
+                        out.push(Value::Object(fields));
+                    }
+                    Some(whole) => out.push(whole),
+                    None => {}
+                }
+            }
+            (!out.is_empty() || owned.is_some()).then_some(Value::Array(out))
+        }
+        _ => Some(edited.clone()),
+    }
+}
+
+/// The set of the list item `id` names in the FieldsV1 set of a list.
+fn item_set<'a>(
+    set: &'a Map<String, Value>,
+    id: &Map<String, Value>,
+) -> Option<&'a Map<String, Value>> {
+    set.iter()
+        .find(|(key, _)| list_key(key).as_ref() == Some(id))
+        .and_then(|(_, entry)| entry.as_object())
+}
+
+/// The merge keys of a list item in a FieldsV1 set, such as `{"name": "web"}` from `k:{"name":"web"}`.
+fn list_key(key: &str) -> Option<Map<String, Value>> {
+    serde_json::from_str(key.strip_prefix("k:")?).ok()
 }
 
 /// The fields a refused apply changes that other field managers own, from causes such as
@@ -472,6 +602,98 @@ mod tests {
             owned_by_others(&live, &pod("1Gi", json!(["-q"]))),
             [foreign("spec.args[-v]", "argocd-controller")]
         );
+    }
+
+    fn deployment(image: &str, port: u16, labels: Value, args: Value) -> Value {
+        json!({ "apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": { "name": "web", "namespace": "apps", "resourceVersion": "7", "uid": "u" },
+            "spec": { "replicas": 1, "selector": { "matchLabels": labels }, "template": { "spec": { "containers": [
+                { "name": "side", "image": "side:1" },
+                { "name": "web", "image": image, "args": args, "ports": [{ "containerPort": port, "protocol": "TCP" }] }
+            ] } } } })
+    }
+
+    fn with_managers(mut object: Value, binnacle: Option<Value>) -> Value {
+        let container = json!({ ".": {}, "f:name": {}, "f:image": {}, "f:args": {},
+            "f:ports": { "k:{\"containerPort\":80,\"protocol\":\"TCP\"}": { ".": {}, "f:containerPort": {}, "f:protocol": {} } } });
+        let mut entries = vec![
+            json!({ "manager": "helm", "operation": "Update", "fieldsV1": { "f:spec": {
+            "f:replicas": {}, "f:selector": {},
+            "f:template": { "f:spec": { "f:containers": {
+                "k:{\"name\":\"side\"}": container, "k:{\"name\":\"web\"}": container } } } } } }),
+        ];
+        if let Some(fields) = binnacle {
+            entries
+                .push(json!({ "manager": "binnacle", "operation": "Apply", "fieldsV1": fields }));
+        }
+        object["metadata"]["managedFields"] = json!(entries);
+        object
+    }
+
+    #[test]
+    fn an_apply_sends_the_identity_and_the_changed_item_of_a_keyed_list_with_its_keys() {
+        let live = with_managers(
+            deployment("web:1", 80, json!({ "app": "web" }), json!(["-v"])),
+            None,
+        );
+        let edited = deployment("web:2", 80, json!({ "app": "web" }), json!(["-v"]));
+        assert_eq!(
+            configuration(&live, &edited),
+            json!({ "apiVersion": "apps/v1", "kind": "Deployment",
+                "metadata": { "name": "web", "namespace": "apps", "resourceVersion": "7" },
+                "spec": { "template": { "spec": { "containers": [{ "name": "web", "image": "web:2" }] } } } })
+        );
+    }
+
+    #[test]
+    fn an_atomic_list_or_map_goes_whole_and_a_new_item_whole() {
+        let live = with_managers(
+            deployment(
+                "web:1",
+                80,
+                json!({ "app": "web", "tier": "front" }),
+                json!(["-v"]),
+            ),
+            None,
+        );
+        let edited = deployment(
+            "web:1",
+            80,
+            json!({ "app": "web", "tier": "back" }),
+            json!(["-v", "-q"]),
+        );
+        let sent = configuration(&live, &edited);
+        assert_eq!(
+            sent["spec"]["selector"],
+            json!({ "matchLabels": { "app": "web", "tier": "back" } })
+        );
+        assert_eq!(
+            sent["spec"]["template"]["spec"]["containers"],
+            json!([{ "name": "web", "args": ["-v", "-q"] }])
+        );
+        let edited = deployment(
+            "web:1",
+            8080,
+            json!({ "app": "web", "tier": "front" }),
+            json!(["-v"]),
+        );
+        assert_eq!(
+            configuration(&live, &edited)["spec"]["template"]["spec"]["containers"],
+            json!([{ "name": "web", "ports": [{ "containerPort": 8080, "protocol": "TCP" }] }])
+        );
+    }
+
+    #[test]
+    fn an_apply_keeps_what_binnacle_applied_before() {
+        let owned = json!({ "f:metadata": { "f:labels": { "f:edited": {} } } });
+        let mut read = deployment("web:1", 80, json!({ "app": "web" }), json!(["-v"]));
+        read["metadata"]["labels"] = json!({ "edited": "yes", "team": "a" });
+        let live = with_managers(read.clone(), Some(owned));
+        let mut edited = read.clone();
+        edited["spec"]["replicas"] = json!(2);
+        let sent = configuration(&live, &edited);
+        assert_eq!(sent["metadata"]["labels"], json!({ "edited": "yes" }));
+        assert_eq!(sent["spec"], json!({ "replicas": 2 }));
     }
 
     #[test]
