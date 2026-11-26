@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use binnacle_kube::logs::{LogMatch, LogOptions, LogPod, LogQuery, LogStreams, Order};
 use binnacle_kube::{ConnectError, WatchManager};
-use tauri::ipc::{Channel, InvokeResponseBody, Response};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -26,7 +26,7 @@ struct View {
     streams: LogStreams,
     query: Query,
     flushed_rev: u64,
-    /// Serialized `LogWindow`s; without lines when the view does not follow.
+    /// Serialized `LogWindow`s; without lines when the view does not follow, unless the webview asked for them.
     updates: Channel<InvokeResponseBody>,
 }
 
@@ -37,6 +37,26 @@ pub struct LogViews {
 }
 
 impl LogViews {
+    /// Sends the window on the view's channel rather than as the command's reply: the webview gets the channel's
+    /// messages in order, while a reply could arrive before an update sent earlier, whose lines would then stay.
+    fn window(
+        &self,
+        view: u32,
+        row: Option<usize>,
+        limit: usize,
+        query: LogQuery,
+    ) -> Result<(), String> {
+        let mut views = self.views.lock().unwrap();
+        let view = views.get_mut(&view).ok_or("no such log view")?;
+        let store = view.streams.store.lock().unwrap();
+        view.flushed_rev = store.rev();
+        let json =
+            serde_json::to_string(&store.window(row, limit, &query)).map_err(|e| e.to_string())?;
+        drop(store);
+        view.query = Query { row, limit, query };
+        view.updates.send(json.into()).map_err(|e| e.to_string())
+    }
+
     fn flush(&self) {
         for view in self.views.lock().unwrap().values_mut() {
             let store = view.streams.store.lock().unwrap();
@@ -115,8 +135,8 @@ pub async fn open_logs(
     Ok(id)
 }
 
-/// The lines `query` picks, from the one that holds `row`, or the last ones when `row` is null, which makes the view
-/// follow: later updates send the last lines again.
+/// Sends on the view's channel the lines `query` picks, from the one that holds `row`, or the last ones when `row` is
+/// null, which makes the view follow: later updates send the last lines again.
 #[tauri::command]
 pub fn log_window(
     views: State<LogViews>,
@@ -124,16 +144,8 @@ pub fn log_window(
     row: Option<usize>,
     limit: usize,
     query: LogQuery,
-) -> Result<Response, String> {
-    let mut views = views.views.lock().unwrap();
-    let view = views.get_mut(&view).ok_or("no such log view")?;
-    let store = view.streams.store.lock().unwrap();
-    view.flushed_rev = store.rev();
-    let json =
-        serde_json::to_string(&store.window(row, limit, &query)).map_err(|e| e.to_string())?;
-    drop(store);
-    view.query = Query { row, limit, query };
-    Ok(Response::new(json))
+) -> Result<(), String> {
+    views.window(view, row, limit, query)
 }
 
 /// The `nth` line that contains `query.search`, counted back from the last when negative and around past either end.
@@ -181,4 +193,95 @@ pub async fn save_logs(
 #[tauri::command]
 pub fn close_logs(views: State<LogViews>, view: u32) {
     views.views.lock().unwrap().remove(&view);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use binnacle_kube::logs::Level;
+    use binnacle_kube::{ConnectionOverride, Kubeconfig};
+    use std::io::{Read, Write};
+    use std::sync::Arc;
+
+    /// A view on a fake API server whose pod logs one plain and one error line.
+    fn view(views: &LogViews, sent: Arc<Mutex<Vec<String>>>) -> u32 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0; 4096]);
+                let body =
+                    "2026-01-01T00:00:01Z started\n2026-01-01T00:00:02Z level=error failed\n";
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        let kubeconfig = Kubeconfig::from_yaml(&format!(
+            "clusters: [{{name: c, cluster: {{server: 'http://127.0.0.1:{port}'}}}}]\n\
+             users: [{{name: u, user: {{}}}}]\n\
+             contexts: [{{name: k, context: {{cluster: c, user: u}}}}]\n"
+        ))
+        .unwrap();
+        let streams = tauri::async_runtime::block_on(async {
+            let client = binnacle_kube::client(&kubeconfig, "k", &ConnectionOverride::default())
+                .await
+                .unwrap();
+            LogStreams::open(&client, "a", &["p".into()], &LogOptions::default())
+        });
+        let updates = Channel::new(move |body| {
+            if let InvokeResponseBody::Json(json) = body {
+                sent.lock().unwrap().push(json);
+            }
+            Ok(())
+        });
+        let query = Query {
+            limit: 10,
+            ..Query::default()
+        };
+        let all = LogQuery::default();
+        for _ in 0..100 {
+            if streams.store.lock().unwrap().window(None, 10, &all).total == 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        views.views.lock().unwrap().insert(
+            0,
+            View {
+                streams,
+                query,
+                flushed_rev: 0,
+                updates,
+            },
+        );
+        0
+    }
+
+    #[test]
+    fn sends_an_asked_window_on_the_channel_after_the_updates_before_it() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let views = LogViews::default();
+        let id = view(&views, sent.clone());
+        views.flush();
+        let errors = LogQuery {
+            level: Level::Error,
+            ..LogQuery::default()
+        };
+        views.window(id, None, 10, errors).unwrap();
+
+        let sent: Vec<serde_json::Value> = sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|json| serde_json::from_str(json).unwrap())
+            .collect();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["lines"].as_array().unwrap().len(), 2);
+        assert_eq!(sent[1]["lines"].as_array().unwrap().len(), 1);
+        assert_eq!(sent[1]["lines"][0]["text"], "level=error failed");
+        assert!(views.window(id + 1, None, 10, LogQuery::default()).is_err());
+    }
 }

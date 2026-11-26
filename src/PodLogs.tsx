@@ -96,10 +96,7 @@ export function PodLogs({ context, namespace, label, containers, container: firs
 
   useEffect(() => {
     if (view === undefined || range.limit === 0) return;
-    logWindow(view, following ? null : range.row, range.limit, { level, search, cols: range.cols }).then(
-      (window) => setShown((before) => ({ ...before, ...window })),
-      (reason) => setError(String(reason)),
-    );
+    logWindow(view, following ? null : range.row, range.limit, { level, search, cols: range.cols }).catch((reason) => setError(String(reason)));
   }, [view, range, following, level, search]);
 
   // Searching stops following at the match, so new lines do not move it.

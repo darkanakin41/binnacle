@@ -4,7 +4,7 @@ import { expect, fn, mocked, userEvent } from "storybook/test";
 import type { Level, LogLine, StreamState } from "../../../logs";
 import { LogView } from "./LogView";
 
-// Sample lines, as `log_window` returns them. Lines are never selected or disabled.
+// Sample lines, as `log_window` sends them. Lines are never selected or disabled.
 const time = (second: number) => `2026-11-21T14:06:${String(40 + second).padStart(2, "0")}.112000000Z`;
 
 const TEXTS = [

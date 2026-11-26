@@ -57,8 +57,11 @@ export function openLogs(context: string, namespace: string, pods: string[], opt
   return invoke("open_logs", { context, namespace, pods, options, updates });
 }
 
-/** `limit` lines from the one that holds `row`; a `row` of null asks for the last ones, and keeps sending them as lines arrive. */
-export function logWindow(view: number, row: number | null, limit: number, query: LogQuery): Promise<LogWindow> {
+/**
+ * `limit` lines from the one that holds `row`; a `row` of null asks for the last ones, and keeps sending them as lines
+ * arrive. The window arrives on the channel `openLogs` gave, after the updates before it.
+ */
+export function logWindow(view: number, row: number | null, limit: number, query: LogQuery): Promise<void> {
   return invoke("log_window", { view, row, limit, query });
 }
 
