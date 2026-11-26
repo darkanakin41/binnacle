@@ -104,8 +104,8 @@ pub struct WatchManager {
     inner: Arc<Inner>,
 }
 
-/// The kinds of a context and when discovery found them.
-type Discovered = (Instant, Arc<Vec<Kind>>);
+/// The kinds of a context, the identity epoch discovery asked in, and when it found them.
+type Discovered = (u64, Instant, Arc<Vec<Kind>>);
 
 struct Inner {
     kubeconfig: Mutex<Kubeconfig>,
@@ -187,7 +187,10 @@ impl WatchManager {
 
     /// The client of `context` with the identity epoch it acts in, to tell an answer of the identity the user left.
     pub async fn epoch_client(&self, context: &str) -> Result<(u64, Client), ConnectError> {
-        if let Some(client) = self.inner.clients.lock().unwrap().get(context) {
+        // Skips a client of the identity the user left that `impersonate` did not drop yet, so the epoch only grows.
+        if let Some(client) = self.inner.clients.lock().unwrap().get(context)
+            && client.0 == self.identity_epoch(context)
+        {
             return Ok(client.clone());
         }
         let overrides = self.overrides(context);
@@ -205,6 +208,25 @@ impl WatchManager {
         // A client built while the identity changed acts as the old one, so only the current identity's is kept.
         if self.identity_epoch(context) == epoch {
             clients.insert(context.into(), (epoch, client.clone()));
+        }
+        Ok((epoch, client))
+    }
+
+    /// The client of `context` as `epoch_client` gives it, for a retry of an answer of the identity the user left: its
+    /// epoch must be newer than `asked_in`, the epoch of the last try, which it then becomes. A retry in no newer epoch
+    /// fails, so a bug that keeps the epoch fails instead of asking forever.
+    pub async fn newer_epoch_client(
+        &self,
+        context: &str,
+        asked_in: &mut Option<u64>,
+    ) -> Result<(u64, Client), ConnectError> {
+        let (epoch, client) = self.epoch_client(context).await?;
+        if asked_in.replace(epoch).is_some_and(|last| epoch <= last) {
+            return Err(ConnectError::Failed {
+                message: format!(
+                    "{context} answered as the identity the user left, and its identity epoch did not grow"
+                ),
+            });
         }
         Ok((epoch, client))
     }
@@ -266,8 +288,9 @@ impl WatchManager {
 
     /// Who `context` acts as: the API server's answer, else the impersonated user or the kubeconfig user name.
     pub async fn identity(&self, context: &str) -> Result<Identity, ConnectError> {
-        let impersonation = self.impersonation(context);
-        let reviewed = review(&self.client(context).await?).await;
+        let (reviewed, impersonation) = self
+            .ask_as_current(context, |client| async move { review(&client).await })
+            .await?;
         let (user, groups) = match (reviewed, &impersonation) {
             (Ok(Some(found)), _) => found,
             (_, Some(Impersonation { user, groups })) => (user.clone(), groups.clone()),
@@ -278,6 +301,32 @@ impl WatchManager {
             groups,
             impersonated: impersonation.is_some(),
         })
+    }
+
+    /// What `ask` answers as the identity of `context` now, with who that identity impersonates. An answer asked as an
+    /// identity the user left since is dropped: `ask` runs again as the identity of the context now.
+    pub async fn ask_as_current<T, F: Future<Output = T>>(
+        &self,
+        context: &str,
+        ask: impl Fn(Client) -> F,
+    ) -> Result<(T, Option<Impersonation>), ConnectError> {
+        let mut asked_in = None;
+        loop {
+            let (epoch, client) = self.newer_epoch_client(context, &mut asked_in).await?;
+            let answer = ask(client).await;
+            // The epoch and its impersonation are read under one lock, so the answer never pairs with another identity.
+            let (current, impersonation) = self
+                .inner
+                .impersonations
+                .lock()
+                .unwrap()
+                .get(context)
+                .cloned()
+                .unwrap_or_default();
+            if current == epoch {
+                return Ok((answer, impersonation));
+            }
+        }
     }
 
     fn kubeconfig_user(&self, context: &str) -> String {
@@ -314,12 +363,37 @@ impl WatchManager {
     /// The kinds `context` serves with list and watch, at their preferred version. Kinds the cluster does not serve
     /// are not in it. Discovery runs again once the cached result is older than `discovery_refresh`.
     pub async fn kinds(&self, context: &str) -> Result<Arc<Vec<Kind>>, ConnectError> {
-        if let Some((at, kinds)) = self.inner.kinds.lock().unwrap().get(context)
-            && at.elapsed() < self.inner.settings.discovery_refresh
-        {
-            return Ok(kinds.clone());
+        self.kinds_from(context, Self::discover).await
+    }
+
+    /// The kinds of `context` from the cache, else from `discover` and kept. A discovery asked as an identity the user
+    /// left since is neither kept nor returned: `discover` runs again as the identity of the context now.
+    async fn kinds_from<F: Future<Output = Result<Arc<Vec<Kind>>, ConnectError>>>(
+        &self,
+        context: &str,
+        discover: impl Fn(Client) -> F,
+    ) -> Result<Arc<Vec<Kind>>, ConnectError> {
+        let mut asked_in = None;
+        loop {
+            if let Some((epoch, at, kinds)) = self.inner.kinds.lock().unwrap().get(context)
+                && *epoch == self.identity_epoch(context)
+                && at.elapsed() < self.inner.settings.discovery_refresh
+            {
+                return Ok(kinds.clone());
+            }
+            let (epoch, client) = self.newer_epoch_client(context, &mut asked_in).await?;
+            let kinds = discover(client).await?;
+            // Compared and kept under one lock, so no discovery of the old identity is kept once the epoch moved on.
+            let mut all = self.inner.kinds.lock().unwrap();
+            if self.identity_epoch(context) == epoch {
+                all.insert(context.into(), (epoch, Instant::now(), kinds.clone()));
+                return Ok(kinds);
+            }
         }
-        let client = self.client(context).await?;
+    }
+
+    /// The kinds `client` lists and watches, at their preferred version.
+    async fn discover(client: Client) -> Result<Arc<Vec<Kind>>, ConnectError> {
         // Aggregated discovery takes two requests instead of one per group, but needs Kubernetes 1.26.
         let discovery = match Discovery::new(client.clone()).run_aggregated().await {
             Ok(discovery) => discovery,
@@ -338,11 +412,6 @@ impl WatchManager {
                 })
                 .collect(),
         );
-        self.inner
-            .kinds
-            .lock()
-            .unwrap()
-            .insert(context.into(), (Instant::now(), kinds.clone()));
         Ok(kinds)
     }
 
@@ -823,6 +892,102 @@ users:
         );
 
         assert!(manager.client("lab").await.is_err());
+    }
+
+    fn lab() -> WatchManager {
+        let kubeconfig = Kubeconfig::from_yaml(
+            r#"
+clusters: [{ name: lab, cluster: { server: "https://127.0.0.1:1" } }]
+contexts: [{ name: lab, context: { cluster: lab, user: admin } }]
+users: [{ name: admin, user: { token: secret } }]
+"#,
+        )
+        .unwrap();
+        WatchManager::new(kubeconfig, HashMap::new(), WatchSettings::default())
+    }
+
+    #[tokio::test]
+    async fn drops_an_identity_answered_as_the_identity_the_user_left() {
+        let manager = lab();
+        let asked = Mutex::new(0);
+
+        let (answer, impersonation) = manager
+            .ask_as_current("lab", |_| async {
+                *asked.lock().unwrap() += 1;
+                if *asked.lock().unwrap() == 1 {
+                    // The user changes the identity while the first lookup is on its way.
+                    manager.impersonate("lab", None).await.unwrap();
+                    return "admin";
+                }
+                "jane"
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(answer, "jane");
+        assert_eq!(impersonation, None);
+        assert_eq!(*asked.lock().unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn fails_instead_of_asking_forever_when_the_epoch_does_not_grow() {
+        let manager = lab();
+        let asked = Mutex::new(0u64);
+
+        // A broken identity change that moves the epoch back and forth, which `impersonate` never does.
+        let answer = tokio::time::timeout(
+            Duration::from_secs(5),
+            manager.ask_as_current("lab", |_| async {
+                let mut asked = asked.lock().unwrap();
+                *asked += 1;
+                manager
+                    .inner
+                    .impersonations
+                    .lock()
+                    .unwrap()
+                    .insert("lab".into(), (*asked % 2, None));
+            }),
+        )
+        .await
+        .expect("asks forever");
+
+        assert!(answer.is_err());
+        assert_eq!(*asked.lock().unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn keeps_no_kinds_discovered_as_the_identity_the_user_left() {
+        let manager = lab();
+        let asked = Mutex::new(0);
+        let pods = Kind {
+            resource: ApiResource::erase::<k8s_openapi::api::core::v1::Pod>(&()),
+            namespaced: true,
+        };
+
+        let kinds = manager
+            .kinds_from("lab", |_| async {
+                *asked.lock().unwrap() += 1;
+                if *asked.lock().unwrap() == 1 {
+                    // The user changes the identity while the first discovery is on its way.
+                    manager.impersonate("lab", None).await?;
+                    return Ok(Arc::new(Vec::new()));
+                }
+                Ok(Arc::new(vec![pods.clone()]))
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(kinds.len(), 1);
+        let (epoch, _, kept) = manager.inner.kinds.lock().unwrap()["lab"].clone();
+        assert_eq!((epoch, kept.len()), (1, 1));
+
+        // A discovery kept before a change of identity is not served after it.
+        manager.impersonate("lab", None).await.unwrap();
+        let kinds = manager
+            .kinds_from("lab", |_| async { Ok(Arc::new(Vec::new())) })
+            .await
+            .unwrap();
+        assert!(kinds.is_empty());
     }
 
     #[tokio::test]

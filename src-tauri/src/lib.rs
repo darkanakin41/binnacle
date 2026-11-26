@@ -128,13 +128,22 @@ async fn probe_cluster(
     snapshots: State<'_, Snapshots>,
     context: String,
 ) -> Result<Probe, ConnectError> {
-    let probe = binnacle_kube::snapshot::probe(&watches.client(&context).await?).await?;
-    snapshots.update(&app, &context, |all| {
-        if let Some(snapshot) = all.get_mut(&context) {
-            snapshot.probe = probe.clone();
+    let mut asked_in = None;
+    loop {
+        let (epoch, client) = watches.newer_epoch_client(&context, &mut asked_in).await?;
+        let probe = binnacle_kube::snapshot::probe(&client).await?;
+        let mut current = false;
+        snapshots.update(&app, &context, |all| {
+            // Compared and kept under the snapshots lock, so no probe of the old identity is kept once the epoch moved on.
+            current = watches.identity_epoch(&context) == epoch;
+            if current && let Some(snapshot) = all.get_mut(&context) {
+                snapshot.probe = probe.clone();
+            }
+        })?;
+        if current {
+            return Ok(probe);
         }
-    })?;
-    Ok(probe)
+    }
 }
 
 /// Has the failed watches of a context try again now.
