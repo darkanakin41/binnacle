@@ -7,9 +7,9 @@ import { Builder, By } from "selenium-webdriver";
 
 let tauriDriver;
 
-function driverListening() {
+function listening(port) {
   return new Promise((resolve) => {
-    const socket = connect(4444, "127.0.0.1", () => {
+    const socket = connect(port, "127.0.0.1", () => {
       socket.end();
       resolve(true);
     });
@@ -20,7 +20,7 @@ function driverListening() {
 export async function startApp() {
   // A group of its own, so stopApp can stop WebKitWebDriver with it.
   tauriDriver = spawn("tauri-driver", [], { stdio: "inherit", detached: true });
-  for (let attempt = 0; !(await driverListening()); attempt++) {
+  for (let attempt = 0; !(await listening(4444)); attempt++) {
     assert.ok(attempt < 50, "tauri-driver did not listen on 4444");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -51,6 +51,12 @@ export async function stopApp(driver) {
       const force = setTimeout(() => signalGroup(child, "SIGKILL"), 5_000);
       await exited;
       clearTimeout(force);
+      // tauri-driver kills WebKitWebDriver and exits without waiting for it, so the old one can still hold 4445,
+      // and the next WebKitWebDriver would fail to listen there.
+      for (let attempt = 0; await listening(4445); attempt++) {
+        assert.ok(attempt < 50, "WebKitWebDriver did not release 4445");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
     }
   }
 }
