@@ -228,6 +228,8 @@ const meta = {
   component: ResourceDetail,
   args: { kind: "Pod", name: "open-webui-6c8d9b7f4-q7m2x", detail: POD, onOpen: fn() },
   decorators: [(Story) => <div style={{ width: 560, height: 640 }}>{Story()}</div>],
+  // The YAML tab loads its editor lazily; a cold load under CI load outlasts findByRole, so load it before the story.
+  loaders: [() => import("../YamlView/YamlView")],
 } satisfies Meta<typeof ResourceDetail>;
 export default meta;
 type Story = StoryObj<typeof meta>;
