@@ -32,16 +32,17 @@ function move(e: KeyboardEvent<HTMLElement>) {
   chips[(at + step + chips.length) % chips.length].focus();
 }
 
-/** The bar under the cluster tabs: the namespace, identity and layout pickers, then the live state of the cluster. */
+/** The bar under the cluster tabs: the namespace, layout and identity pickers, then the live state of the cluster. */
 export function ContextBar({ namespace, identity, layout, status }: Props) {
   const state = status && liveState(status);
   return (
     <div className="ctx" role="toolbar" aria-label="Context" data-region="context" onKeyDown={move}>
       {namespace}
       <span className="sep" />
-      {identity}
-      <span className="sep" />
       {layout}
+      <span className="sep" />
+      {/* Last: the user name arrives after the bar shows, and its width would move a picker after it under the pointer. */}
+      {identity}
       <div className="spacer" />
       {status && state && (
         <span className={`live ${state}`} role="status" title={"error" in status ? status.error : undefined}>

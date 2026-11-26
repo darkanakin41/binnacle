@@ -191,9 +191,9 @@ export const ArrowKeys: Story = {
   play: async ({ canvas }) => {
     canvas.getByRole("button", { name: "Namespace All namespaces" }).focus();
     await userEvent.keyboard("{ArrowRight}");
-    await expect(canvas.getByRole("button", { name: "As admin" })).toHaveFocus();
-    await userEvent.keyboard("{ArrowRight}");
     await expect(canvas.getByRole("button", { name: "Layout Default" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect(canvas.getByRole("button", { name: "As admin" })).toHaveFocus();
     await userEvent.keyboard("{ArrowRight}");
     await expect(canvas.getByRole("button", { name: "Namespace All namespaces" })).toHaveFocus();
   },
