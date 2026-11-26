@@ -3,6 +3,7 @@ pub mod actions;
 pub mod argo;
 pub mod argocd;
 pub mod certmanager;
+pub mod charts;
 mod client;
 pub mod detail;
 mod eso;

@@ -1,7 +1,12 @@
-//! The Helm releases of a context, through the `helm` binary set in Settings > Clusters > Helm.
+//! The Helm releases of a context, through the `helm` binary set in Settings > Clusters > Helm, and the chart
+//! repositories the cluster uses or the user added, which the app reads itself.
+use binnacle_kube::charts::{self, Added, Chart, Credentials, Files, Repository, Version};
 use binnacle_kube::helm::{Helm, Release, Revision};
 use binnacle_kube::{ConnectError, WatchManager};
-use tauri::Manager;
+use tauri::{Manager, State};
+
+/// The repositories the user added by hand, for all clusters, next to `kubeconfigs.json`.
+const REPOSITORIES_FILE: &str = "helmrepositories.json";
 
 /// The helm of `context`: its binary from `clusters.json`, else `helm` on the PATH, with the kubeconfig files and the
 /// connection overrides and the impersonation the app uses.
@@ -85,6 +90,162 @@ pub async fn helm_rollback(
         .await
 }
 
+fn failed(message: String) -> ConnectError {
+    ConnectError::Failed { message }
+}
+
+/// The repositories the objects of `context` deploy from, with the ones added by hand.
+#[tauri::command]
+pub async fn helm_repositories(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+) -> Result<Vec<Repository>, ConnectError> {
+    let added: Vec<Added> = crate::read_json(&app, REPOSITORIES_FILE).map_err(failed)?;
+    charts::repositories(&watches.client(&context).await?, &added).await
+}
+
+#[tauri::command]
+pub fn add_helm_repository(
+    app: tauri::AppHandle,
+    name: String,
+    url: String,
+) -> Result<(), ConnectError> {
+    let url = charts::check_url(&url)?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(failed("Name the repository.".into()));
+    }
+    let mut added: Vec<Added> = crate::read_json(&app, REPOSITORIES_FILE).map_err(failed)?;
+    if added
+        .iter()
+        .any(|one| charts::normalize(&one.url) == charts::normalize(&url))
+    {
+        return Err(failed(format!("{url} is already added.")));
+    }
+    added.push(Added {
+        name: name.into(),
+        url,
+    });
+    crate::write_json(&app, REPOSITORIES_FILE, &added).map_err(failed)
+}
+
+/// Removes a repository added by hand; one the cluster uses stays listed.
+#[tauri::command]
+pub fn remove_helm_repository(app: tauri::AppHandle, url: String) -> Result<(), ConnectError> {
+    let mut added: Vec<Added> = crate::read_json(&app, REPOSITORIES_FILE).map_err(failed)?;
+    added.retain(|one| charts::normalize(&one.url) != charts::normalize(&url));
+    crate::write_json(&app, REPOSITORIES_FILE, &added).map_err(failed)
+}
+
+fn keychain(url: &str) -> Result<keyring::Entry, ConnectError> {
+    Ok(keyring::Entry::new(
+        "binnacle",
+        &format!("helm-repository/{}", charts::normalize(url)),
+    )?)
+}
+
+/// The credentials of the repository at `url`, from the OS keychain; they never reach the webview.
+fn credentials(url: &str) -> Result<Option<Credentials>, ConnectError> {
+    match keychain(url)?.get_password() {
+        Err(keyring::Error::NoEntry) => Ok(None),
+        read => Ok(serde_json::from_str(&read?).ok()),
+    }
+}
+
+#[tauri::command]
+pub async fn helm_repository_charts(url: String) -> Result<Vec<Chart>, ConnectError> {
+    charts::charts(&url, credentials(&url)?.as_ref()).await
+}
+
+#[tauri::command]
+pub async fn helm_chart_versions(url: String, chart: String) -> Result<Vec<Version>, ConnectError> {
+    charts::versions(&url, &chart, credentials(&url)?.as_ref()).await
+}
+
+#[tauri::command]
+pub async fn helm_chart_files(
+    url: String,
+    chart: String,
+    version: String,
+) -> Result<Files, ConnectError> {
+    charts::files(&url, &chart, &version, credentials(&url)?.as_ref()).await
+}
+
+/// The username saved for the repository at `url`, or none; the password stays in the keychain.
+#[tauri::command]
+pub fn helm_repository_username(url: String) -> Result<Option<String>, ConnectError> {
+    Ok(credentials(&url)?.map(|saved| saved.username))
+}
+
+/// Keeps the credentials of the repository at `url` in the OS keychain; an empty password removes them.
+#[tauri::command]
+pub fn save_helm_repository_credentials(
+    url: String,
+    username: String,
+    password: String,
+) -> Result<(), ConnectError> {
+    let secret = if password.is_empty() {
+        String::new()
+    } else {
+        serde_json::to_string(&Credentials {
+            username: username.trim().into(),
+            password,
+        })?
+    };
+    crate::promql::store(keychain(&url)?, &secret)
+}
+
+/// Upgrades a release to `chart` at `version` of the repository at `url`, after the webview confirmed it. The app
+/// downloads the archive itself, so helm gets a file and never the credentials. Refused in read-only mode.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn helm_upgrade_from_repository(
+    app: tauri::AppHandle,
+    context: String,
+    namespace: String,
+    name: String,
+    url: String,
+    chart: String,
+    version: String,
+    values: String,
+) -> Result<(), ConnectError> {
+    crate::refuse_read_only(&app, &context)?;
+    let helm = helm(&app, &context)?;
+    let archive = charts::archive(&url, &chart, &version, credentials(&url)?.as_ref()).await?;
+    let file = ChartFile::write(&archive)?;
+    let path = file.0.to_string_lossy().into_owned();
+    helm.upgrade(&namespace, &name, &path, "", &values).await
+}
+
+/// A chart archive in the temporary directory, readable by this user only, removed when dropped.
+struct ChartFile(std::path::PathBuf);
+
+impl ChartFile {
+    fn write(archive: &[u8]) -> Result<Self, ConnectError> {
+        use std::io::Write;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("binnacle-chart-{}-{nanos}.tgz", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = Self(path);
+        options.open(&file.0)?.write_all(archive)?;
+        Ok(file)
+    }
+}
+
+impl Drop for ChartFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -96,5 +257,22 @@ mod tests {
         assert_eq!(super::binary(&clusters, "lab"), "/opt/helm/bin/helm");
         assert_eq!(super::binary(&clusters, "blank"), "helm");
         assert_eq!(super::binary(&clusters, "unknown"), "helm");
+    }
+
+    #[test]
+    fn a_chart_file_is_private_and_removed_after_use() {
+        let file = super::ChartFile::write(b"archive").unwrap();
+        let path = file.0.clone();
+        assert_eq!(std::fs::read(&path).unwrap(), b"archive");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        drop(file);
+        assert!(!path.exists());
     }
 }

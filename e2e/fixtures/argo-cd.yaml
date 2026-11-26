@@ -31,6 +31,7 @@ data:
   policy.csv: g, binnacle-viewer, role:readonly
 ---
 # The chart e2e-config in two versions, whose ConfigMap names its version: the sync history then holds two revisions.
+# Its README and default values are what the chart repository browser shows.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -41,6 +42,12 @@ data:
     apiVersion: v2
     name: e2e-config
     version: VERSION
+    appVersion: "1.VERSION"
+  README.md: |
+    # e2e-config VERSION
+    A ConfigMap that names its chart version.
+  values.yaml: |
+    greeting: hello
   configmap.yaml: |
     apiVersion: v1
     kind: ConfigMap
@@ -53,8 +60,8 @@ data:
     apiVersion: v1
     entries:
       e2e-config:
-        - { apiVersion: v2, name: e2e-config, version: 0.2.0, urls: [e2e-config-0.2.0.tgz] }
-        - { apiVersion: v2, name: e2e-config, version: 0.1.0, urls: [e2e-config-0.1.0.tgz] }
+        - { apiVersion: v2, name: e2e-config, version: 0.2.0, appVersion: "1.0.2.0", created: "2026-11-20T10:00:00Z", urls: [e2e-config-0.2.0.tgz] }
+        - { apiVersion: v2, name: e2e-config, version: 0.1.0, appVersion: "1.0.1.0", created: "2026-11-10T10:00:00Z", urls: [e2e-config-0.1.0.tgz] }
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -81,6 +88,8 @@ spec:
                 mkdir -p $chart/templates
                 sed "s/VERSION/$version/" /chart/Chart.yaml > $chart/Chart.yaml
                 sed "s/VERSION/$version/" /chart/configmap.yaml > $chart/templates/configmap.yaml
+                sed "s/VERSION/$version/" /chart/README.md > $chart/README.md
+                cp /chart/values.yaml $chart/
                 tar -czf /tmp/www/e2e-config-$version.tgz -C /tmp/$version e2e-config
               done
               cp /chart/index.yaml /tmp/www/
