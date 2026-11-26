@@ -309,12 +309,7 @@ pub fn merge(
 /// that repository. For an HTTP repository, the same scheme, host and port, under its path. For an OCI one, its
 /// registry, whose API and token paths are not under the repository path.
 pub fn in_scope(repository: &Url, target: &Url) -> bool {
-    let secure = match target.scheme() {
-        "https" => true,
-        "http" => loopback(target),
-        _ => false,
-    };
-    if !secure || target.host_str() != repository.host_str() {
+    if !secure(target) || target.host_str() != repository.host_str() {
         return false;
     }
     if repository.scheme() == "oci" {
@@ -328,6 +323,20 @@ pub fn in_scope(repository: &Url, target: &Url) -> bool {
     target.scheme() == repository.scheme()
         && target.port_or_known_default() == repository.port_or_known_default()
         && (target.path() == prefix || target.path().starts_with(&format!("{prefix}/")))
+}
+
+/// Whether the token realm of a challenge gets the credentials: the registry operator names it, so any realm over
+/// HTTPS (HTTP to this computer) does, but only when the registry itself challenged, not a host a redirect led to.
+fn realm_gets_credentials(repository: &Url, challenger: &Url, realm: &Url) -> bool {
+    secure(realm) && in_scope(repository, challenger)
+}
+
+fn secure(url: &Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => loopback(url),
+        _ => false,
+    }
 }
 
 fn loopback(url: &Url) -> bool {
@@ -689,7 +698,8 @@ impl<'a> Registry<'a> {
             Some((scheme, parameters)) if scheme.eq_ignore_ascii_case("bearer") => {
                 format!(
                     "Bearer {}",
-                    self.token(&challenge_parameters(parameters)).await?
+                    self.token(&answer.url, &challenge_parameters(parameters))
+                        .await?
                 )
             }
             _ => match self.credentials {
@@ -708,7 +718,11 @@ impl<'a> Registry<'a> {
     }
 
     /// A token from the realm of the challenge. The credentials go along only when the realm is the registry itself.
-    async fn token(&self, parameters: &BTreeMap<String, String>) -> Result<String, ConnectError> {
+    async fn token(
+        &self,
+        challenger: &Url,
+        parameters: &BTreeMap<String, String>,
+    ) -> Result<String, ConnectError> {
         let realm = parameters
             .get("realm")
             .and_then(|realm| Url::parse(realm).ok())
@@ -721,9 +735,13 @@ impl<'a> Registry<'a> {
                 url.query_pairs_mut().append_pair(key, value);
             }
         }
-        let authorization = self.credentials.map(basic);
+        let authorization = self
+            .credentials
+            .filter(|_| realm_gets_credentials(&self.repository, challenger, &realm))
+            .map(basic);
+        // The realm is the scope of this request, so a redirect away from it drops the credentials.
         let body = fetch(
-            &self.repository,
+            &realm,
             &url,
             authorization.as_deref(),
             "application/json",
@@ -860,15 +878,27 @@ fn unpack(archive: &[u8]) -> Result<Files, ConnectError> {
     let gzip = flate2::read::GzDecoder::new(archive).take(UNPACKED_LIMIT);
     let mut tar = tar::Archive::new(gzip);
     let mut files = Files::default();
+    let (mut readme, mut values) = (false, false);
     for entry in tar.entries().map_err(unreadable)? {
         let mut entry = entry.map_err(unreadable)?;
         let path = entry.path().map_err(unreadable)?.into_owned();
         let parts: Vec<_> = path.components().collect();
-        let [_, file] = parts[..] else { continue };
-        let file = file.as_os_str().to_string_lossy().to_ascii_lowercase();
-        let target = match file.as_str() {
-            "values.yaml" => &mut files.values,
-            "readme.md" | "readme.txt" | "readme" => &mut files.readme,
+        let [
+            std::path::Component::Normal(_),
+            std::path::Component::Normal(file),
+        ] = parts[..]
+        else {
+            continue;
+        };
+        let target = match file.to_str() {
+            Some("values.yaml") if !values => {
+                values = true;
+                &mut files.values
+            }
+            Some("README.md") if !readme => {
+                readme = true;
+                &mut files.readme
+            }
             _ => continue,
         };
         let mut bytes = Vec::new();
@@ -879,6 +909,9 @@ fn unpack(archive: &[u8]) -> Result<Files, ConnectError> {
         *target = String::from_utf8_lossy(&bytes).into_owned();
         if entry.size() > FILE_LIMIT {
             target.push_str("\n\n[cut at 1 MiB]");
+        }
+        if readme && values {
+            break;
         }
     }
     Ok(files)
@@ -904,6 +937,8 @@ mod tests {
         ];
         let helm_repositories = [
             json!({ "metadata": { "namespace": "flux-system", "name": "podinfo" }, "spec": { "url": "https://stefanprodan.github.io/podinfo" } }),
+            // Flux requires the oci:// scheme of a HelmRepository of type oci.
+            json!({ "metadata": { "namespace": "flux-system", "name": "acme" }, "spec": { "type": "oci", "url": "oci://ghcr.io/acme/flux" } }),
         ];
         let helm_releases = [
             json!({ "metadata": { "namespace": "apps", "name": "podinfo" }, "spec": { "chart": { "spec": {
@@ -966,6 +1001,12 @@ mod tests {
                     "oci://ghcr.io/acme/charts",
                     false,
                     vec!["Application argocd/multi api 1.*".to_owned()]
+                ),
+                (
+                    "acme",
+                    "oci://ghcr.io/acme/flux",
+                    false,
+                    vec!["HelmRepository flux-system/acme  ".to_owned()]
                 ),
                 (
                     "bitnami",
@@ -1040,6 +1081,39 @@ mod tests {
             &url("oci://localhost:5000/charts"),
             &url("http://localhost:5000/v2/charts/a/tags/list")
         ));
+    }
+
+    #[test]
+    fn the_token_realm_a_registry_names_gets_the_credentials_over_https_only() {
+        let hub = url("oci://registry-1.docker.io/bitnamicharts");
+        let challenger = url("https://registry-1.docker.io/v2/bitnamicharts/redis/tags/list");
+        assert!(
+            realm_gets_credentials(&hub, &challenger, &url("https://auth.docker.io/token")),
+            "another https realm"
+        );
+        let ghcr = url("oci://ghcr.io/acme/charts");
+        assert!(
+            realm_gets_credentials(
+                &ghcr,
+                &url("https://ghcr.io/v2/acme/charts/api/tags/list"),
+                &url("https://ghcr.io/token")
+            ),
+            "the registry's own realm"
+        );
+        assert!(
+            !realm_gets_credentials(&hub, &challenger, &url("http://auth.docker.io/token")),
+            "plain HTTP realm"
+        );
+        assert!(realm_gets_credentials(
+            &url("oci://localhost:5000/c"),
+            &url("http://localhost:5000/v2/c/a/tags/list"),
+            &url("http://localhost:5000/token")
+        ));
+        let cdn = url("https://production.cloudflare.docker.com/blob");
+        assert!(
+            !realm_gets_credentials(&hub, &cdn, &url("https://auth.docker.io/token")),
+            "a challenge from a host a redirect led to"
+        );
     }
 
     #[tokio::test]
@@ -1163,7 +1237,9 @@ generated: "2026-11-20T10:00:00Z"
             ("demo/Chart.yaml", b"name: demo"),
             ("demo/values.yaml", b"replicas: 1\n"),
             ("demo/charts/sub/values.yaml", b"nested: true\n"),
+            ("demo/readme.txt", b"not the README"),
             ("demo/README.md", &big),
+            ("demo/values.yaml", b"a second one, after both were found\n"),
         ]))
         .unwrap();
         assert_eq!(files.values, "replicas: 1\n");
@@ -1173,5 +1249,14 @@ generated: "2026-11-20T10:00:00Z"
             FILE_LIMIT as usize + "\n\n[cut at 1 MiB]".len()
         );
         assert!(unpack(b"not a gzip").is_err());
+
+        // A small archive that expands past the bound is read no further.
+        let zeros = vec![0; UNPACKED_LIMIT as usize + 1];
+        let bomb = tgz(&[
+            ("demo/filler.bin", &zeros),
+            ("demo/values.yaml", b"late: true\n"),
+        ]);
+        assert!(bomb.len() < 1 << 20);
+        assert!(unpack(&bomb).map_or(true, |files| files.values.is_empty()));
     }
 }
