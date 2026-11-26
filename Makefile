@@ -163,7 +163,8 @@ eso: cluster
 	docker exec k3d-$(CLUSTER)-server-0 kubectl -n external-secrets rollout status deploy/external-secrets-webhook --timeout=180s
 	docker exec k3d-$(CLUSTER)-server-0 kubectl -n external-secrets rollout status deploy/external-secrets --timeout=180s
 
-lint: dev-image ## Run clippy with warnings as errors and the TypeScript check
+lint: dev-image ## Run clippy with warnings as errors, the TypeScript check and the case-only file name check
+	scripts/check-case-collisions.sh
 	@mkdir -p node_modules
 	$(RUN) sh -c '$(INSTALL) && $(PNPM) exec tsc --noEmit && cargo clippy --workspace --all-targets --locked -- -D warnings'
 
