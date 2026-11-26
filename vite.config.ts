@@ -12,6 +12,10 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react()],
 
+  // Vite keys its dependency cache on the lockfile, not on the imports. A dependency that a story starts to import
+  // after the cache was built is optimized mid-run, and the reload that follows kills the story iframes still loading.
+  optimizeDeps: { include: ["@tauri-apps/api/mocks"] },
+
   // Vitest replaces CSS with an empty string unless told otherwise; the contrast test reads the tokens.
   test: {
     css: { include: /tokens\.css/ },
