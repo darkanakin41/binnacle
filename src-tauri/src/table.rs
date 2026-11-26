@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use binnacle_kube::list_metrics;
 use binnacle_kube::provenance::Rule;
-use binnacle_kube::store::{Filter, Grouping, Sent, Sort, TableStore};
+use binnacle_kube::store::{Filter, Grouping, Sent, Sort, TableStore, Window};
 use binnacle_kube::{ConnectError, Update, WatchManager};
+use serde::Serialize;
 use tauri::async_runtime::JoinHandle;
-use tauri::ipc::{Channel, InvokeResponseBody, Response};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 
 /// Changes to a view reach the webview at most this often, several changes to one row as one.
@@ -24,6 +25,14 @@ struct View {
     /// Feed the store from the watch, and the metrics for pods and nodes; closing the view stops them, which leaves
     /// the watch.
     feeds: Vec<JoinHandle<()>>,
+}
+
+/// A window the webview asked for, which it shows even while the list holds its rows still.
+#[derive(Serialize)]
+struct Asked<'a> {
+    asked: bool,
+    #[serde(flatten)]
+    window: Window<'a>,
 }
 
 #[derive(Default)]
@@ -83,6 +92,33 @@ impl TableViews {
             Some(view) => view.feeds.push(feed),
             None => feed.abort(),
         }
+    }
+
+    /// Sends the window on the view's channel rather than as the command's reply: the webview gets the channel's
+    /// messages in order, while a reply could arrive before an update sent earlier, whose rows would then stay.
+    fn window(
+        &self,
+        view: u32,
+        offset: usize,
+        limit: usize,
+        sort: Option<Sort>,
+        filter: Option<Filter>,
+        grouping: Option<Grouping>,
+    ) -> Result<(), String> {
+        let mut views = self.views.lock().unwrap();
+        let view = views.get_mut(&view).ok_or("no such table view")?;
+        view.store
+            .set_query(sort.unwrap_or_default(), filter.unwrap_or_default())?;
+        view.store.set_grouping(grouping);
+        view.flushed_rev = view.store.rev();
+        let window = Asked {
+            asked: true,
+            window: view.store.window(offset, limit, &mut view.sent),
+        };
+        let json = serde_json::to_string(&window).map_err(|error| error.to_string())?;
+        view.updates
+            .send(json.into())
+            .map_err(|error| error.to_string())
     }
 
     fn flush(&self) {
@@ -181,17 +217,8 @@ pub fn table_window(
     sort: Option<Sort>,
     filter: Option<Filter>,
     grouping: Option<Grouping>,
-) -> Result<Response, String> {
-    let mut views = views.views.lock().unwrap();
-    let view = views.get_mut(&view).ok_or("no such table view")?;
-    view.store
-        .set_query(sort.unwrap_or_default(), filter.unwrap_or_default())?;
-    view.store.set_grouping(grouping);
-    view.flushed_rev = view.store.rev();
-    let window = view.store.window(offset, limit, &mut view.sent);
-    Ok(Response::new(
-        serde_json::to_string(&window).map_err(|error| error.to_string())?,
-    ))
+) -> Result<(), String> {
+    views.window(view, offset, limit, sort, filter, grouping)
 }
 
 #[tauri::command]
@@ -258,5 +285,42 @@ mod tests {
         assert_eq!(update["total"], 3);
         assert_eq!(update["rows"][0]["name"], "a");
         assert!(!views.with_store(id + 1, |_| ()));
+    }
+
+    #[test]
+    fn sends_an_asked_window_on_the_channel_after_the_updates_before_it() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let messages = sent.clone();
+        let views = TableViews::default();
+        let id = views.open(
+            "Pod",
+            Vec::new(),
+            Channel::new(move |body| {
+                if let InvokeResponseBody::Json(json) = body {
+                    messages.lock().unwrap().push(json);
+                }
+                Ok(())
+            }),
+        );
+        views.with_store(id, |store| store.apply_page(pods(&["a", "b"])));
+        views.flush();
+        let filter = Filter {
+            text: "b".into(),
+            ..Filter::default()
+        };
+        views.window(id, 0, 10, None, Some(filter), None).unwrap();
+
+        let sent: Vec<serde_json::Value> = sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|json| serde_json::from_str(json).unwrap())
+            .collect();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].get("asked").is_none());
+        assert_eq!(sent[1]["asked"], true);
+        assert_eq!(sent[1]["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(sent[1]["rows"][0]["name"], "b");
+        assert!(views.window(id + 1, 0, 10, None, None, None).is_err());
     }
 }

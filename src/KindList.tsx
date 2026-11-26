@@ -148,8 +148,9 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
       if ("live" in update) return setOutage(undefined);
       if ("error" in update) return setError(update.error.message);
       setError(undefined);
-      // Updates leave out what did not change.
-      setShown((before) => ({ ...before, ...update, ...(holding.current && { rows: before.rows, offset: before.offset }) }));
+      // Updates leave out what did not change; while the list holds, only an asked window moves its rows.
+      const { asked, ...changes } = update;
+      setShown((before) => ({ ...before, ...changes, ...(holding.current && !asked && { rows: before.rows, offset: before.offset }) }));
     }).then(
       (id) => {
         if (closed) return closeTable(id);
@@ -167,10 +168,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   useEffect(() => {
     if (view === undefined || range.limit === 0) return;
     tableWindow(view, range.offset, range.limit, sort, filter, grouping).then(
-      (window) => {
-        setLabelError(undefined);
-        setShown((before) => ({ ...before, ...window }));
-      },
+      () => setLabelError(undefined),
       (reason) => setLabelError(String(reason)),
     );
   }, [view, range, sort, filter, grouping, held]);

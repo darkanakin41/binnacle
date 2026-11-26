@@ -71,8 +71,10 @@ export function badgeOf({ statuses, problems }: Counts): Problems | undefined {
 
 // `total` counts the entries, `count` the rows that pass the filter, `all` every row, `hidden` the rows it hides by default:
 // completed pods, Helm release Secrets. `remaining` is set while the first list pages in: the rows not received yet, as
-// the server estimates them. Updates leave out `columns`, `rows` and `counts` when they did not change.
+// the server estimates them. Updates leave out `columns`, `rows` and `counts` when they did not change. `asked` marks the
+// window `tableWindow` asked for.
 export type Window = {
+  asked?: true;
   total: number;
   offset: number;
   count: number;
@@ -124,8 +126,8 @@ export function openTable(
   return invoke("open_table", { context, group, kind, namespace, updates });
 }
 
-// `limit` is the visible rows plus overscan.
-export function tableWindow(view: number, offset: number, limit: number, sort?: Sort, filter?: Filter, grouping?: Grouping): Promise<Window> {
+// `limit` is the visible rows plus overscan. The window arrives on the channel `openTable` gave, after the updates before it.
+export function tableWindow(view: number, offset: number, limit: number, sort?: Sort, filter?: Filter, grouping?: Grouping): Promise<void> {
   return invoke("table_window", { view, offset, limit, sort, filter, grouping });
 }
 
