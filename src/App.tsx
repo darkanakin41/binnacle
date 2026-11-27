@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button } from "./components/atoms/Button/Button";
 import { ClusterSidebar, type LiveBadge } from "./ClusterSidebar";
@@ -28,6 +28,8 @@ import { FORWARDS_VIEW, PortForwards, type SavedForwards } from "./PortForwards"
 import { Overview } from "./OverviewView";
 import { HELM_VIEW, HelmView } from "./HelmView";
 import { HELM_REPOSITORIES_VIEW, HelmRepositoriesView } from "./HelmRepositoriesView";
+import { UpdateNotice } from "./components/molecules/UpdateNotice/UpdateNotice";
+import { checksOnStart, type AppSettings, type Available, type UpdateState } from "./updates";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
@@ -50,6 +52,8 @@ export default function App() {
   const [layouts, setLayouts] = useState<SavedLayouts>();
   // Undefined until loaded, and after a failed load, so a save never replaces a file the app could not read.
   const [clusterSettings, setClusterSettings] = useState<AllClusterSettings>();
+  const [appSettings, setAppSettings] = useState<AppSettings>();
+  const [update, setUpdate] = useState<UpdateState>();
   const home = useHome(setConnected, clusterSettings ?? {});
   const [keys, setKeys] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -156,7 +160,29 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // `quiet` keeps a failed or empty check off the screen: the check on start runs unasked.
+  const checkUpdate = (quiet: boolean) =>
+    invoke<Available | null>("check_update").then(
+      (available) => (available ? setUpdate({ available }) : quiet || setUpdate({ upToDate: true })),
+      (reason) => (quiet ? console.error(reason) : setUpdate({ error: String(reason) })),
+    );
+
+  const installUpdate = (available: Available) => {
+    setUpdate({ downloading: available, downloaded: 0, total: null });
+    const progress = new Channel<{ downloaded: number; total: number | null }>();
+    progress.onmessage = ({ downloaded, total }) => setUpdate({ downloading: available, downloaded, total });
+    // On success the app restarts into the new version, so only a failure comes back.
+    invoke<void>("install_update", { progress }).catch((reason) => setUpdate({ error: String(reason) }));
+  };
+
   useEffect(() => {
+    invoke<AppSettings | null>("load_app_settings").then(
+      (saved) => {
+        setAppSettings(saved ?? {});
+        if (checksOnStart(saved ?? {})) checkUpdate(true);
+      },
+      (reason) => setError(`Settings unreadable: ${reason}`),
+    );
     invoke<AllClusterSettings | null>("load_cluster_settings").then(
       (saved) => setClusterSettings(saved ?? {}),
       (reason) => setError(`Cluster settings unreadable: ${reason}`),
@@ -178,6 +204,11 @@ export default function App() {
     save("save_cluster_settings", { settings: all });
   };
 
+  const changeAppSettings = (next: AppSettings) => {
+    setAppSettings(next);
+    save("save_app_settings", { settings: next });
+  };
+
   const chooseTheme = (choice: typeof theme) => {
     setTheme(choice);
     applyTheme(choice);
@@ -192,6 +223,7 @@ export default function App() {
     { id: "settings", label: "Open settings", keys: ["Ctrl", ","], run: () => openSettings() },
     { id: "keys", label: "Show all keys", keys: ["?"], run: () => setKeys(true) },
     { id: "forwards", label: "Show port forwards", run: () => openForwards() },
+    { id: "updates", label: "Check for updates", run: () => checkUpdate(false) },
     ...THEMES.map(({ id, label }) => ({ id: `theme:${id}`, label: `Choose theme: ${label}`, run: () => chooseTheme(id) })),
   ];
 
@@ -312,6 +344,8 @@ export default function App() {
                           onConnect={home.open}
                           layouts={layouts ?? {}}
                           onSavedForwards={saveForwards}
+                          appSettings={appSettings}
+                          onAppSettings={changeAppSettings}
                         />
                       );
                     const resource = viewResource(view);
@@ -408,6 +442,11 @@ export default function App() {
         onOpen={openResource}
       />
       <StatusBar
+        notice={
+          update && (
+            <UpdateNotice state={update} onInstall={() => "available" in update && installUpdate(update.available)} onDismiss={() => setUpdate(undefined)} />
+          )
+        }
         hints={
           palette
             ? PALETTE_HINTS

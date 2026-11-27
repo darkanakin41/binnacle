@@ -29,3 +29,9 @@ arboard = { version = "3", default-features = false }
 # The token or password of a direct PromQL source, in the Secret Service on Linux and the Credential Manager on Windows.
 keyring = { version = "3", features = ["sync-secret-service", "windows-native"] }
 tauri-plugin-opener = "2"
+# Signed updates from the GitHub releases: see src/updates.rs.
+tauri-plugin-updater = "2"
+
+[dev-dependencies]
+# A mock app runs the updater against a local server in the tests of src/updates.rs.
+tauri = { version = "2", features = ["test"] }

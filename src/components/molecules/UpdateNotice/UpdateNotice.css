@@ -1,0 +1,13 @@
+.update-notice {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--fg);
+}
+
+/* The status bar is 24px high. */
+.update-notice .btn.sm {
+  height: 20px;
+  font-size: var(--t11);
+}

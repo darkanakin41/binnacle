@@ -22,6 +22,7 @@ mod promql;
 mod secrets;
 pub mod shell;
 pub mod table;
+mod updates;
 
 #[derive(Serialize)]
 struct HomeCluster {
@@ -879,6 +880,19 @@ fn save_cluster_settings(app: tauri::AppHandle, settings: serde_json::Value) -> 
     save_config(&app, CLUSTERS_FILE, &settings)
 }
 
+/// The global settings, such as Settings > General > Check for updates, from `settings.json` in the app config
+/// directory, or null before the first save. The webview owns their shape.
+#[tauri::command]
+fn load_app_settings(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    load_config(&app, "settings.json")
+}
+
+/// Not async, so saves land in the order the webview sends them.
+#[tauri::command]
+fn save_app_settings(app: tauri::AppHandle, settings: serde_json::Value) -> Result<(), String> {
+    save_config(&app, "settings.json", &settings)
+}
+
 /// The kubeconfig the app reads, as the user would name it, and the connection overrides of every context.
 #[tauri::command]
 fn connection_settings(app: tauri::AppHandle) -> Result<serde_json::Value, ConnectError> {
@@ -939,6 +953,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(secrets::Clipboard::default())
         .manage(table::TableViews::default())
         .manage(logs::LogViews::default())
@@ -1045,6 +1060,10 @@ pub fn run() {
             save_layouts,
             load_cluster_settings,
             save_cluster_settings,
+            load_app_settings,
+            save_app_settings,
+            updates::check_update,
+            updates::install_update,
             connection_settings,
             save_connection,
             table::open_table,

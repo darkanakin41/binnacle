@@ -9,6 +9,7 @@ Download the files from the [releases page](https://github.com/darkanakin41/binn
 | `Binnacle_<version>_amd64.deb` | Debian and Ubuntu |
 | `Binnacle_<version>_universal.dmg` | macOS on Apple Silicon and Intel |
 | `SHA256SUMS-windows`, `SHA256SUMS-linux`, `SHA256SUMS-macos` | Checksums of the files above |
+| `latest.json`, `*.sig`, `Binnacle_<version>_universal.app.tar.gz` | The updater of installed apps: see [Updates](#updates) |
 
 To download from a terminal:
 
@@ -71,6 +72,18 @@ chmod +x Binnacle_0.1.0_amd64.AppImage
 ```
 
 If the window opens blank or white, start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Binnacle_0.1.0_amd64.AppImage`.
+
+## Updates
+
+When Binnacle starts, it checks the releases page for a newer version. The check never installs anything by itself:
+
+1. The status bar shows "A new version is available".
+2. Click **Install and restart** to download it, or **Later** to keep the current version.
+3. Binnacle downloads the new version, checks its signature, installs it and restarts. It refuses a download whose signature does not match.
+
+To check at any time, open the command palette with Ctrl+K and run **Check for updates**. To stop the check at start, turn off Settings > General > **Check for updates**.
+
+The Windows installer, the macOS app and the AppImage update themselves. The `.deb` package does not: Binnacle shows a link to the releases page instead. Download the new `.deb` and install it with `sudo apt install ./Binnacle_<version>_amd64.deb`.
 
 ## Check that it works
 
