@@ -55,6 +55,10 @@ services:
         REGISTRY:
     volumes:
       - xwin-cache:/xwin-cache
+    # The updater signing key of `make release-windows`, from the environment that runs it.
+    environment:
+      - TAURI_SIGNING_PRIVATE_KEY
+      - TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 
 volumes:
   xwin-cache:

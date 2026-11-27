@@ -8,6 +8,12 @@ on:
       tag:
         type: string
         required: true
+    # The updater signing key: see docs/maintainer/updates.md.
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: true
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -44,6 +50,9 @@ jobs:
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: make release-linux VERSION="${TAG#v}"
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
@@ -58,6 +67,9 @@ jobs:
           ref: ${{ env.TAG }}
           persist-credentials: false
       - run: make release-windows VERSION="${TAG#v}"
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -79,6 +91,9 @@ jobs:
         with:
           node-version: 24
       - run: make release-macos VERSION="${TAG#v}"
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos
@@ -97,9 +112,22 @@ jobs:
           path: assets
           merge-multiple: true
       # semantic-release creates the release with its notes; a tag pushed by hand has none yet.
+      # latest.json is the manifest installed apps read from the latest release: each platform's bundle and signature.
+      # The universal macOS archive serves both Mac architectures.
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes ""
-          gh release upload "$TAG" assets/* --clobber
+          version="${TAG#v}"
+          cd assets
+          appimage=$(ls "Binnacle_${version}"_*.AppImage)
+          setup=$(ls "Binnacle_${version}"_*-setup.exe)
+          app="Binnacle_${version}_universal.app.tar.gz"
+          notes=$(gh release view "$TAG" --json body --jq .body)
+          platform() { jq -n --arg url "https://github.com/$GH_REPO/releases/download/$TAG/$1" --arg signature "$(cat "$1.sig")" '{$url, $signature}'; }
+          jq -n --arg version "$version" --arg notes "${notes:-Binnacle $version}" --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson linux "$(platform "$appimage")" --argjson windows "$(platform "$setup")" --argjson mac "$(platform "$app")" \
+            '{$version, $notes, $pub_date, platforms: {"linux-x86_64": $linux, "windows-x86_64": $windows, "darwin-aarch64": $mac, "darwin-x86_64": $mac}}' \
+            > latest.json
+          gh release upload "$TAG" ./* --clobber

@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint secrets fmt fmt-check licences ci dev-image cluster cert-manager traefik cluster-delete soak bench bench-check release-linux release-windows release-macos workflows
+.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint secrets fmt fmt-check licences ci dev-image cluster cert-manager traefik cluster-delete soak bench bench-check release-linux release-windows release-macos updater-key workflows
 
 # Settings of this checkout only, such as a registry mirror: see README.md, Registry mirror.
 -include local.mk
@@ -298,30 +298,41 @@ bench: dev-image ## Run the benchmark scenarios on the k3d cluster $(BENCH_CLUST
 bench-check: bench ## Run the benchmarks, print them against scripts/bench/baseline.json, and fail when a gating one regresses
 	$(RUN) node scripts/bench/check.mjs scripts/bench/baseline.json target/bench/results.json target/bench/summary.md
 
+# Installed apps update from the release bundles, so a release never ships them unsigned: see docs/maintainer/updates.md.
+updater-key:
+	@test -n "$$TAURI_SIGNING_PRIVATE_KEY" || { echo 'TAURI_SIGNING_PRIVATE_KEY is not set: the release bundles need the updater signing key' >&2; exit 1; }
+	@! grep -q '"pubkey": ""' src-tauri/tauri.conf.json || { echo 'plugins.updater.pubkey in src-tauri/tauri.conf.json is empty: set the updater public key' >&2; exit 1; }
+
 # Runs on the host like `make dev`: the bundles link against the system WebKitGTK. The version overrides the one in
 # tauri.conf.json, which sets the app version and the bundle names; Cargo keeps its own.
-release-linux: ## Build the Linux AppImage and .deb on the host, with SHA-256 checksums, into target/release-linux
+release-linux: updater-key ## Build the Linux AppImage and .deb on the host, with SHA-256 checksums, into target/release-linux
 	$(INSTALL)
 	$(PNPM) tauri build --bundles appimage,deb --config '{"version":"$(VERSION)"}'
 	rm -rf $(RELEASE_DIR) && mkdir -p $(RELEASE_DIR)
-	cp target/release/bundle/appimage/Binnacle_$(VERSION)_*.AppImage target/release/bundle/deb/Binnacle_$(VERSION)_*.deb $(RELEASE_DIR)/
+	cp target/release/bundle/appimage/Binnacle_$(VERSION)_*.AppImage target/release/bundle/appimage/Binnacle_$(VERSION)_*.AppImage.sig \
+		target/release/bundle/deb/Binnacle_$(VERSION)_*.deb $(RELEASE_DIR)/
 	cd $(RELEASE_DIR) && sha256sum * > SHA256SUMS-linux
 
 # Cross-compiles from Linux in Docker: cargo-xwin links against the MSVC SDK it keeps in the xwin-cache volume. Unsigned.
-release-windows: ## Build the Windows NSIS installer in Docker, with its SHA-256 checksum, into target/release-windows
+release-windows: updater-key ## Build the Windows NSIS installer in Docker, with its SHA-256 checksum, into target/release-windows
 	@mkdir -p node_modules
 	$(COMPOSE) build windows
 	$(COMPOSE) run --rm windows sh -c '$(INSTALL) \
 		&& $(PNPM) tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis --config "{\"version\":\"$(VERSION)\"}" \
 		&& rm -rf $(WINDOWS_RELEASE_DIR) && mkdir -p $(WINDOWS_RELEASE_DIR) \
-		&& cp /cargo-target/x86_64-pc-windows-msvc/release/bundle/nsis/Binnacle_$(VERSION)_*-setup.exe $(WINDOWS_RELEASE_DIR)/ \
+		&& cp /cargo-target/x86_64-pc-windows-msvc/release/bundle/nsis/Binnacle_$(VERSION)_*-setup.exe \
+			/cargo-target/x86_64-pc-windows-msvc/release/bundle/nsis/Binnacle_$(VERSION)_*-setup.exe.sig $(WINDOWS_RELEASE_DIR)/ \
 		&& cd $(WINDOWS_RELEASE_DIR) && sha256sum * > SHA256SUMS-windows'
 
 # Runs on a Mac host like release-linux: an unsigned universal build, for Apple Silicon and Intel.
-release-macos: ## Build the unsigned universal macOS .dmg on a Mac host, with its SHA-256 checksum, into target/release-macos
+# The updater replaces the .app from its archive, which the bundler names without a version: renamed, it stays apart
+# from the archives of other releases.
+release-macos: updater-key ## Build the unsigned universal macOS .dmg on a Mac host, with its SHA-256 checksum, into target/release-macos
 	rustup target add aarch64-apple-darwin x86_64-apple-darwin
 	$(INSTALL)
-	$(PNPM) tauri build --target universal-apple-darwin --bundles dmg --config '{"version":"$(VERSION)"}'
+	$(PNPM) tauri build --target universal-apple-darwin --bundles app,dmg --config '{"version":"$(VERSION)"}'
 	rm -rf $(MACOS_RELEASE_DIR) && mkdir -p $(MACOS_RELEASE_DIR)
 	cp target/universal-apple-darwin/release/bundle/dmg/Binnacle_$(VERSION)_universal.dmg $(MACOS_RELEASE_DIR)/
+	cp target/universal-apple-darwin/release/bundle/macos/Binnacle.app.tar.gz $(MACOS_RELEASE_DIR)/Binnacle_$(VERSION)_universal.app.tar.gz
+	cp target/universal-apple-darwin/release/bundle/macos/Binnacle.app.tar.gz.sig $(MACOS_RELEASE_DIR)/Binnacle_$(VERSION)_universal.app.tar.gz.sig
 	cd $(MACOS_RELEASE_DIR) && shasum -a 256 * > SHA256SUMS-macos
