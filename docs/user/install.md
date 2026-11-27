@@ -1,19 +1,19 @@
 # Install Binnacle
 
-Download the files from the [releases page](https://forgejo.local.darkanakin41.com/projects/binnacle/releases) in a browser where you are signed in to Forgejo. The repository is private, so a plain `curl` of a download link gets a 404. Each release has:
+Download the files from the [releases page](https://github.com/darkanakin41/binnacle/releases). Each release has:
 
 | File | For |
 |---|---|
 | `Binnacle_<version>_x64-setup.exe` | Windows 10 and 11 |
 | `Binnacle_<version>_amd64.AppImage` | Any x86-64 Linux desktop |
 | `Binnacle_<version>_amd64.deb` | Debian and Ubuntu |
-| `SHA256SUMS-windows`, `SHA256SUMS-linux` | Checksums of the files above |
+| `Binnacle_<version>_universal.dmg` | macOS on Apple Silicon and Intel |
+| `SHA256SUMS-windows`, `SHA256SUMS-linux`, `SHA256SUMS-macos` | Checksums of the files above |
 
-To download from a terminal, create a token in Forgejo (Settings > Applications, scope `read:repository`) and send it with each request:
+To download from a terminal:
 
 ```sh
-TOKEN=<your token>
-curl -fLO -H "Authorization: token $TOKEN" https://forgejo.local.darkanakin41.com/projects/binnacle/releases/download/v0.1.0/Binnacle_0.1.0_amd64.AppImage
+curl -fLO https://github.com/darkanakin41/binnacle/releases/download/v0.1.0/Binnacle_0.1.0_amd64.AppImage
 ```
 
 The examples below use version `0.1.0`. Replace it with the version you download.
@@ -26,6 +26,15 @@ Binnacle reads your kubeconfig and never writes it: see [Cluster access](../../R
 2. Optional: check the file against `SHA256SUMS-windows`. In PowerShell, run `Get-FileHash .\Binnacle_0.1.0_x64-setup.exe` and compare the hash.
 3. Run the installer. The installer is not signed yet, so Windows SmartScreen can block it. Click **More info**, then **Run anyway**.
 4. Start Binnacle from the Start menu.
+
+## macOS
+
+1. Download `Binnacle_0.1.0_universal.dmg`.
+2. Optional: check the file against `SHA256SUMS-macos`. In Terminal, run `cd ~/Downloads && shasum -a 256 --check SHA256SUMS-macos`.
+3. Open the `.dmg` and drag Binnacle to Applications.
+4. Start Binnacle. The app is not signed yet, so macOS blocks it at the first start. Do one of these:
+   - Open System Settings > Privacy & Security, find the message about Binnacle, and click **Open Anyway**.
+   - In Terminal, run `xattr -dr com.apple.quarantine /Applications/Binnacle.app`, then start Binnacle again.
 
 ## Ubuntu and Debian
 
