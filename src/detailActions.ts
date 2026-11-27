@@ -30,9 +30,8 @@ export function headerActions(detail: Element): HeaderAction[] {
   });
 }
 
-/** The detail labelled "<Kind> <name>", the one in the active pane first. */
-export const findDetail = (label: string) =>
-  document.querySelector(`.dv-active-group section.detail[aria-label="${CSS.escape(label)}"]`) ?? document.querySelector(`section.detail[aria-label="${CSS.escape(label)}"]`);
+/** The detail of the object `resourceView` names `view`; a namesake in another namespace or cluster is not it. */
+export const findDetail = (view: string) => document.querySelector(`section.detail[data-view="${CSS.escape(view)}"]`);
 
 /** The enabled actions of the detail that holds the focus, else of the one the active pane shows. */
 export function selectedDetailActions(): DetailActions | undefined {

@@ -54,6 +54,8 @@ export type DetailViews = { logs?: () => void; editYaml?: () => void };
 type Props = {
   /** The tab it opens at, the Overview when absent. */
   start?: string;
+  /** Who the detail is, as `resourceView` names it, so a row menu reads the actions of this object and no namesake's. */
+  view?: string;
   kind: string;
   name: string;
   /** Undefined while it loads. */
@@ -86,7 +88,7 @@ type Props = {
 };
 
 /** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its events. */
-export function ResourceDetail({ start = "overview", kind, name, detail, error, onOpen, actions, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
+export function ResourceDetail({ start = "overview", view: identity, kind, name, detail, error, onOpen, actions, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
   const [view, setView] = useState(start);
   const [logStart, setLogStart] = useState<LogStart>();
   // The version in edit: a new version of the object ends the edit.
@@ -127,7 +129,7 @@ export function ResourceDetail({ start = "overview", kind, name, detail, error, 
   const meta = [object?.metadata.namespace, object?.spec?.nodeName, object?.status?.podIP, created && `created ${age(created)} ago`];
 
   return (
-    <section className="detail" aria-label={`${kind} ${name}`} data-region="detail" onKeyDown={onKeyDown}>
+    <section className="detail" aria-label={`${kind} ${name}`} data-view={identity} data-region="detail" onKeyDown={onKeyDown}>
       <DetailHeader
         kind={kind}
         name={name}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Resource } from "./Palette";
 import { findDetail, headerActions, type HeaderAction } from "./detailActions";
+import { resourceView } from "./ResourceView";
 import { ContextMenu, type MenuItem } from "./components/molecules/ContextMenu/ContextMenu";
 
 type Props = {
@@ -19,13 +20,13 @@ const same = (a: HeaderAction[], b: HeaderAction[]) =>
  */
 export function RowMenu({ resource, at, onClose }: Props) {
   const { kind, namespace, name } = resource;
-  const label = `${kind} ${name}`;
+  const view = resourceView(resource);
   const [actions, setActions] = useState<HeaderAction[]>([]);
   const shown = useRef(actions);
 
   useEffect(() => {
     const read = () => {
-      const detail = findDetail(label);
+      const detail = findDetail(view);
       const next = detail ? headerActions(detail) : [];
       if (same(next, shown.current)) return;
       shown.current = next;
@@ -36,7 +37,7 @@ export function RowMenu({ resource, at, onClose }: Props) {
     const observer = new MutationObserver(read);
     observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["disabled", "aria-describedby"] });
     return () => observer.disconnect();
-  }, [label]);
+  }, [view]);
 
   const copy = (text: string) => navigator.clipboard.writeText(text).catch(() => {});
   const items: MenuItem[] = [

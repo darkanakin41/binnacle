@@ -51,13 +51,26 @@ const resourceOf = (object: KubeObject): Resource => ({
   name: object.metadata.name,
 });
 
-/** A list row beside the detail it opened, as KindList wires them: right-click or Shift F10 opens the menu. */
-function Row({ object }: { object: KubeObject; denied?: string[] }) {
+const deletes = fn();
+
+/**
+ * A list row beside the detail it opened, as KindList wires them: right-click or Shift F10 opens the menu. With a
+ * `namesake`, the detail of that object is open first, and the row's own detail mounts on "Show the detail".
+ */
+function Row({ object, namesake }: { object: KubeObject; denied?: string[]; namesake?: KubeObject }) {
   const resource = resourceOf(object);
   const row = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ x: number; y: number }>();
+  const [mounted, setMounted] = useState(!namesake);
+  const view = (resource: Resource) => <ResourceView resource={resource} onOpen={fn()} onLogs={fn()} onShell={fn()} onForwarded={fn()} onSettings={fn()} />;
   return (
     <>
+      {namesake && view(resourceOf(namesake))}
+      {!mounted && (
+        <button type="button" onClick={() => setMounted(true)}>
+          Show the detail
+        </button>
+      )}
       <button
         ref={row}
         type="button"
@@ -69,7 +82,7 @@ function Row({ object }: { object: KubeObject; denied?: string[] }) {
       >
         {resource.name}
       </button>
-      <ResourceView resource={resource} onOpen={fn()} onLogs={fn()} onShell={fn()} onForwarded={fn()} onSettings={fn()} />
+      {mounted && view(resource)}
       {at && (
         <RowMenu
           resource={resource}
@@ -88,9 +101,11 @@ const meta = {
   title: "Organisms/RowMenu",
   component: Row,
   beforeEach: ({ args }) => {
+    deletes.mockClear();
     mockIPC((cmd, payload) => {
-      const { verb } = payload as { verb: string };
-      if (cmd === "resource_detail") return { object: args.object, ...EXTRA };
+      const { verb, namespace } = payload as { verb: string; namespace: string };
+      if (cmd === "resource_detail") return { object: namespace === args.namesake?.metadata.namespace ? args.namesake : args.object, ...EXTRA };
+      if (cmd === "delete_resource") return deletes(payload);
       if (cmd === "can_i") return { allowed: !args.denied?.includes(verb), reason: "", plural: `${args.object.kind.toLowerCase()}s` };
       throw new Error(`unexpected ${cmd}`);
     });
@@ -183,5 +198,30 @@ export const Keyboard: Story = {
     // Delete runs the header's flow: its confirmation.
     await userEvent.keyboard("{Shift>}{F10}{/Shift}{End}{Enter}");
     await expect(await canvas.findByRole("dialog")).toHaveTextContent("Delete pod web-7d9f?");
+  },
+};
+
+export const NamesakeInAnotherNamespace: Story = {
+  args: { object: POD, namesake: { ...POD, metadata: metadata("web-7d9f", "other") } as KubeObject },
+  // Both details share a name on one page here; the app shows them in separate panes.
+  parameters: { a11y: { config: { rules: [{ id: "landmark-unique", enabled: false }] } } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    // The detail of the pod of "other" is open; the row is the pod of "shop", whose detail has not mounted yet.
+    await canvas.findByRole("button", { name: "Delete" }, { timeout: 5000 });
+    await userEvent.pointer({ keys: "[MouseRight]", target: canvas.getByRole("button", { name: "web-7d9f" }) });
+    const menu = await canvas.findByRole("menu");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await expect(labels(menu)).toEqual(["Copy name", "Copy namespace/name"]);
+
+    // A click from code, so the menu stays open as the detail mounts.
+    canvas.getByRole("button", { name: "Show the detail" }).click();
+    await waitFor(() => expect(labels(menu)).toContain("Delete"), { timeout: 5000 });
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Delete" }));
+    const dialog = await canvas.findByRole("dialog");
+    await expect(dialog).toHaveTextContent("Pod in shop");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete pod" }));
+    await waitFor(() => expect(deletes).toHaveBeenCalledWith(expect.objectContaining({ namespace: "shop", name: "web-7d9f" })));
+    await expect(deletes).not.toHaveBeenCalledWith(expect.objectContaining({ namespace: "other" }));
   },
 };

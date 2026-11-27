@@ -290,6 +290,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
     <>
       <ResourceDetail
         start={start}
+        view={resourceView(resource)}
         kind={kind}
         name={name}
         detail={detail}
