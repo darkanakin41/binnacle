@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "license": "Apache-2.0",
+  "repository": "https://github.com/darkanakin41/binnacle",
   "type": "module",
   "packageManager": "pnpm@12.21.0",
   "scripts": {
