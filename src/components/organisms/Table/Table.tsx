@@ -26,6 +26,8 @@ type Props<T> = {
   rowKey: (row: T) => string;
   selectedKey?: string;
   onSelect: (key: string) => void;
+  /** Right-click, the Menu key or Shift F10 on a row: opens its menu at `at`, in viewport pixels. */
+  onMenu?: (key: string, row: HTMLElement, at: { x: number; y: number }) => void;
   loading?: boolean;
   error?: ReactNode;
   empty: ReactNode;
@@ -46,7 +48,7 @@ const SKELETON_ROWS = 5;
 export const ROW_HEIGHT = 28;
 
 // Arrow keys, j, k, g g and G move a row cursor and Enter or Space selects, as in the prototypes' keyboard model.
-export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, loading, error, empty, sort, onSort, expanded, offset = 0, total }: Props<T>) {
+export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, onMenu, loading, error, empty, sort, onSort, expanded, offset = 0, total }: Props<T>) {
   const body = useRef<HTMLTableSectionElement>(null);
   const [cursor, setCursor] = useState(0);
   // A row the keyboard moved to before its window arrived; it takes the focus once rendered.
@@ -88,6 +90,10 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       onSelect(key);
+    } else if (onMenu && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) {
+      e.preventDefault();
+      const { left, bottom } = e.currentTarget.getBoundingClientRect();
+      onMenu(key, e.currentTarget, { x: left + 24, y: bottom });
     }
   }
 
@@ -184,6 +190,15 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
                           setCursor(at);
                           onSelect(key);
                         }}
+                        onContextMenu={
+                          onMenu &&
+                          ((e) => {
+                            e.preventDefault();
+                            setCursor(at);
+                            e.currentTarget.focus();
+                            onMenu(key, e.currentTarget, { x: e.clientX, y: e.clientY });
+                          })
+                        }
                         onKeyDown={(e) => onKeyDown(e, at, key)}
                       >
                         {columns.map((c) => (

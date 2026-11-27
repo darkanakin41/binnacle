@@ -11,3 +11,15 @@ spec:
     - name: main
       # Never pulled: uppercase is not valid in an image reference.
       image: e2e/INVALID
+---
+# The pod the row menu e2e test deletes.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-menu-delete-me
+  namespace: default
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: main
+      image: e2e/INVALID

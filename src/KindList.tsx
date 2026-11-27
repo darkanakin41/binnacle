@@ -9,6 +9,7 @@ import { NoMetricsApi } from "./components/molecules/NoMetricsApi/NoMetricsApi";
 import { PermissionSummary, type Summary } from "./components/molecules/PermissionSummary/PermissionSummary";
 import type { SettingsAt } from "./Settings";
 import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
+import { RowMenu } from "./RowMenu";
 import type { ServedKind } from "./components/organisms/Sidebar/kinds";
 import type { LiveBadge } from "./ClusterSidebar";
 import { badgeOf, closeTable, entryKey, openTable, tableWindow, type Column, type Counts, type Entry, type Filter, type Grouping, type Outage, type Sort } from "./table";
@@ -74,6 +75,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   const [filter, setFilter] = useState<Filter>(pods || secrets ? { hideCompleted: true } : {});
   const [grouping, setGrouping] = useState<Grouping>();
   const [selected, setSelected] = useState<string>();
+  const [menu, setMenu] = useState<{ resource: Resource; row: HTMLElement; at: { x: number; y: number } }>();
   // undefined until the access review answers, null when the user may list the kind.
   const [locked, setLocked] = useState<{ title: string; denial: Denial; namespace?: string } | null>();
   const [summary, setSummary] = useState<Summary>();
@@ -173,6 +175,25 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     );
   }, [view, range, sort, filter, grouping, held]);
 
+  // Opens the detail of a row and says which object it shows; a group row of the pods by owner opens or closes instead.
+  const select = (key: string): Resource | undefined => {
+    const entry = shown.rows.find((entry) => entryKey(entry) === key);
+    if (!entry) return;
+    if ("group" in entry) {
+      const { expanded } = grouping!;
+      setGrouping({ expanded: entry.group.expanded ? expanded.filter((other) => other !== key) : [...expanded, key] });
+      return;
+    }
+    setSelected(key);
+    // An event opens the object it is about.
+    const about = entry.involved;
+    const resource = about
+      ? { context, group: about.apiVersion.includes("/") ? about.apiVersion.split("/")[0] : "", kind: about.kind, namespace: about.namespace, name: about.name }
+      : { context, group, kind, namespace: entry.namespace, name: entry.name };
+    onOpen(resource);
+    return resource;
+  };
+
   if (locked)
     return (
       <>
@@ -188,83 +209,85 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
       </>
     );
   return (
-    <ResourceList
-      label={label}
-      kind={id}
-      cluster={cluster}
-      namespace={picked}
-      // The palette reads `ns:` but not the other keys of the list filter, so a name: term becomes a plain word.
-      onSearch={(text) => onSearch(`:${kind} ${text.replace(/\bname:/gi, "").replace(/\bnamespace:/gi, "ns:")}`)}
-      {...shown}
-      loading={shown.columns.length === 0 && !error}
-      error={error}
-      notice={
-        outage ? (
-          <ClusterOutage
-            cluster={cluster}
-            outage={outage}
-            now={now}
-            stale={shown.columns.length > 0}
-            onRetry={() => invoke("retry_cluster", { context })}
-            signIn={signInCommands}
-            onEditConnection={() => onSettings("connection")}
-            onSwitchCluster={onSwitchCluster}
-            signingIn={signIn.busy}
-            signInError={signIn.error}
-            onSignIn={() => {
-              setSignIn({ busy: true });
-              invoke<void>("relogin", { context }).then(
-                () => setSignIn({ busy: false }),
-                (reason: ConnectError) => setSignIn({ busy: false, error: reason.message }),
-              );
-            }}
-          />
-        ) : (
-          metrics && metricsApi === false && <NoMetricsApi cluster={cluster} onSetUp={() => onSettings("metrics")} onHide={() => setHideMetrics(true)} />
-        )
-      }
-      sort={sort}
-      onSort={setSort}
-      filter={filter}
-      onFilter={setFilter}
-      facet={events ? "Type" : applications ? "Sync" : undefined}
-      onHold={
-        events
-          ? (hold) => {
-              holding.current = hold;
-              setHeld(hold);
-            }
-          : undefined
-      }
-
-      labelError={labelError}
-      hideToggle={pods ? "Hide completed" : secrets ? "Hide Helm releases" : undefined}
-      metrics={metrics}
-      grouped={pods ? grouping !== undefined : undefined}
-      onGrouped={pods ? (grouped) => setGrouping(grouped ? { expanded: [] } : undefined) : undefined}
-      selectedKey={selected}
-      onClose={() => {
-        setSelected(undefined);
-        onClose();
-      }}
-      onSelect={(key) => {
-        const entry = shown.rows.find((entry) => entryKey(entry) === key);
-        if (!entry) return;
-        if ("group" in entry) {
-          const { expanded } = grouping!;
-          return setGrouping({ expanded: entry.group.expanded ? expanded.filter((other) => other !== key) : [...expanded, key] });
+    <>
+      <ResourceList
+        label={label}
+        kind={id}
+        cluster={cluster}
+        namespace={picked}
+        // The palette reads `ns:` but not the other keys of the list filter, so a name: term becomes a plain word.
+        onSearch={(text) => onSearch(`:${kind} ${text.replace(/\bname:/gi, "").replace(/\bnamespace:/gi, "ns:")}`)}
+        {...shown}
+        loading={shown.columns.length === 0 && !error}
+        error={error}
+        notice={
+          outage ? (
+            <ClusterOutage
+              cluster={cluster}
+              outage={outage}
+              now={now}
+              stale={shown.columns.length > 0}
+              onRetry={() => invoke("retry_cluster", { context })}
+              signIn={signInCommands}
+              onEditConnection={() => onSettings("connection")}
+              onSwitchCluster={onSwitchCluster}
+              signingIn={signIn.busy}
+              signInError={signIn.error}
+              onSignIn={() => {
+                setSignIn({ busy: true });
+                invoke<void>("relogin", { context }).then(
+                  () => setSignIn({ busy: false }),
+                  (reason: ConnectError) => setSignIn({ busy: false, error: reason.message }),
+                );
+              }}
+            />
+          ) : (
+            metrics && metricsApi === false && <NoMetricsApi cluster={cluster} onSetUp={() => onSettings("metrics")} onHide={() => setHideMetrics(true)} />
+          )
         }
-        setSelected(key);
-        // An event opens the object it is about.
-        const about = entry.involved;
-        if (about) {
-          const group = about.apiVersion.includes("/") ? about.apiVersion.split("/")[0] : "";
-          onOpen({ context, group, kind: about.kind, namespace: about.namespace, name: about.name });
-        } else onOpen({ context, group, kind, namespace: entry.namespace, name: entry.name });
-      }}
-      onRange={(offset, limit) =>
-        setRange((before) => (before.offset === offset && before.limit === limit ? before : { offset, limit }))
-      }
-    />
+        sort={sort}
+        onSort={setSort}
+        filter={filter}
+        onFilter={setFilter}
+        facet={events ? "Type" : applications ? "Sync" : undefined}
+        onHold={
+          events
+            ? (hold) => {
+                holding.current = hold;
+                setHeld(hold);
+              }
+            : undefined
+        }
+
+        labelError={labelError}
+        hideToggle={pods ? "Hide completed" : secrets ? "Hide Helm releases" : undefined}
+        metrics={metrics}
+        grouped={pods ? grouping !== undefined : undefined}
+        onGrouped={pods ? (grouped) => setGrouping(grouped ? { expanded: [] } : undefined) : undefined}
+        selectedKey={selected}
+        onClose={() => {
+          setSelected(undefined);
+          onClose();
+        }}
+        onSelect={select}
+        onMenu={(key, row, at) => {
+          const resource = select(key);
+          if (resource) setMenu({ resource, row, at });
+        }}
+        onRange={(offset, limit) =>
+          setRange((before) => (before.offset === offset && before.limit === limit ? before : { offset, limit }))
+        }
+      />
+      {menu && (
+        <RowMenu
+          resource={menu.resource}
+          at={menu.at}
+          onClose={(refocus) => {
+            if (refocus) menu.row.focus();
+            setMenu(undefined);
+          }}
+        />
+      )}
+    </>
   );
 }

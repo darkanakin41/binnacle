@@ -57,6 +57,8 @@ type Props = {
   onGrouped?: (grouped: boolean) => void;
   selectedKey?: string;
   onSelect: (key: string) => void;
+  /** Opens the menu of the actions of a row. */
+  onMenu?: (key: string, row: HTMLElement, at: { x: number; y: number }) => void;
   /** What the chips count. */
   counts?: Counts;
   /** Holds the rows still while the user reads below the top, and tells: for events, which arrive at the top. */
@@ -85,7 +87,7 @@ const NO_COUNTS: Counts = { statuses: {}, problems: 0, managers: {}, values: {} 
 export function ResourceList(props: Props) {
   const { label, columns, rows, offset, total, count, hidden = 0, loading, error, notice, sort, onSort, filter, onFilter, facet, labelError } = props;
   const { grouped, onGrouped, hideToggle, selectedKey, onSelect, counts = NO_COUNTS, metrics, kind, cluster, namespace, all = 0, remaining = 0 } = props;
-  const { onSearch, onClose } = props;
+  const { onSearch, onClose, onMenu } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const live = useRef({ onRange: props.onRange, onHold: props.onHold, received: counts.received ?? 0 });
   live.current = { onRange: props.onRange, onHold: props.onHold, received: counts.received ?? 0 };
@@ -345,6 +347,7 @@ export function ResourceList(props: Props) {
           expanded={grouped ? (entry) => ("group" in entry ? entry.group.expanded : undefined) : undefined}
           selectedKey={selectedKey}
           onSelect={onSelect}
+          onMenu={onMenu}
           loading={loading}
           error={rows.length > 0 ? undefined : error}
           empty={empty}

@@ -1,0 +1,28 @@
+.ctxmenu {
+  width: 260px;
+}
+
+.ctxmenu .mi {
+  flex-wrap: wrap;
+  padding-block: var(--s1);
+}
+
+.ctxmenu .mi:focus-visible,
+.ctxmenu .mi:hover {
+  background: var(--bg3);
+  outline: none;
+}
+
+.ctxmenu .mi.danger .t {
+  color: var(--fail);
+}
+
+.ctxmenu .mi[aria-disabled="true"] .t {
+  color: var(--fg3);
+}
+
+.ctxmenu .mi small {
+  flex-basis: 100%;
+  color: var(--fg3);
+  font-size: var(--t11);
+}
