@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint fmt fmt-check licences ci dev-image cluster cert-manager traefik cluster-delete soak bench bench-check release-linux release-windows
+.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint secrets fmt fmt-check licences ci dev-image cluster cert-manager traefik cluster-delete soak bench bench-check release-linux release-windows
 
 ifneq ($(OS),Windows_NT)
 export UID := $(shell id -u)
@@ -16,6 +16,7 @@ INSTALL := $(PNPM) install --frozen-lockfile
 # Override per checkout (`make ci CLUSTER=binnacle-11`) so parallel worktrees do not share one cluster.
 CLUSTER ?= binnacle
 BENCH_CLUSTER ?= binnacle-bench
+GIT_COMMON_DIR := $(abspath $(shell git rev-parse --git-common-dir))
 E2E_KUBECONFIG := target/e2e/kubeconfig
 E2E_READONLY_KUBECONFIG := target/e2e/kubeconfig-readonly
 E2E_ARGOCD_TOKEN := target/e2e/argocd-token
@@ -164,10 +165,16 @@ eso: cluster
 	docker exec k3d-$(CLUSTER)-server-0 kubectl -n external-secrets rollout status deploy/external-secrets-webhook --timeout=180s
 	docker exec k3d-$(CLUSTER)-server-0 kubectl -n external-secrets rollout status deploy/external-secrets --timeout=180s
 
-lint: dev-image ## Run clippy with warnings as errors, the TypeScript check and the case-only file name check
+lint: dev-image secrets ## Run clippy with warnings as errors, the TypeScript check, the case-only file name check and the secret scan
 	scripts/check-case-collisions.sh
 	@mkdir -p node_modules
 	$(RUN) sh -c '$(INSTALL) && $(PNPM) exec tsc --noEmit && cargo clippy --workspace --all-targets --locked -- -D warnings'
+
+# In a git worktree, .git is a file that points into the main checkout's .git, so gitleaks needs that directory mounted
+# at the same path too.
+secrets: ## Fail on a secret anywhere in the git history
+	docker run --rm --user $(UID):$(GID) -v "$(CURDIR):$(CURDIR):ro" -v "$(GIT_COMMON_DIR):$(GIT_COMMON_DIR):ro" \
+		zricethezav/gitleaks:v8.21.2 git "$(CURDIR)" --redact --no-banner
 
 fmt: ## Format the Rust code
 	$(RUN) cargo fmt --all

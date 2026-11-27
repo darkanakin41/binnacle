@@ -7,6 +7,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        # `make secrets` scans the full history; a shallow clone would hide all but the last commit.
+        with:
+          fetch-depth: 0
       - uses: https://forgejo.local.darkanakin41.com/components/actions/dind-workspace@v1
       # `make e2e` creates its k3d cluster on the job's Docker daemon.
       - run: |

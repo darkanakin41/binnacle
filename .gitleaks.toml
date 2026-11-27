@@ -1,0 +1,11 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known false positives"
+paths = [
+  # The vendored CRD descriptions contain a "-----BEGIN PRIVATE KEY-----\n<private-key>" placeholder.
+  '''e2e/vendor/external-secrets-.*\.yaml''',
+  # A fake store whose only secret is the test value e2e-synced-value.
+  '''e2e/fixtures/external-secrets\.yaml''',
+]
