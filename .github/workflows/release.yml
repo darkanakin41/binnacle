@@ -27,6 +27,8 @@ permissions:
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
+  # The builds bundle the notes of every release, read from the GitHub API with this token for its higher rate limit.
+  GITHUB_TOKEN: ${{ github.token }}
 
 jobs:
   linux:

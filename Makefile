@@ -1,6 +1,6 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint secrets fmt fmt-check licences ci dev-image cluster cert-manager traefik cluster-delete soak bench bench-check release-linux release-windows release-macos updater-key workflows
+.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint secrets fmt fmt-check licences ci dev-image cluster cert-manager traefik cluster-delete soak bench bench-check release-notes release-linux release-windows release-macos updater-key workflows
 
 # Settings of this checkout only, such as a registry mirror: see README.md, Registry mirror.
 -include local.mk
@@ -303,9 +303,14 @@ updater-key:
 	@test -n "$$TAURI_SIGNING_PRIVATE_KEY" || { echo 'TAURI_SIGNING_PRIVATE_KEY is not set: the release bundles need the updater signing key' >&2; exit 1; }
 	@! grep -q '"pubkey": ""' src-tauri/tauri.conf.json || { echo 'plugins.updater.pubkey in src-tauri/tauri.conf.json is empty: set the updater public key' >&2; exit 1; }
 
+# The release builds bundle the notes of every GitHub release, the one they build included, for the app to show
+# offline. On the host, as the release builds run there; GITHUB_TOKEN, when set, raises the API rate limit.
+release-notes: ## Write the notes of every GitHub release to src/changelog/releases.json
+	node scripts/release-notes.mjs
+
 # Runs on the host like `make dev`: the bundles link against the system WebKitGTK. The version overrides the one in
 # tauri.conf.json, which sets the app version and the bundle names; Cargo keeps its own.
-release-linux: updater-key ## Build the Linux AppImage and .deb on the host, with SHA-256 checksums, into target/release-linux
+release-linux: updater-key release-notes ## Build the Linux AppImage and .deb on the host, with SHA-256 checksums, into target/release-linux
 	$(INSTALL)
 	$(PNPM) tauri build --bundles appimage,deb --config '{"version":"$(VERSION)"}'
 	rm -rf $(RELEASE_DIR) && mkdir -p $(RELEASE_DIR)
@@ -314,7 +319,7 @@ release-linux: updater-key ## Build the Linux AppImage and .deb on the host, wit
 	cd $(RELEASE_DIR) && sha256sum * > SHA256SUMS-linux
 
 # Cross-compiles from Linux in Docker: cargo-xwin links against the MSVC SDK it keeps in the xwin-cache volume. Unsigned.
-release-windows: updater-key ## Build the Windows NSIS installer in Docker, with its SHA-256 checksum, into target/release-windows
+release-windows: updater-key release-notes ## Build the Windows NSIS installer in Docker, with its SHA-256 checksum, into target/release-windows
 	@mkdir -p node_modules
 	$(COMPOSE) build windows
 	$(COMPOSE) run --rm windows sh -c '$(INSTALL) \
@@ -327,7 +332,7 @@ release-windows: updater-key ## Build the Windows NSIS installer in Docker, with
 # Runs on a Mac host like release-linux: an unsigned universal build, for Apple Silicon and Intel.
 # The updater replaces the .app from its archive, which the bundler names without a version: renamed, it stays apart
 # from the archives of other releases.
-release-macos: updater-key ## Build the unsigned universal macOS .dmg on a Mac host, with its SHA-256 checksum, into target/release-macos
+release-macos: updater-key release-notes ## Build the unsigned universal macOS .dmg on a Mac host, with its SHA-256 checksum, into target/release-macos
 	rustup target add aarch64-apple-darwin x86_64-apple-darwin
 	$(INSTALL)
 	$(PNPM) tauri build --target universal-apple-darwin --bundles app,dmg --config '{"version":"$(VERSION)"}'

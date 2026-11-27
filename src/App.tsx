@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button } from "./components/atoms/Button/Button";
@@ -30,6 +31,8 @@ import { HELM_VIEW, HelmView } from "./HelmView";
 import { HELM_REPOSITORIES_VIEW, HelmRepositoriesView } from "./HelmRepositoriesView";
 import { UpdateNotice } from "./components/molecules/UpdateNotice/UpdateNotice";
 import { checksOnStart, type AppSettings, type Available, type UpdateState } from "./updates";
+import { CHANGELOG_VIEW, compareVersions, newerThan, RELEASES, viewWhatsNew, whatsNewView } from "./changelog";
+import { ReleaseNotes } from "./components/organisms/ReleaseNotes/ReleaseNotes";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
@@ -88,6 +91,7 @@ export default function App() {
   const [namespaces, setNamespaces] = useState<Record<string, { names: string[]; error?: string }>>({});
   const [status, setStatus] = useState<ClusterStatus | { error: string }>();
   const [layoutSlot, setLayoutSlot] = useState<HTMLElement | null>(null);
+  const [version, setVersion] = useState<string>();
   const namespaceOf = (context: string) => {
     const chosen = picked[context];
     return chosen === undefined ? clusterSettings?.[context]?.namespace : (chosen ?? undefined);
@@ -178,8 +182,16 @@ export default function App() {
   useEffect(() => {
     invoke<AppSettings | null>("load_app_settings").then(
       (saved) => {
-        setAppSettings(saved ?? {});
-        if (checksOnStart(saved ?? {})) checkUpdate(true);
+        const settings = saved ?? {};
+        setAppSettings(settings);
+        if (checksOnStart(settings)) checkUpdate(true);
+        getVersion().then((current) => {
+          setVersion(current);
+          const lastSeen = settings.lastSeenVersion;
+          // A fresh install has no last version seen, and a downgrade nothing new to show.
+          if (lastSeen && compareVersions(current, lastSeen) > 0) setShow({ view: whatsNewView(lastSeen), title: "What's new" });
+          if (lastSeen !== current) changeAppSettings({ ...settings, lastSeenVersion: current });
+        }, console.error);
       },
       (reason) => setError(`Settings unreadable: ${reason}`),
     );
@@ -224,6 +236,7 @@ export default function App() {
     { id: "keys", label: "Show all keys", keys: ["?"], run: () => setKeys(true) },
     { id: "forwards", label: "Show port forwards", run: () => openForwards() },
     { id: "updates", label: "Check for updates", run: () => checkUpdate(false) },
+    { id: "changelog", label: "Show full changelog", run: () => openChangelog() },
     ...THEMES.map(({ id, label }) => ({ id: `theme:${id}`, label: `Choose theme: ${label}`, run: () => chooseTheme(id) })),
   ];
 
@@ -242,6 +255,10 @@ export default function App() {
   const openForwards = () => {
     setKeys(false);
     setShow({ view: FORWARDS_VIEW, title: "Port forwards" });
+  };
+  const openChangelog = () => {
+    setKeys(false);
+    setShow({ view: CHANGELOG_VIEW, title: "Changelog" });
   };
   // One save for every changed context, as stopping them all can change several.
   const saveForwards = (changes: SavedForwards) => {
@@ -365,6 +382,10 @@ export default function App() {
                         />,
                       );
                     if (view === FORWARDS_VIEW) return <PortForwards title="Port forwards" settings={clusterSettings ?? {}} onSaved={saveForwards} onNew={newForward} />;
+                    if (view === CHANGELOG_VIEW) return <ReleaseNotes title="Changelog" releases={RELEASES} />;
+                    const lastSeen = viewWhatsNew(view);
+                    if (lastSeen !== undefined)
+                      return version && <ReleaseNotes title="What's new" releases={newerThan(RELEASES, lastSeen, version)} onFullChangelog={openChangelog} />;
                     const logs = viewLogs(view);
                     if (logs) return asIdentity(logs.context, <PodLogs {...logs} settings={clusterSettings?.[logs.context]?.logs} />);
                     const shell = viewShell(view);

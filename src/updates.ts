@@ -8,8 +8,8 @@ export type UpdateState =
   | { error: string }
   | { upToDate: true };
 
-/** The global settings of Settings > General, from `settings.json`. */
-export type AppSettings = { checkUpdates?: boolean };
+/** The global settings of Settings > General, and the last version the user ran, from `settings.json`. */
+export type AppSettings = { checkUpdates?: boolean; lastSeenVersion?: string };
 
 /** Where a build that cannot replace itself, such as a .deb, gets the new version. */
 export const RELEASES_URL = "https://github.com/darkanakin41/binnacle/releases/latest";
