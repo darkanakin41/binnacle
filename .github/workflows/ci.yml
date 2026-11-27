@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      # The runner keeps about 14 GB free; the dev image, the Cargo target volume and the k3d images need more.
+      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # `make secrets` scans the full history; a shallow clone would hide all but the last commit.
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # `make e2e` creates its k3d cluster on the runner's Docker daemon.
+      - run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 -o "$HOME/.local/bin/k3d"
+          chmod +x "$HOME/.local/bin/k3d"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: make ci
+        timeout-minutes: 90
+
+  # A job of its own keeps `make ci` fast: the bench cluster and the release build take minutes.
+  bench:
+    runs-on: ubuntu-latest
+    outputs:
+      summary: ${{ steps.summary.outputs.table }}
+    steps:
+      # The runner keeps about 14 GB free; the dev image, the release build and the k3d images need more.
+      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 -o "$HOME/.local/bin/k3d"
+          chmod +x "$HOME/.local/bin/k3d"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: make bench-check
+        timeout-minutes: 60
+      - id: summary
+        run: |
+          { echo 'table<<EOF'; cat target/bench/summary.md; echo EOF; } >> "$GITHUB_OUTPUT"
+
+  # Tags the next version from the conventional commits once main is green, and creates its GitHub release.
+  release:
+    needs: [ci, bench]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      # semantic-release pushes the tag with the credentials the checkout keeps.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm install -g semantic-release@25.0.9 conventional-changelog-conventionalcommits@8.0.0
+      # The output is the new tag only: a rerun on a released commit must not build or annotate that release again.
+      - id: tag
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          released=$(git tag --points-at HEAD --list 'v*')
+          semantic-release
+          [ -n "$released" ] || echo "tag=$(git tag --points-at HEAD --list 'v*' | head -1)" >> "$GITHUB_OUTPUT"
+
+  # A tag pushed with GITHUB_TOKEN starts no workflow, so the release workflow is called here rather than on the tag.
+  assets:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+
+  # The release exists only once semantic-release has run, after the bench job; its notes get the bench summary.
+  bench-notes:
+    needs: [bench, release]
+    if: needs.release.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+          SUMMARY: ${{ needs.bench.outputs.summary }}
+        run: |
+          printf '%s\n' "$SUMMARY" > bench.md
+          scripts/bench/release-notes.sh "$TAG" bench.md

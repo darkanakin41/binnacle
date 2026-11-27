@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
-# release-notes.sh <summary.md>: appends the bench summary to the notes of the Forgejo release tagged on HEAD, so the
-# trend shows on the releases page. Does nothing when semantic-release tagged no release on this commit.
+# release-notes.sh <tag> <summary.md>: appends the bench summary to the notes of the GitHub release <tag>, so the trend
+# shows on the releases page.
 set -euo pipefail
 
-tag=$(git tag --points-at HEAD --list 'v*' | head -1)
-[ -n "$tag" ] || { echo "no release tag on HEAD"; exit 0; }
-api="$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/releases"
-auth="Authorization: token $RELEASE_TOKEN"
-release=$(curl -fsS -H "$auth" "$api/tags/$tag")
-id=$(node -p 'JSON.parse(require("fs").readFileSync(0)).id' <<< "$release")
-node -e '
-  const fs = require("fs");
-  const body = JSON.parse(fs.readFileSync(0)).body ?? "";
-  console.log(JSON.stringify({ body: `${body}\n\n### Bench\n\n${fs.readFileSync(process.argv[1], "utf8")}` }));
-' "$1" <<< "$release" | curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' -d @- "$api/$id" > /dev/null
-echo "bench summary added to the $tag release"
+{ gh release view "$1" --json body --jq .body; printf '\n### Bench\n\n'; cat "$2"; } > release-notes.md
+gh release edit "$1" --notes-file release-notes.md
+echo "bench summary added to the $1 release"
