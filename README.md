@@ -2,7 +2,7 @@
 
 A fast desktop IDE for Kubernetes, built with Tauri, Rust and React.
 
-To install a release on Windows or Linux, see [docs/user/install.md](docs/user/install.md).
+To install a release on Windows, Linux or macOS, see [docs/user/install.md](docs/user/install.md).
 
 ## Run
 
@@ -18,6 +18,30 @@ make e2e    # run the end-to-end tests in Docker against the k3d cluster
 make ci     # run what CI runs: format check, lint, licences, tests, e2e
 make cluster  # create a local k3d cluster, kubectl context k3d-binnacle
 ```
+
+### Registry mirror
+
+The Dockerfiles pull their base images from Docker Hub, and the k3d cluster pulls its images from their public registries. To pull them through a registry mirror, such as a Harbor proxy project, put the settings in `local.mk` at the root of the checkout. Git ignores it, and the Makefile reads it:
+
+```make
+# The registry path the Dockerfiles put before node:<tag> and rust:<tag>.
+export REGISTRY := registry.example.com/docker-hub/library
+# A k3s registries file for the k3d cluster.
+K3D_REGISTRY_CONFIG := k3s-registries.yaml
+```
+
+`k3s-registries.yaml` (also git-ignored) sends the Docker Hub pulls of the cluster to the mirror. containerd pulls from docker.io itself when the mirror does not answer. The rewrite applies to the mirror only: `library/busybox` becomes `docker-hub/library/busybox`.
+
+```yaml
+mirrors:
+  docker.io:
+    endpoint:
+      - https://registry.example.com
+    rewrite:
+      "^(.*)$": "docker-hub/$1"
+```
+
+`make cluster` applies the registries file only when it creates the cluster: run `make cluster-delete` first to change it.
 
 ## Cluster access
 

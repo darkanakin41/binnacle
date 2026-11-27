@@ -6,6 +6,8 @@ services:
       dockerfile: dev.Dockerfile
       args:
         PLAYWRIGHT_VERSION: ${PLAYWRIGHT_VERSION:-}
+        # No value: the Dockerfile default (Docker Hub) applies unless the environment sets it, as local.mk can.
+        REGISTRY:
     user: "${UID:-1000}:${GID:-1000}"
     working_dir: /app
     volumes:
@@ -49,7 +51,8 @@ services:
     extends: dev
     build:
       dockerfile: windows.Dockerfile
-      args: !reset {}
+      args: !override
+        REGISTRY:
     volumes:
       - xwin-cache:/xwin-cache
 

@@ -6,3 +6,5 @@ src-tauri/gen/schemas
 .idea/
 .vscode/
 .DS_Store
+local.mk
+/k3s-registries.yaml

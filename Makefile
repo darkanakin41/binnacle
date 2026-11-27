@@ -1,6 +1,9 @@
 # Build, lint and tests run inside containers; `make dev` and `make cluster` run on the host (desktop session, host Docker).
 .DEFAULT_GOAL := help
-.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint secrets fmt fmt-check licences ci dev-image cluster cert-manager traefik cluster-delete soak bench bench-check release-linux release-windows
+.PHONY: help dev icons storybook test it e2e eso argo-cd promql vendor-update lint secrets fmt fmt-check licences ci dev-image cluster cert-manager traefik cluster-delete soak bench bench-check release-linux release-windows release-macos workflows
+
+# Settings of this checkout only, such as a registry mirror: see README.md, Registry mirror.
+-include local.mk
 
 ifneq ($(OS),Windows_NT)
 export UID := $(shell id -u)
@@ -27,6 +30,7 @@ IT_KUBECONFIG := target/it/kubeconfig
 VERSION ?= $(patsubst v%,%,$(shell git describe --tags --match 'v[0-9]*' 2>/dev/null || echo v0.0.0))
 RELEASE_DIR := target/release-linux
 WINDOWS_RELEASE_DIR := target/release-windows
+MACOS_RELEASE_DIR := target/release-macos
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -165,7 +169,7 @@ eso: cluster
 	docker exec k3d-$(CLUSTER)-server-0 kubectl -n external-secrets rollout status deploy/external-secrets-webhook --timeout=180s
 	docker exec k3d-$(CLUSTER)-server-0 kubectl -n external-secrets rollout status deploy/external-secrets --timeout=180s
 
-lint: dev-image secrets ## Run clippy with warnings as errors, the TypeScript check, the case-only file name check and the secret scan
+lint: dev-image secrets workflows ## Run clippy with warnings as errors, the TypeScript check, the case-only file name check, the secret scan and the workflow check
 	scripts/check-case-collisions.sh
 	@mkdir -p node_modules
 	$(RUN) sh -c '$(INSTALL) && $(PNPM) exec tsc --noEmit && cargo clippy --workspace --all-targets --locked -- -D warnings'
@@ -175,6 +179,9 @@ lint: dev-image secrets ## Run clippy with warnings as errors, the TypeScript ch
 secrets: ## Fail on a secret anywhere in the git history
 	docker run --rm --user $(UID):$(GID) -v "$(CURDIR):$(CURDIR):ro" -v "$(GIT_COMMON_DIR):$(GIT_COMMON_DIR):ro" \
 		zricethezav/gitleaks:v8.21.2 git "$(CURDIR)" --redact --no-banner
+
+workflows: ## Check the GitHub Actions workflows
+	docker run --rm --user $(UID):$(GID) -v "$(CURDIR):/repo:ro" --workdir /repo rhysd/actionlint:1.7.12 -color
 
 fmt: ## Format the Rust code
 	$(RUN) cargo fmt --all
@@ -196,7 +203,9 @@ dev-image:
 # The kubelet's default eviction thresholds are percentages, so a large, nearly full Docker disk taints the node with disk
 # pressure and no pod schedules. Absolute floors keep a test cluster usable while a few GiB stay free.
 K3D_EVICTION := --k3s-arg '--kubelet-arg=eviction-hard=imagefs.available<2Gi,nodefs.available<2Gi@server:*'
-K3D_REGISTRIES := --registry-config docker/k3s-registries.yaml
+# A k3s registries file, such as a pull-through mirror set in local.mk; none by default.
+K3D_REGISTRY_CONFIG ?=
+K3D_REGISTRIES := $(if $(K3D_REGISTRY_CONFIG),--registry-config $(K3D_REGISTRY_CONFIG))
 # k3d waits forever by default for a k3s server that never gets ready: fail after a bounded wait and show why.
 # k3s can also stop at startup (an RBAC bootstrap race) while its container stays Up, so a cluster is kept only once
 # its API server answers; one that does not is created again, at most twice.
@@ -307,3 +316,12 @@ release-windows: ## Build the Windows NSIS installer in Docker, with its SHA-256
 		&& rm -rf $(WINDOWS_RELEASE_DIR) && mkdir -p $(WINDOWS_RELEASE_DIR) \
 		&& cp /cargo-target/x86_64-pc-windows-msvc/release/bundle/nsis/Binnacle_$(VERSION)_*-setup.exe $(WINDOWS_RELEASE_DIR)/ \
 		&& cd $(WINDOWS_RELEASE_DIR) && sha256sum * > SHA256SUMS-windows'
+
+# Runs on a Mac host like release-linux: an unsigned universal build, for Apple Silicon and Intel.
+release-macos: ## Build the unsigned universal macOS .dmg on a Mac host, with its SHA-256 checksum, into target/release-macos
+	rustup target add aarch64-apple-darwin x86_64-apple-darwin
+	$(INSTALL)
+	$(PNPM) tauri build --target universal-apple-darwin --bundles dmg --config '{"version":"$(VERSION)"}'
+	rm -rf $(MACOS_RELEASE_DIR) && mkdir -p $(MACOS_RELEASE_DIR)
+	cp target/universal-apple-darwin/release/bundle/dmg/Binnacle_$(VERSION)_universal.dmg $(MACOS_RELEASE_DIR)/
+	cd $(MACOS_RELEASE_DIR) && shasum -a 256 * > SHA256SUMS-macos

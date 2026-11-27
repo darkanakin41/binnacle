@@ -1,4 +1,4 @@
-ARG REGISTRY=harbor.local.darkanakin41.com/docker-hub/library
+ARG REGISTRY=docker.io/library
 
 FROM ${REGISTRY}/node:24-bookworm-slim AS node
 
