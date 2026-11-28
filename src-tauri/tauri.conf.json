@@ -37,7 +37,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMzQzcyQURERjBBRjM2Q0QKUldUTk5xL3czU3JITTBjR3Q3L1ZQWmRSbzZVa0o0dFRTeDI3dGJVZU9XU0Qvd0RNQzREbk5WSlgK",
       "endpoints": ["https://github.com/darkanakin41/binnacle/releases/latest/download/latest.json"]
     }
   }
