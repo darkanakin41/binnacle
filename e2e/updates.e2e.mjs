@@ -41,3 +41,16 @@ test("the palette checks for updates and the status bar says why it could not", 
   await notice.findElement(By.xpath('.//button[.="Dismiss"]')).click();
   await driver.wait(async () => (await driver.findElements(By.css('.statusbar [role="status"]'))).length === 0, 10_000);
 });
+
+test("the status bar shows the version, opens the changelog from it, and checks for updates", async () => {
+  // Debug builds report the version of src-tauri/tauri.conf.json.
+  await driver.wait(until.elementLocated(By.xpath('//footer[@class="statusbar"]//button[.="v0.1.0" and @aria-label="Binnacle v0.1.0, show the changelog"]')), 10_000).click();
+  await driver.wait(until.elementLocated(By.xpath('//span[@class="ws-tab" and normalize-space()="Changelog"]')), 10_000);
+  await driver.findElement(By.xpath('//span[@class="ws-tab" and normalize-space()="Changelog"]/span[contains(@class, "ws-tab-close")]')).click();
+
+  await driver.findElement(By.xpath('//footer[@class="statusbar"]//button[.="Check for updates"]')).click();
+  const notice = await driver.wait(until.elementLocated(By.css('.statusbar [role="status"]')), 10_000);
+  assert.match(await notice.getText(), /Update failed: Debug builds do not check for updates/);
+  await notice.findElement(By.xpath('.//button[.="Dismiss"]')).click();
+  await driver.wait(async () => (await driver.findElements(By.css('.statusbar [role="status"]'))).length === 0, 10_000);
+});

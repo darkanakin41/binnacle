@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 import { ANYWHERE } from "../../../keyboard/keys";
 import { StatusBar } from "../../organisms/StatusBar/StatusBar";
 import { UpdateNotice } from "./UpdateNotice";
@@ -11,7 +11,7 @@ const meta = {
   component: UpdateNotice,
   args: { state: { available: AVAILABLE }, onInstall: fn(), onDismiss: fn() },
   // Shown where the app shows it: at the start of the status bar, before the key hints.
-  render: (args) => <StatusBar hints={ANYWHERE} notice={<UpdateNotice {...args} />} />,
+  render: (args) => <StatusBar hints={ANYWHERE} notice={<UpdateNotice {...args} />} onChangelog={fn()} onCheckUpdates={fn()} />,
 } satisfies Meta<typeof UpdateNotice>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -39,7 +39,7 @@ export const Downloading: Story = {
   args: { state: { downloading: AVAILABLE, downloaded: 3_500_000, total: 10_000_000 } },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("status")).toHaveTextContent("Downloading Binnacle 1.4.0: 35%");
-    await expect(canvas.queryByRole("button")).toBeNull();
+    await expect(within(canvas.getByRole("status")).queryByRole("button")).toBeNull();
   },
 };
 

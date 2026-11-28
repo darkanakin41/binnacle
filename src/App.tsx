@@ -463,6 +463,9 @@ export default function App() {
         onOpen={openResource}
       />
       <StatusBar
+        version={version}
+        onChangelog={openChangelog}
+        onCheckUpdates={() => checkUpdate(false)}
         notice={
           update && (
             <UpdateNotice state={update} onInstall={() => "available" in update && installUpdate(update.available)} onDismiss={() => setUpdate(undefined)} />
