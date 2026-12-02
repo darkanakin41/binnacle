@@ -17,7 +17,7 @@ const EXTRA = {
   upstream: [],
   certificate: null,
   routes: [],
-  nodeCapacity: null,
+  nodeCapacity: null, volumeUsage: null,
   provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null },
 };
 const metadata = (name: string, namespace?: string, extra = {}) => ({ name, namespace, uid: name, resourceVersion: "1", creationTimestamp: "2026-11-01T00:00:00Z", ...extra });

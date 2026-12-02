@@ -138,6 +138,59 @@ pub async fn eviction(
         .collect())
 }
 
+/// The space used on the filesystem of a PersistentVolumeClaim, in bytes, as the kubelet of a pod that mounts it sees it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct VolumeUsage {
+    pub used: u64,
+    pub capacity: u64,
+}
+
+/// The use of the claim `claim` in `namespace`, from the stats summary of the kubelet that runs a pod mounting it;
+/// None while no running pod mounts it, or for a volume the kubelet has no stats of, such as a block or hostPath one.
+pub async fn volume(
+    client: &Client,
+    namespace: &str,
+    claim: &str,
+) -> Result<Option<VolumeUsage>, kube::Error> {
+    let pods = get(
+        client,
+        &format!("/api/v1/namespaces/{namespace}/pods?fieldSelector=status.phase%3DRunning"),
+    )
+    .await?;
+    let Some(node) = mounting_node(&pods, claim) else {
+        return Ok(None);
+    };
+    let summary = get(client, &format!("/api/v1/nodes/{node}/proxy/stats/summary")).await?;
+    Ok(claim_usage(&summary, namespace, claim))
+}
+
+/// The node of the first pod of the list `pods` that mounts the claim `claim`.
+fn mounting_node<'a>(pods: &'a Value, claim: &str) -> Option<&'a str> {
+    pods["items"].as_array()?.iter().find_map(|pod| {
+        let mounts = pod["spec"]["volumes"]
+            .as_array()?
+            .iter()
+            .any(|volume| volume["persistentVolumeClaim"]["claimName"] == claim);
+        mounts.then(|| pod["spec"]["nodeName"].as_str()).flatten()
+    })
+}
+
+fn claim_usage(summary: &Value, namespace: &str, claim: &str) -> Option<VolumeUsage> {
+    summary["pods"]
+        .as_array()?
+        .iter()
+        .flat_map(|pod| pod["volume"].as_array().into_iter().flatten())
+        .find(|volume| {
+            volume["pvcRef"]["namespace"] == namespace && volume["pvcRef"]["name"] == claim
+        })
+        .and_then(|volume| {
+            Some(VolumeUsage {
+                used: volume["usedBytes"].as_u64()?,
+                capacity: volume["capacityBytes"].as_u64()?,
+            })
+        })
+}
+
 pub(crate) fn error_message(error: &ConnectError) -> &str {
     match error {
         ConnectError::Login { message }
@@ -240,5 +293,31 @@ mod tests {
                 }
             }]
         );
+    }
+
+    #[test]
+    fn reads_the_use_of_a_claim_from_the_pod_that_mounts_it() {
+        let pods = json!({ "items": [
+            { "spec": { "nodeName": "a", "volumes": [{ "name": "tmp", "emptyDir": {} }] } },
+            { "spec": { "nodeName": "b", "volumes": [{ "name": "data", "persistentVolumeClaim": { "claimName": "data" } }] } },
+        ] });
+        assert_eq!(mounting_node(&pods, "data"), Some("b"));
+        assert_eq!(mounting_node(&pods, "logs"), None);
+
+        let summary = json!({ "pods": [
+            { "volume": [{ "name": "tmp", "usedBytes": 1 }] },
+            { "volume": [
+                { "name": "other", "usedBytes": 5, "capacityBytes": 10, "pvcRef": { "name": "data", "namespace": "staging" } },
+                { "name": "data", "usedBytes": 300, "capacityBytes": 1000, "pvcRef": { "name": "data", "namespace": "apps" } },
+            ] },
+        ] });
+        assert_eq!(
+            claim_usage(&summary, "apps", "data"),
+            Some(VolumeUsage {
+                used: 300,
+                capacity: 1000
+            })
+        );
+        assert_eq!(claim_usage(&summary, "apps", "logs"), None);
     }
 }

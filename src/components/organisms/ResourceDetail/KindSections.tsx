@@ -88,6 +88,9 @@ export function KindSections({ detail, onOpen, secret, onLogs }: Props) {
       return <HpaSections hpa={as<Hpa>(object)} namespace={object.metadata.namespace ?? ""} onOpen={onOpen} />;
     case "/Node":
       return detail.nodeCapacity ? <NodeCapacitySection capacity={detail.nodeCapacity} /> : <Capacity node={as<Node>(object)} />;
+    case "/PersistentVolumeClaim":
+    case "/PersistentVolume":
+      return <VolumeUsage usage={detail.volumeUsage} />;
     case "batch/Job":
       return <Completions job={as<Job>(object)} />;
     case "batch/CronJob":
@@ -299,6 +302,31 @@ function NodeCapacitySection({ capacity }: { capacity: NodeCapacity }) {
         <CapacityBar label="CPU" capacity={capacity.cpu} format={formatCpu} unit=" cores" />
         <CapacityBar label="Memory" capacity={capacity.memory} format={formatMemory} unit="" />
         <CapacityBar label="Pods" capacity={capacity.pods} format={String} unit="" />
+      </div>
+    </Section>
+  );
+}
+
+function VolumeUsage({ usage }: { usage: Detail["volumeUsage"] }) {
+  if (!usage) {
+    return (
+      <Section title="Usage">
+        <p className="faint">No usage: the kubelet reports it while a running pod mounts the volume, and reading it needs get on nodes/proxy.</p>
+      </Section>
+    );
+  }
+  const { used, capacity } = usage;
+  const percent = capacity > 0 ? Math.min(100, Math.round((used / capacity) * 100)) : 0;
+  return (
+    <Section title="Usage">
+      <div className="ov-tri">
+        <span className="ov-l">Disk</span>
+        <div className="ov-tb" role="img" aria-label={`Disk: used ${formatMemory(used)} of ${formatMemory(capacity)}, ${percent}%`}>
+          <i className="used" style={{ width: `${percent}%` }} />
+        </div>
+        <span className="mono">
+          {formatMemory(used)} <span className="faint">used</span> &middot; {formatMemory(capacity)} <span className="faint">({percent}%)</span>
+        </span>
       </div>
     </Section>
   );

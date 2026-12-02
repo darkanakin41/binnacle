@@ -10,7 +10,7 @@ import { ResourceDetail, type Detail } from "./ResourceDetail";
 // error states, and no hover of its own.
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const OK = { status: "ok", problem: false } as const;
-const EXTRA = { health: OK, children: [], nextRun: null, argoApplication: null, upstream: [], certificate: null, routes: [], nodeCapacity: null, provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
+const EXTRA = { health: OK, children: [], nextRun: null, argoApplication: null, upstream: [], certificate: null, routes: [], nodeCapacity: null, volumeUsage: null, provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null } };
 
 const POD: Detail = {
   object: {
@@ -538,6 +538,35 @@ export const Job: Story = {
     await expect(completions).toHaveTextContent("Succeeded0 of 1");
     await expect(completions).toHaveTextContent("Failed3, back-off limit 2");
     await expect(completions).not.toHaveTextContent("Duration");
+  },
+};
+
+const PVC: Detail = {
+  object: {
+    apiVersion: "v1",
+    kind: "PersistentVolumeClaim",
+    metadata: { name: "data-postgres-0", namespace: "apps", uid: "c1", creationTimestamp: ago(9 * 1440) },
+    spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "10Gi" } } },
+    status: { phase: "Bound", capacity: { storage: "10Gi" } },
+  } as Detail["object"],
+  ...EXTRA,
+  volumeUsage: { used: 7.4 * 2 ** 30, capacity: 9.8 * 2 ** 30 },
+  events: [],
+};
+
+/** A PersistentVolumeClaim a running pod mounts: the space used on it, from the kubelet. */
+export const PersistentVolumeClaim: Story = {
+  args: { kind: "PersistentVolumeClaim", name: "data-postgres-0", detail: PVC },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("img", { name: "Disk: used 7.4Gi of 9.8Gi, 76%" })).toBeVisible();
+  },
+};
+
+/** A PersistentVolumeClaim no running pod mounts: why its usage is missing. */
+export const PersistentVolumeClaimUnmounted: Story = {
+  args: { kind: "PersistentVolumeClaim", name: "data-postgres-0", detail: { ...PVC, volumeUsage: null } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("region", { name: "Usage" })).toHaveTextContent("a running pod mounts the volume");
   },
 };
 

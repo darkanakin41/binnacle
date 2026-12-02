@@ -31,7 +31,8 @@ export type Child = { namespace: string; name: string; created: string; status: 
  * and then its store, or the store of an ExternalSecret, and `certificate` the cert-manager Certificate that issues a
  * Secret. `argoApplication` is null unless Argo CD deployed the object and the user can read its Application. `routes`
  * holds the hosts and paths of each route of a Traefik IngressRoute, null for a rule they do not read. `nodeCapacity` is
- * null but for a Node whose pods the user may list.
+ * null but for a Node whose pods the user may list. `volumeUsage`, in bytes, is null but for a PersistentVolumeClaim or a
+ * PersistentVolume that a running pod mounts and whose kubelet stats the user may read.
  */
 export type Detail = {
   object: KubeObject;
@@ -45,6 +46,7 @@ export type Detail = {
   certificate: KubeObject | null;
   routes: ({ hosts: string[]; paths: string[] } | null)[];
   nodeCapacity: NodeCapacity | null;
+  volumeUsage: { used: number; capacity: number } | null;
 };
 
 export type LogStart = { container: string; previous: boolean };

@@ -11,7 +11,7 @@ use crate::provenance::{self, Confidence, Metadata, Provenance, Rule};
 use crate::secrets::{is_secret, masked};
 use crate::store::Column;
 use crate::watch::table_request;
-use crate::{ConnectError, Kind, argo, certmanager, eso, schedule, traefik};
+use crate::{ConnectError, Kind, argo, certmanager, eso, metrics, schedule, traefik};
 
 #[derive(Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +45,9 @@ pub struct Detail {
     /// The use, requests and pods of a Node against its allocatable; None for other kinds, or when the user may not
     /// list the pods of every namespace.
     pub node_capacity: Option<NodeCapacity>,
+    /// The space used on a bound PersistentVolumeClaim or PersistentVolume; None for other kinds, while no running pod
+    /// mounts it, for a volume the kubelet has no stats of, or when RBAC denies the pods or `nodes/proxy`.
+    pub volume_usage: Option<metrics::VolumeUsage>,
 }
 
 /// An Argo CD Application and its sync policy, which says whether Argo CD reverts a change made on the cluster.
@@ -255,6 +258,21 @@ pub async fn read(
         ("", "Node") if children.is_some() => node_capacity(client, &object).await.ok(),
         _ => None,
     };
+    let claim = match (kind.resource.group.as_str(), kind.resource.kind.as_str()) {
+        ("", "PersistentVolumeClaim") => Some((namespace, name)),
+        ("", "PersistentVolume") => {
+            let claim = &object["spec"]["claimRef"];
+            claim["namespace"].as_str().zip(claim["name"].as_str())
+        }
+        _ => None,
+    };
+    let volume_usage = match claim {
+        Some((namespace, claim)) => metrics::volume(client, namespace, claim)
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
     Ok(Detail {
         object,
         health,
@@ -267,6 +285,7 @@ pub async fn read(
         certificate,
         routes,
         node_capacity,
+        volume_usage,
     })
 }
 
