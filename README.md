@@ -43,6 +43,16 @@ mirrors:
 
 `make cluster` applies the registries file only when it creates the cluster: run `make cluster-delete` first to change it.
 
+### Rootless podman
+
+`K3D_EXTRA` in `local.mk` adds flags to `k3d cluster create`. Under rootless podman, the kubelet needs to run in a user namespace, and the k3d load balancer does not start, so the cluster goes without it:
+
+```make
+K3D_EXTRA := --no-lb --k3s-arg '--kubelet-arg=feature-gates=KubeletInUserNamespace=true@server:*'
+```
+
+The user systemd service must also delegate the `cpuset` and `io` cgroup controllers (`Delegate=cpu cpuset io memory pids`).
+
 ## Cluster access
 
 Binnacle reads the kubeconfig like kubectl (`KUBECONFIG` files merged, else `~/.kube/config`), then the files added with Home > Add from kubeconfig (their paths are in `kubeconfigs.json`), and never writes them. Home keeps a snapshot of each cluster opened (counts and versions only) in `snapshots.json` and the pinned clusters in `favourites.json`. Settings > Clusters edits the per-context overrides, which go in `connections.json` in the app config directory (`~/.config/com.binnacle.desktop/` on Linux), keyed by context name:
