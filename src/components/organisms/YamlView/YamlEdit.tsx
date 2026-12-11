@@ -51,7 +51,8 @@ type Check = { state: "running" | "passed" } | { state: "refused"; refusal: Refu
 /** The fields of the edited object the heads name. */
 export type Named = { apiVersion?: string; kind?: string; metadata?: { name?: string; namespace?: string; resourceVersion?: string } };
 
-type Props = { text: string; object: Named; readAt: Date; label: string; edit: Edit; onClose: () => void };
+/** `creating`: `text` is the start of a new object, which the review compares with nothing and Create makes. */
+type Props = { text: string; object: Named; readAt: Date; label: string; edit: Edit; onClose: () => void; creating?: boolean };
 
 /** The lines a diff changes, counting a replaced line once. */
 export function changedLines(a: string, b: string): number {
@@ -67,7 +68,7 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "
  * side, and a server dry run. Apply is possible only once the dry run passed.
  * shortcut: the edit is lost when the view closes or the detail switches tab; keep drafts when users ask for it.
  */
-export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: Props) {
+export function YamlEdit({ text, object: named, readAt, label, edit, onClose, creating }: Props) {
   const parent = useRef<HTMLDivElement>(null);
   const draft = useRef(text);
   const schema = useRef<OpenApi>(undefined);
@@ -145,7 +146,10 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
       const live = parse(text);
       const changed = changedKeys(live, (object ?? {}) as SecretObject);
       setReview({ text: draft.current, object, live: maskedSecret(live, changed), edited: maskedSecret(object, changed), changed: [...changed].sort(), count: changed.size, schema: checked });
-    } else setReview({ text: draft.current, object, live: text, edited: draft.current, changed: [], count: changedLines(text, draft.current), schema: checked });
+    } else {
+      const live = creating ? "" : text;
+      setReview({ text: draft.current, object, live, edited: draft.current, changed: [], count: changedLines(live, draft.current), schema: checked });
+    }
     setForce(false);
     const id = dryRun(object, false);
     edit.foreignFields?.(object).then(
@@ -245,7 +249,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
         <div className="yaml-sides">
           <div className="codehead">
             <b>On the cluster</b>
-            <span className="faint">{edit.secret ? "values masked" : `resourceVersion ${metadata?.resourceVersion} - read ${readAt.toLocaleTimeString("en-GB")}`}</span>
+            <span className="faint">{creating ? "nothing yet" : edit.secret ? "values masked" : `resourceVersion ${metadata?.resourceVersion} - read ${readAt.toLocaleTimeString("en-GB")}`}</span>
           </div>
           <div className="codehead">
             <b>Your version</b>
@@ -269,7 +273,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
                   Field <code>{field}</code> belongs to {manager}
                 </span>
               ))}
-              <span className="faint">Applies with server-side apply{force && ", forced"}, field manager binnacle</span>
+              <span className="faint">{creating ? "Creates it, field manager binnacle" : <>Applies with server-side apply{force && ", forced"}, field manager binnacle</>}</span>
             </>
           ) : (
             <span className="faint" role="status">
@@ -284,7 +288,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
                 Back to edit
               </Button>
               <Button variant={edit.guard || force ? "default" : "primary"} aria-keyshortcuts="Control+Enter" disabled={check?.state !== "passed"} loading={applying} onClick={apply}>
-                {edit.guard || force ? "Apply anyway\u2026" : "Apply"} <Kbd>Ctrl</Kbd>
+                {creating ? "Create" : edit.guard || force ? "Apply anyway\u2026" : "Apply"} <Kbd>Ctrl</Kbd>
                 <Kbd>Enter</Kbd>
               </Button>
             </>
@@ -298,7 +302,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
       </div>
       <ConfirmDialog
         open={discarding}
-        title={`Discard your changes to ${kind} ${metadata?.name}?`}
+        title={creating ? `Discard the new ${kind}?` : `Discard your changes to ${kind} ${metadata?.name}?`}
         where={
           <span>
             {kind} {metadata?.namespace && <>in <b>{metadata.namespace}</b></>}
@@ -311,7 +315,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose }: 
         onConfirm={onClose}
         onCancel={() => setDiscarding(false)}
       >
-        The edited YAML is lost; the object on the cluster stays as it is.
+        {creating ? "The YAML is lost; nothing is created on the cluster." : "The edited YAML is lost; the object on the cluster stays as it is."}
       </ConfirmDialog>
     </div>
   );

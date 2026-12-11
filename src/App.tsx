@@ -437,6 +437,7 @@ export default function App() {
                           metricsApi={home.clusters.find((cluster) => cluster.context === connected)?.snapshot?.metricsApi}
                           onSettings={(section) => openSettings({ context: connected, section })}
                           onSwitchCluster={() => setShow({ view: "clusters", title: "Home" })}
+                          readOnly={readOnlyWhileDown(clusterSettings?.[connected], !!outages[connected])?.safety?.readOnly}
                           onSearch={(query) => {
                             setPaletteQuery(query);
                             setSelectedActions(undefined);

@@ -333,3 +333,35 @@ async fn a_save_owns_only_what_it_changes_so_another_applier_still_removes_its_f
         "binnacle owns nothing of b, so the GitOps tool removes it"
     );
 }
+
+#[tokio::test]
+#[ignore = "needs the k3d cluster; run make it"]
+async fn a_create_makes_a_new_object_and_never_changes_one_that_exists() {
+    let name = "binnacle-it-create";
+    let (client, kind) = admin("", "ConfigMap").await;
+    let api = Api::<ConfigMap>::namespaced(client.clone(), "default");
+    let _ = api.delete(name, &DeleteParams::default()).await;
+    let mut object = actions::template(&kind, "default");
+    assert_eq!(
+        object,
+        json!({ "apiVersion": "v1", "kind": "ConfigMap", "metadata": { "name": "", "namespace": "default" } })
+    );
+    object["metadata"]["name"] = json!(name);
+    object["data"] = json!({ "key": "one" });
+
+    actions::create(&client, &kind, &object, true).await.unwrap();
+    assert!(api.get_opt(name).await.unwrap().is_none(), "a dry run stores nothing");
+
+    actions::create(&client, &kind, &object, false).await.unwrap();
+    assert_eq!(api.get(name).await.unwrap().data.unwrap()["key"], "one");
+
+    object["data"]["key"] = json!("two");
+    let taken = actions::create(&client, &kind, &object, false).await;
+    assert!(matches!(&taken, Err(ConnectError::Failed { message }) if message.contains("already exists")), "{taken:?}");
+    assert_eq!(api.get(name).await.unwrap().data.unwrap()["key"], "one");
+
+    let mut other = object.clone();
+    other["kind"] = json!("Secret");
+    assert!(actions::create(&client, &kind, &other, true).await.is_err());
+    api.delete(name, &DeleteParams::default()).await.unwrap();
+}

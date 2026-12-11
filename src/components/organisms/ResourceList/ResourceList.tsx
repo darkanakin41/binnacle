@@ -40,6 +40,8 @@ type Props = {
   error?: string;
   /** Shown above the rows, such as why the cluster is unreachable. */
   notice?: ReactNode;
+  /** At the end of the toolbar, such as the button that creates an object of the kind. */
+  actions?: ReactNode;
   sort: Sort;
   onSort: (sort: Sort) => void;
   filter: Filter;
@@ -87,7 +89,7 @@ const NO_COUNTS: Counts = { statuses: {}, problems: 0, managers: {}, values: {} 
 export function ResourceList(props: Props) {
   const { label, columns, rows, offset, total, count, hidden = 0, loading, error, notice, sort, onSort, filter, onFilter, facet, labelError } = props;
   const { grouped, onGrouped, hideToggle, selectedKey, onSelect, counts = NO_COUNTS, metrics, kind, cluster, namespace, all = 0, remaining = 0 } = props;
-  const { onSearch, onClose, onMenu } = props;
+  const { onSearch, onClose, onMenu, actions } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const live = useRef({ onRange: props.onRange, onHold: props.onHold, received: counts.received ?? 0 });
   live.current = { onRange: props.onRange, onHold: props.onHold, received: counts.received ?? 0 };
@@ -306,6 +308,7 @@ export function ResourceList(props: Props) {
                 ? `${count} of ${all} ${label}`
                 : `${count} ${label}`}
         </span>
+        {actions}
       </div>
       {remaining > 0 && (
         <p className="rlist-note">

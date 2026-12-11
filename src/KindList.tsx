@@ -10,6 +10,8 @@ import { PermissionSummary, type Summary } from "./components/molecules/Permissi
 import type { SettingsAt } from "./Settings";
 import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
 import { RowMenu } from "./RowMenu";
+import { NewResource, NewResourceYaml } from "./NewResource";
+import type { Named } from "./components/organisms/YamlView/YamlEdit";
 import type { ServedKind } from "./components/organisms/Sidebar/kinds";
 import type { LiveBadge } from "./ClusterSidebar";
 import { badgeOf, closeTable, entryKey, openTable, tableWindow, type Column, type Counts, type Entry, type Filter, type Grouping, type Outage, type Sort } from "./table";
@@ -39,13 +41,15 @@ type Props = {
   onSettings: (section: SettingsAt["section"]) => void;
   /** Shows the clusters, to work on another one while this one is down. */
   onSwitchCluster: () => void;
+  /** Read-only mode, or the cluster is down: no Create. */
+  readOnly?: boolean;
 };
 
 /**
  * The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust; for a kind
  * the sidebar locks, why the user may not list it. While its watch is down, it keeps the rows and says why.
  */
-export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onBadge, onSearch, metricsApi, onSettings, onSwitchCluster }: Props) {
+export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onBadge, onSearch, metricsApi, onSettings, onSwitchCluster, readOnly }: Props) {
   const slash = id.lastIndexOf("/");
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
@@ -84,6 +88,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   const [signIn, setSignIn] = useState<{ busy: boolean; error?: string }>({ busy: false });
   const [signInCommands, setSignInCommands] = useState<SignIn>();
   const [hideMetrics, setHideMetrics] = useState(false);
+  const [creating, setCreating] = useState<Named>();
   const metrics = (pods || (group === "" && kind === "Node")) && !hideMetrics;
 
   useEffect(() => {
@@ -208,6 +213,8 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
         )}
       </>
     );
+  if (creating)
+    return <NewResourceYaml context={context} group={group} kind={kind} object={creating} onClose={() => setCreating(undefined)} onCreated={onOpen} />;
   return (
     <>
       <ResourceList
@@ -219,6 +226,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
         onSearch={(text) => onSearch(`:${kind} ${text.replace(/\bname:/gi, "").replace(/\bnamespace:/gi, "ns:")}`)}
         {...shown}
         loading={shown.columns.length === 0 && !error}
+        actions={!events && <NewResource context={context} group={group} kind={kind} namespace={picked} readOnly={readOnly} onYaml={setCreating} onCreated={onOpen} />}
         error={error}
         notice={
           outage ? (

@@ -4,6 +4,7 @@ import { expect, fn, spyOn, userEvent, waitFor } from "storybook/test";
 import { denial } from "../../../access";
 import { editGuard } from "../../../provenance";
 import { EditGuard } from "../../molecules/EditGuard/EditGuard";
+import { YamlEdit } from "./YamlEdit";
 import { YamlView } from "./YamlView";
 
 // A large pod: 40 containers with 25 variables each, about 3,000 lines of YAML.
@@ -353,5 +354,30 @@ export const ForeignField: Story = {
     await expect(args.edit!.foreignFields).toHaveBeenCalledWith(expect.objectContaining({ spec: expect.objectContaining({ replicas: 2 }) }));
     await userEvent.click(canvas.getByRole("button", { name: "Back to edit" }));
     await expect(canvas.queryByText(/belongs to argocd-controller/)).toBeNull();
+  },
+};
+
+// A new object: the review compares it with nothing, the dry run checks it, and Create sends it.
+export const Create: Story = {
+  args: { ...editArgs, edit: edit() },
+  render: ({ edit }) => (
+    <YamlEdit
+      creating
+      text={'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: ""\n  namespace: apps\n'}
+      object={{ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "", namespace: "apps" } }}
+      readAt={new Date()}
+      label="New Deployment YAML"
+      edit={edit!}
+      onClose={fn()}
+    />
+  ),
+  play: async ({ args, canvas, canvasElement }) => {
+    change(canvasElement, '""', "web");
+    await userEvent.click(canvas.getByRole("button", { name: /Review changes/ }));
+    await expect(canvas.getByText("nothing yet")).toBeVisible();
+    const create = canvas.getByRole("button", { name: /^Create/ });
+    await waitFor(() => expect(create).toBeEnabled());
+    await userEvent.click(create);
+    await expect(args.edit!.save).toHaveBeenLastCalledWith(expect.objectContaining({ metadata: { name: "web", namespace: "apps" } }), false, false);
   },
 };

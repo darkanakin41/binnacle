@@ -32,6 +32,55 @@ pub async fn delete(
     Ok(())
 }
 
+/// The object a new object of `kind` starts from: its apiVersion and kind, an empty name, and `namespace` for a
+/// namespaced kind.
+pub fn template(kind: &Kind, namespace: &str) -> Value {
+    let mut metadata = json!({ "name": "" });
+    if kind.namespaced {
+        metadata["namespace"] = json!(namespace);
+    }
+    json!({ "apiVersion": kind.resource.api_version, "kind": kind.resource.kind, "metadata": metadata })
+}
+
+/// Creates `object` as a new object of `kind`, field manager binnacle, in the namespace its metadata names. Unlike an
+/// apply, it never changes an object that exists: the API server refuses a name already taken. It refuses an object of
+/// another kind, and names every unknown or duplicate field. With `dry_run`, the server runs every check and stores nothing.
+pub async fn create(
+    client: &Client,
+    kind: &Kind,
+    object: &Value,
+    dry_run: bool,
+) -> Result<(), ConnectError> {
+    let (api_version, name) = (&kind.resource.api_version, &kind.resource.kind);
+    if object["apiVersion"] != api_version.as_str() || object["kind"] != name.as_str() {
+        return Err(ConnectError::Failed {
+            message: format!("This list creates {name} objects: set apiVersion: {api_version} and kind: {name}"),
+        });
+    }
+    let namespace = object["metadata"]["namespace"].as_str().unwrap_or_default();
+    if kind.namespaced && namespace.is_empty() {
+        return Err(ConnectError::Failed {
+            message: "metadata.namespace is missing".into(),
+        });
+    }
+    let params = PostParams {
+        dry_run,
+        field_manager: Some("binnacle".into()),
+    };
+    let (mut parts, body) = Request::new(DynamicObject::url_path(
+        &kind.resource,
+        kind.namespaced.then_some(namespace),
+    ))
+    .create(&params, serde_json::to_vec(object)?)?
+    .into_parts();
+    // PostParams has no field validation; the query already holds fieldManager.
+    parts.uri = format!("{}&fieldValidation=Strict", parts.uri).parse()?;
+    client
+        .request::<Value>(http::Request::from_parts(parts, body))
+        .await?;
+    Ok(())
+}
+
 /// Saves the edited `object` as the object `name` of `kind` with server-side apply, field manager binnacle, and returns it
 /// as stored. The apply sends only what the edit changes and what binnacle applied before, so binnacle owns nothing
 /// else; an edit that changes nothing sends nothing. The API server refuses it with a conflict when its `metadata.resourceVersion` is no longer the live one,

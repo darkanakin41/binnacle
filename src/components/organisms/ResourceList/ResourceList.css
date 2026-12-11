@@ -14,6 +14,12 @@
   border-bottom: 1px solid var(--line);
 }
 
+.rlist-new {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
 .rlist-bar .rlist-text {
   flex: 2 1 160px;
 }

@@ -607,6 +607,37 @@ async fn apply_resource(
         .await
 }
 
+/// Creates `object` as a new object of the `group`/`kind` of a context; with `dry_run`, the API server only checks it.
+/// Refused on a context in read-only mode, whatever the webview shows.
+#[tauri::command]
+async fn create_resource(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    group: String,
+    kind: String,
+    object: serde_json::Value,
+    dry_run: bool,
+) -> Result<(), ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    let served = served(&watches, &context, &group, &kind).await?;
+    binnacle_kube::actions::create(&client, &served, &object, dry_run).await
+}
+
+/// The object a new object of the `group`/`kind` of a context starts from, in `namespace` for a namespaced kind.
+#[tauri::command]
+async fn resource_template(
+    watches: State<'_, WatchManager>,
+    context: String,
+    group: String,
+    kind: String,
+    namespace: String,
+) -> Result<serde_json::Value, ConnectError> {
+    let served = served(&watches, &context, &group, &kind).await?;
+    Ok(binnacle_kube::actions::template(&served, &namespace))
+}
+
 /// The fields the edited `object` changes in the object `name` of the `group`/`kind` of a context that another field
 /// manager owns.
 #[tauri::command]
@@ -1029,6 +1060,8 @@ pub fn run() {
             save_provenance_rules,
             delete_resource,
             apply_resource,
+            create_resource,
+            resource_template,
             foreign_fields,
             resource_schema,
             secrets::reveal_secret,
