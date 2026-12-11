@@ -349,15 +349,25 @@ async fn a_create_makes_a_new_object_and_never_changes_one_that_exists() {
     object["metadata"]["name"] = json!(name);
     object["data"] = json!({ "key": "one" });
 
-    actions::create(&client, &kind, &object, true).await.unwrap();
-    assert!(api.get_opt(name).await.unwrap().is_none(), "a dry run stores nothing");
+    actions::create(&client, &kind, &object, true)
+        .await
+        .unwrap();
+    assert!(
+        api.get_opt(name).await.unwrap().is_none(),
+        "a dry run stores nothing"
+    );
 
-    actions::create(&client, &kind, &object, false).await.unwrap();
+    actions::create(&client, &kind, &object, false)
+        .await
+        .unwrap();
     assert_eq!(api.get(name).await.unwrap().data.unwrap()["key"], "one");
 
     object["data"]["key"] = json!("two");
     let taken = actions::create(&client, &kind, &object, false).await;
-    assert!(matches!(&taken, Err(ConnectError::Failed { message }) if message.contains("already exists")), "{taken:?}");
+    assert!(
+        matches!(&taken, Err(ConnectError::Failed { message }) if message.contains("already exists")),
+        "{taken:?}"
+    );
     assert_eq!(api.get(name).await.unwrap().data.unwrap()["key"], "one");
 
     let mut other = object.clone();

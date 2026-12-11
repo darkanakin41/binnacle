@@ -54,7 +54,9 @@ pub async fn create(
     let (api_version, name) = (&kind.resource.api_version, &kind.resource.kind);
     if object["apiVersion"] != api_version.as_str() || object["kind"] != name.as_str() {
         return Err(ConnectError::Failed {
-            message: format!("This list creates {name} objects: set apiVersion: {api_version} and kind: {name}"),
+            message: format!(
+                "This list creates {name} objects: set apiVersion: {api_version} and kind: {name}"
+            ),
         });
     }
     let namespace = object["metadata"]["namespace"].as_str().unwrap_or_default();
