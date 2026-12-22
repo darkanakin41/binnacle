@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import { connect } from "node:net";
-import { Builder, By } from "selenium-webdriver";
+import { Builder, By, until } from "selenium-webdriver";
 
 let tauriDriver;
 
@@ -69,7 +69,21 @@ function signalGroup(child, signal) {
   }
 }
 
-/** Closes the Settings tab of the workspace, which is saved with the layout and would hide Home in the next e2e file. */
-export async function closeSettings(driver) {
-  await driver.findElement(By.xpath('//span[@class="ws-tab" and normalize-space()="Settings"]/span[contains(@class, "ws-tab-close")]')).click();
+/** Shows Home, the first of the cluster tabs. */
+export async function goHome(driver) {
+  // A window that just opened has drawn nothing yet.
+  const home = By.xpath('//*[@role="tablist" and @aria-label="Cluster tabs"]/button[1]');
+  await (await driver.wait(until.elementLocated(home), 30_000)).click();
 }
+
+/** Shows the workspace of the first connected cluster. */
+export async function goToCluster(driver) {
+  await driver.findElement(By.xpath('//*[@role="tablist" and @aria-label="Cluster tabs"]/button[2]')).click();
+}
+
+/** Closes a tab of the workspace, which is saved with the layout and would cover the views of the next e2e file. */
+export async function closeTab(driver, title) {
+  await driver.findElement(By.xpath(`//span[@class="ws-tab" and normalize-space()="${title}"]/span[contains(@class, "ws-tab-close")]`)).click();
+}
+
+export const closeSettings = (driver) => closeTab(driver, "Settings");

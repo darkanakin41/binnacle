@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
-import { closeSettings, startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, goHome, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 
@@ -40,6 +40,7 @@ async function settings() {
 
 /** Opens the Prometheus pod through the palette, then its Metrics tab, and returns its detail. */
 async function openPrometheusMetrics() {
+  await goHome(driver);
   const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 30_000);
   await connect.click();
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);

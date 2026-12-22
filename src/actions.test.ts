@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { actionCheck, externalSecretOf, objectActions } from "./actions";
+import { actionCheck, deletedWith, externalSecretOf, objectActions } from "./actions";
 import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 
 const object = (spec?: KubeObject["spec"]): KubeObject => ({ apiVersion: "v1", kind: "X", metadata: { name: "x" }, spec });
@@ -58,4 +58,16 @@ test("scaling a managed object up is an apply over it", () => {
 test("read-only mode refuses every action, the plain ones too", () => {
   for (const action of ["scale", "restart", "renew", "refresh", "sync", "cordon", "uncordon", "drain", "force-sync", "delete"] as const)
     expect(actionCheck(action, "Node", 2, "development", { readOnly: true }).allowed).toBe(false);
+});
+
+test("a delete names what goes too, and never a count it does not know", () => {
+  expect(deletedWith("apps", "Deployment", [{}, {}, {}], 4)).toBe("This also deletes 3 pods and 4 ReplicaSets, with the rollback history.");
+  expect(deletedWith("apps", "Deployment", [{}], undefined)).toBe("This also deletes 1 pod and its ReplicaSets, with the rollback history.");
+  expect(deletedWith("apps", "StatefulSet", [])).toBe("This also deletes 0 pods.");
+  expect(deletedWith("apps", "DaemonSet", null)).toBe("This also deletes its pods (you may not list them).");
+  expect(deletedWith("batch", "CronJob", [{}, {}])).toBe("This also deletes 2 Jobs and their pods.");
+  expect(deletedWith("cert-manager.io", "Certificate", [{}])).toBe("This also deletes 1 CertificateRequest.");
+  // The children of a store are the ExternalSecrets that read from it, which stay.
+  expect(deletedWith("external-secrets.io", "SecretStore", [{}, {}])).toBe("Any object it owns goes with it. Binnacle does not count what a SecretStore owns.");
+  expect(deletedWith("", "Namespace", [])).toBe("Every object in the namespace goes with it.");
 });

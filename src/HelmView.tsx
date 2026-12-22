@@ -212,7 +212,7 @@ export function HelmView({ context, settings }: { context: string; settings?: Cl
               <label>
                 Values, which replace the current ones
                 <br />
-                <textarea className="input mono" rows={8} spellCheck={false} value={running.values} onChange={(e) => setRunning({ ...running, values: e.target.value })} />
+                <textarea className="input mono" rows={10} spellCheck={false} value={running.values} onChange={(e) => setRunning({ ...running, values: e.target.value })} />
               </label>
               <br />
               It is {release.chart} now. Helm applies {chartName(release.chart)} {running.version} with these values as a new revision.
@@ -237,7 +237,7 @@ export function HelmView({ context, settings }: { context: string; settings?: Cl
               <label>
                 Values, which replace the current ones
                 <br />
-                <textarea className="input mono" rows={8} spellCheck={false} value={running.values} onChange={(e) => setRunning({ ...running, values: e.target.value })} />
+                <textarea className="input mono" rows={10} spellCheck={false} value={running.values} onChange={(e) => setRunning({ ...running, values: e.target.value })} />
               </label>
               <br />
               It is {release.chart} now. Helm applies the chart with these values as a new revision.

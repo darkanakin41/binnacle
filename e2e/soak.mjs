@@ -135,7 +135,7 @@ async function openView() {
       return;
     }
     case "idle":
-      // Home after connecting: only the context bar and the sidebar update.
+      // The Overview after connecting: only the context bar and the sidebar update.
       return;
     default:
       throw new Error(`unknown VIEW ${VIEW}`);

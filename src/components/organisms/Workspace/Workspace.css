@@ -21,6 +21,11 @@
   min-height: 0;
 }
 
+/* The panes behind one in full width have no width, and the keyboard must not reach them. */
+.ws-dock .dv-view:not(.visible) {
+  visibility: hidden;
+}
+
 .ws-view {
   height: 100%;
   overflow: auto;
@@ -48,6 +53,11 @@
   align-items: center;
   gap: var(--s2);
   white-space: nowrap;
+}
+
+/* A tab is 32 px high. */
+.ws-tab .pill {
+  height: 18px;
 }
 
 .ws-tab-close {

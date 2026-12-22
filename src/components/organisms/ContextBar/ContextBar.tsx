@@ -5,9 +5,11 @@ import "./ContextBar.css";
 export type ClusterStatus = { watches: number; objects: number; down: number; latencyMs: number | null };
 
 type Props = {
-  namespace: ReactNode;
-  identity: ReactNode;
-  layout: ReactNode;
+  /** The pickers of the cluster shown; absent on Home. */
+  namespace?: ReactNode;
+  identity?: ReactNode;
+  layout?: ReactNode;
+  onSettings: () => void;
   /** Undefined until the first answer; an error when the app could not reach the cluster. */
   status?: ClusterStatus | { error: string };
 };
@@ -32,15 +34,15 @@ function move(e: KeyboardEvent<HTMLElement>) {
   chips[(at + step + chips.length) % chips.length].focus();
 }
 
-/** The bar under the cluster tabs: the namespace, layout and identity pickers, then the live state of the cluster. */
-export function ContextBar({ namespace, identity, layout, status }: Props) {
+/** The bar under the cluster tabs: the namespace, layout and identity pickers, the live state of the cluster, then the settings. */
+export function ContextBar({ namespace, identity, layout, onSettings, status }: Props) {
   const state = status && liveState(status);
   return (
     <div className="ctx" role="toolbar" aria-label="Context" data-region="context" onKeyDown={move}>
       {namespace}
-      <span className="sep" />
+      {namespace && layout && <span className="sep" />}
       {layout}
-      <span className="sep" />
+      {layout && identity && <span className="sep" />}
       {/* Last: the user name arrives after the bar shows, and its width would move a picker after it under the pointer. */}
       {identity}
       <div className="spacer" />
@@ -55,8 +57,16 @@ export function ContextBar({ namespace, identity, layout, status }: Props) {
               <span className="faint">API {status.latencyMs} ms</span>
             </>
           )}
+          <span className="sep" />
         </span>
       )}
+      <button type="button" className="chip settings-toggle" aria-keyshortcuts="Control+," title="Settings (Ctrl ,)" onClick={onSettings}>
+        <svg className="ico sm" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+          <circle cx="8" cy="8" r="2.2" />
+          <path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4" />
+        </svg>
+        Settings
+      </button>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { editable } from "../../../keyboard/keys";
+import { usePicker } from "../../../keyboard/usePicker";
 import { entryKey, type Counts, type Entry, type Column as ServerColumn, type Filter, type Sort } from "../../../table";
 import type { Status } from "../../../theme/status";
 import { Button } from "../../atoms/Button/Button";
@@ -48,6 +49,11 @@ type Props = {
   onFilter: (filter: Filter) => void;
   /** The column whose values the chips filter by, with their counts: an event's Type, an Application's Sync. */
   facet?: string;
+  /** Shows the chips of `facet` in the toolbar rather than in the View menu. */
+  quickFacet?: boolean;
+  /** The keys of the columns the user hid, and the change of them the View menu asks for. */
+  hiddenColumns?: string[];
+  onHiddenColumns?: (keys: string[]) => void;
   /** Why a `label:` term of the filter is not valid. */
   labelError?: string;
   /** Searches every cluster for the filter text. */
@@ -67,7 +73,7 @@ type Props = {
   onHold?: (held: boolean) => void;
   /** Esc on the rows: closes the detail of the selected row. */
   onClose?: () => void;
-  /** The rows the list shows next: the visible ones plus overscan. */
+  /** The rows the list shows next: the visible ones plus overscan, none while its tab is hidden. */
   onRange: (offset: number, limit: number) => void;
 };
 
@@ -85,11 +91,22 @@ const STATUS_CHIPS: [Status, string][] = [
 ];
 const NO_COUNTS: Counts = { statuses: {}, problems: 0, managers: {}, values: {} };
 
+function ViewOption({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <div className="rlist-option">
+      {title && <h3>{title}</h3>}
+      {children}
+    </div>
+  );
+}
+
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
   const { label, columns, rows, offset, total, count, hidden = 0, loading, error, notice, sort, onSort, filter, onFilter, facet, labelError } = props;
   const { grouped, onGrouped, hideToggle, selectedKey, onSelect, counts = NO_COUNTS, metrics, kind, cluster, namespace, all = 0, remaining = 0 } = props;
-  const { onSearch, onClose, onMenu, actions } = props;
+  const { onSearch, onClose, onMenu, actions, quickFacet, hiddenColumns = [], onHiddenColumns } = props;
+  const { chip, menu, place } = usePicker(undefined, true);
+  const menuId = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const live = useRef({ onRange: props.onRange, onHold: props.onHold, received: counts.received ?? 0 });
   live.current = { onRange: props.onRange, onHold: props.onHold, received: counts.received ?? 0 };
@@ -110,7 +127,11 @@ export function ResourceList(props: Props) {
   useEffect(() => {
     const element = scroller.current!;
     let held = false;
+    let hidden = false;
+    let [left, top] = [0, 0];
     const report = () => {
+      // In a hidden tab.
+      if (element.clientHeight === 0) return live.current.onRange(0, 0);
       const first = Math.floor(element.scrollTop / ROW_HEIGHT);
       const start = Math.max(0, Math.floor(first / STEP) * STEP - OVERSCAN);
       const { onRange, onHold, received } = live.current;
@@ -122,22 +143,33 @@ export function ResourceList(props: Props) {
         onHold(held);
       }
     };
+    const scrolled = () => {
+      [left, top] = [element.scrollLeft, element.scrollTop];
+      report();
+    };
     report();
-    element.addEventListener("scroll", report, { passive: true });
-    const resize = new ResizeObserver(report);
+    element.addEventListener("scroll", scrolled, { passive: true });
+    const resize = new ResizeObserver(() => {
+      // The workspace takes the content of a hidden tab out of the page, which resets its scroll position.
+      if (hidden && element.clientHeight > 0) element.scrollTo(left, top);
+      hidden = element.clientHeight === 0;
+      report();
+    });
     resize.observe(element);
     return () => {
-      element.removeEventListener("scroll", report);
+      element.removeEventListener("scroll", scrolled);
       resize.disconnect();
     };
   }, []);
 
-  const shown = listColumns(
+  const served = listColumns(
     columns,
     rows.some((entry) => ("group" in entry ? entry.group.namespace : entry.namespace)),
     metrics,
   );
-  const sortable = shown.filter((column) => column.sortable);
+  const optional = served.filter(({ key }) => key !== "Name" && key !== "Status");
+  const shown = served.filter(({ key }) => !hiddenColumns.includes(key));
+  const sortable = served.filter((column) => column.sortable);
   // Hiding the completed pods is the default view, not a filter the user set.
   const narrowed = !!(filter.text || filter.problems || filter.status || filter.column || filter.managedBy !== undefined);
   const filtered = narrowed || !!(filter.hideCompleted && hidden > 0);
@@ -147,6 +179,22 @@ export function ResourceList(props: Props) {
   // None goes last.
   const managers = offered(counts.managers, filter.managedBy).sort((a, b) => Number(a === "") - Number(b === ""));
   const values = offered(counts.values, filter.column?.values[0]);
+  const chosen = filter.status;
+  const status = chosen ?? (filter.problems ? "problems" : "all");
+  const rated = status !== "all" || counts.problems > 0 || columns.some((column) => column.name === "Status");
+  const setStatus = (value: string) =>
+    onFilter({ ...filter, problems: value === "problems", status: value === "all" || value === "problems" ? undefined : (value as Status) });
+  const statusChip = (status: Status) => ({ value: status, label: STATUS_CHIPS.find(([other]) => other === status)?.[1] ?? status, status, count: counts.statuses[status] ?? 0 });
+  const facetChips = facet && values.length > 0 && (
+    <FilterChips
+      label={facet}
+      options={[{ value: "*", label: "All", count: all }, ...values.map((value) => ({ value, label: value, count: counts.values[value] ?? 0 }))]}
+      value={filter.column?.values[0] ?? "*"}
+      onChange={(value) => onFilter({ ...filter, column: value === "*" ? undefined : { name: facet, values: [value] } })}
+    />
+  );
+  // The filters set in the menu, which nothing else in the toolbar would show.
+  const menuFilters = Number(filter.managedBy !== undefined) + Number(!quickFacet && !!filter.column);
   const about = kind ? FIRST_USE[kind] : undefined;
   const empty = filtered ? (
     <div className="rlist-empty">
@@ -221,84 +269,15 @@ export function ResourceList(props: Props) {
             }
           }}
         />
-        {columns.some((column) => column.name === "Status") && (
+        {rated && (
           <FilterChips
             label="Status"
-            options={[
-              { value: "all", label: "All", count: all },
-              { value: "problems", label: "Problems", status: "fail", count: counts.problems },
-              ...STATUS_CHIPS.filter(([status]) => counts.statuses[status] || filter.status === status).map(([status, name]) => ({
-                value: status,
-                label: name,
-                status,
-                count: counts.statuses[status] ?? 0,
-              })),
-            ]}
-            value={filter.status ?? (filter.problems ? "problems" : "all")}
-            onChange={(value) =>
-              onFilter({ ...filter, problems: value === "problems", status: value === "all" || value === "problems" ? undefined : (value as Status) })
-            }
+            options={[chosen ? statusChip(chosen) : { value: "problems", label: "Problems", status: "fail", count: counts.problems }, { value: "all", label: "All", count: all }]}
+            value={status}
+            onChange={setStatus}
           />
         )}
-        {facet && values.length > 0 && (
-          <FilterChips
-            label={facet}
-            options={[{ value: "*", label: "All", count: all }, ...values.map((value) => ({ value, label: value, count: counts.values[value] ?? 0 }))]}
-            value={filter.column?.values[0] ?? "*"}
-            onChange={(value) => onFilter({ ...filter, column: value === "*" ? undefined : { name: facet, values: [value] } })}
-          />
-        )}
-        {onGrouped && (
-          <>
-            <Segmented
-              label="View"
-              options={[
-                { value: "flat", label: "Flat" },
-                { value: "owner", label: "By owner" },
-              ]}
-              value={grouped ? "owner" : "flat"}
-              onChange={(value) => onGrouped(value === "owner")}
-            />
-          </>
-        )}
-        {managers.length > 0 && (
-          <FilterChips
-            label="Managed by"
-            options={[
-              { value: "*", label: "All", count: all },
-              ...managers.map((kind) => ({ value: kind, label: kind || "None", count: counts.managers[kind] ?? 0 })),
-            ]}
-            value={filter.managedBy ?? "*"}
-            onChange={(value) => onFilter({ ...filter, managedBy: value === "*" ? undefined : value })}
-          />
-        )}
-        {hideToggle && (
-          <Button size="sm" variant="ghost" aria-pressed={!!filter.hideCompleted} onClick={() => onFilter({ ...filter, hideCompleted: !filter.hideCompleted })}>
-            {hideToggle}
-            {filter.hideCompleted && <span className="rlist-hidden">{hidden} hidden</span>}
-          </Button>
-        )}
-        {/* The headers sort with the mouse; this sorts with the keyboard and keeps the rows first in the list region. */}
-        {sortable.length > 0 && (
-          <select
-            className="rlist-sort"
-            aria-label="Sort by"
-            value={`${sort.column}:${!!sort.descending}`}
-            onChange={(e) => {
-              const [column, descending] = e.target.value.split(":");
-              onSort({ column, descending: descending === "true" });
-            }}
-          >
-            {sortable.flatMap(({ key }) => [
-              <option key={`${key}:false`} value={`${key}:false`}>
-                {key === "Status" ? "Status, problems first" : key}
-              </option>,
-              <option key={`${key}:true`} value={`${key}:true`}>
-                {key === "Status" ? "Status, healthy first" : `${key}, descending`}
-              </option>,
-            ])}
-          </select>
-        )}
+        {quickFacet && facetChips}
         <span className="rlist-count" aria-live="polite">
           {loading
             ? `Listing... ${(elapsed / 1000).toFixed(1)} s`
@@ -309,6 +288,110 @@ export function ResourceList(props: Props) {
                 : `${count} ${label}`}
         </span>
         {actions}
+        <button ref={chip} type="button" className="btn sm rlist-view" popoverTarget={menuId} onClick={place}>
+          View
+          {menuFilters > 0 && <span className="n">{menuFilters === 1 ? "1 filter" : `${menuFilters} filters`}</span>}
+          <svg className="ico sm" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="m4.5 6.5 3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+        <div
+          ref={menu}
+          id={menuId}
+          className="menu rlist-menu"
+          popover="auto"
+          role="dialog"
+          aria-label={`View of ${label}`}
+          // Esc closes the menu only, not the detail of the list too.
+          onKeyDown={(e) => e.key === "Escape" && e.stopPropagation()}
+        >
+          {/* The headers sort with the mouse; this sorts with the keyboard and keeps the rows first in the list region. */}
+          {sortable.length > 0 && (
+            <ViewOption title="Sort by">
+              <select
+                className="rlist-sort"
+                aria-label="Sort by"
+                value={`${sort.column}:${!!sort.descending}`}
+                onChange={(e) => {
+                  const [column, descending] = e.target.value.split(":");
+                  onSort({ column, descending: descending === "true" });
+                }}
+              >
+                {sortable.flatMap(({ key }) => [
+                  <option key={`${key}:false`} value={`${key}:false`}>
+                    {key === "Status" ? "Status, problems first" : key}
+                  </option>,
+                  <option key={`${key}:true`} value={`${key}:true`}>
+                    {key === "Status" ? "Status, healthy first" : `${key}, descending`}
+                  </option>,
+                ])}
+              </select>
+            </ViewOption>
+          )}
+          {onGrouped && (
+            <ViewOption title="Group">
+              <Segmented
+                label="Group"
+                options={[
+                  { value: "flat", label: "Flat" },
+                  { value: "owner", label: "By owner" },
+                ]}
+                value={grouped ? "owner" : "flat"}
+                onChange={(value) => onGrouped(value === "owner")}
+              />
+            </ViewOption>
+          )}
+          {hideToggle && (
+            <ViewOption>
+              <label className="rlist-check">
+                <input type="checkbox" checked={!!filter.hideCompleted} onChange={() => onFilter({ ...filter, hideCompleted: !filter.hideCompleted })} />
+                {hideToggle}
+                {filter.hideCompleted && <span className="rlist-hidden">{hidden} hidden</span>}
+              </label>
+            </ViewOption>
+          )}
+          {rated && (
+            <ViewOption title="Only the status">
+              <FilterChips
+                label="Only the status"
+                options={[
+                  { value: "all", label: "Any" },
+                  { value: "problems", label: "Problems", status: "fail", count: counts.problems },
+                  ...STATUS_CHIPS.filter(([status]) => counts.statuses[status] || filter.status === status).map(([status]) => statusChip(status)),
+                ]}
+                value={status}
+                onChange={setStatus}
+              />
+            </ViewOption>
+          )}
+          {!quickFacet && facetChips && <ViewOption title={facet}>{facetChips}</ViewOption>}
+          {managers.length > 0 && (
+            <ViewOption title="Managed by">
+              <FilterChips
+                label="Managed by"
+                options={[{ value: "*", label: "Any" }, ...managers.map((kind) => ({ value: kind, label: kind || "None", count: counts.managers[kind] ?? 0 }))]}
+                value={filter.managedBy ?? "*"}
+                onChange={(value) => onFilter({ ...filter, managedBy: value === "*" ? undefined : value })}
+              />
+            </ViewOption>
+          )}
+          {onHiddenColumns && optional.length > 0 && (
+            <ViewOption title="Columns">
+              <div className="rlist-columns" role="group" aria-label="Columns">
+                {optional.map(({ key, header }) => (
+                  <label key={key} className="rlist-check">
+                    <input
+                      type="checkbox"
+                      checked={!hiddenColumns.includes(key)}
+                      onChange={() => onHiddenColumns(hiddenColumns.includes(key) ? hiddenColumns.filter((other) => other !== key) : [...hiddenColumns, key])}
+                    />
+                    {header}
+                  </label>
+                ))}
+              </div>
+            </ViewOption>
+          )}
+        </div>
       </div>
       {remaining > 0 && (
         <p className="rlist-note">
@@ -353,7 +436,8 @@ export function ResourceList(props: Props) {
           onMenu={onMenu}
           loading={loading}
           error={rows.length > 0 ? undefined : error}
-          empty={empty}
+          // Rows not sent yet, such as those of a tab that was hidden until now.
+          empty={total > 0 ? null : empty}
           sort={{ key: sort.column, descending: sort.descending }}
           onSort={(column) => onSort({ column, descending: column === sort.column && !sort.descending })}
           offset={offset}

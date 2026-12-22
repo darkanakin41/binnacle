@@ -9,6 +9,7 @@ use kube::{Client, Config};
 use serde_json::Value;
 
 use crate::ConnectError;
+use crate::argocd::keeps_secrets;
 use crate::metrics::{error_message, get};
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -340,19 +341,33 @@ fn base(source: &Source) -> String {
     }
 }
 
-/// A client of the URL itself, whose path prefixes every request.
+/// A client of the URL itself, whose path prefixes every request. A source with a token or password must keep it unread
+/// on the way, as the Argo CD API must.
 fn direct(
     url: &str,
     auth: Auth,
     username: Option<String>,
     secret: Option<String>,
 ) -> Result<Client, ConnectError> {
-    let uri = url
+    let uri: http::Uri = url
         .trim_end_matches('/')
         .parse()
         .map_err(|_| ConnectError::Failed {
             message: format!("{url} is not a URL"),
         })?;
+    if auth != Auth::None && !keeps_secrets(&uri) {
+        return Err(ConnectError::Failed {
+            message: format!(
+                "Binnacle does not send the {} of the metrics source {url} unencrypted. In Settings > Clusters > Metrics, \
+                 use an https:// URL, a port forwarded to localhost, or the Service through the API server.",
+                if auth == Auth::Bearer {
+                    "token"
+                } else {
+                    "password"
+                }
+            ),
+        });
+    }
     let mut config = Config::new(uri);
     match auth {
         Auth::None => {}
@@ -416,6 +431,30 @@ mod tests {
                 auth: Auth::Basic,
                 username: Some("me".into())
             }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_token_or_password_goes_only_to_https_or_this_computer() {
+        let refusal = |url: &str, auth| match direct(url, auth, None, Some("s".into())) {
+            Err(ConnectError::Failed { message }) => Some(message),
+            Err(other) => panic!("{other:?}"),
+            Ok(_) => None,
+        };
+        let in_cluster = "http://prometheus.monitoring.svc:9090";
+        for auth in [Auth::Bearer, Auth::Basic] {
+            for url in ["https://prom.example.com", "http://localhost:9090/prom"] {
+                assert_eq!(refusal(url, auth), None);
+            }
+            assert!(refusal("prom.example.com:9090", auth).is_some());
+            assert!(refusal(in_cluster, auth).is_some());
+        }
+        assert_eq!(refusal(in_cluster, Auth::None), None);
+        assert_eq!(
+            refusal(in_cluster, Auth::Bearer).unwrap(),
+            "Binnacle does not send the token of the metrics source http://prometheus.monitoring.svc:9090 unencrypted. \
+             In Settings > Clusters > Metrics, use an https:// URL, a port forwarded to localhost, or the Service \
+             through the API server."
         );
     }
 

@@ -19,14 +19,14 @@ before(async () => {
   helm("install", RELEASE, "e2e/fixtures/chart", "--set", "message=one");
   helm("upgrade", RELEASE, "e2e/fixtures/chart", "--set", "message=two");
   driver = await startApp();
-  await resetLayout();
   const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 30_000);
   await connect.click();
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
+  await resetLayout();
 });
 
 after(async () => {
-  // The default layout shows Home, which the next e2e files expect. A failed reset must still stop the app.
+  // The next e2e files expect the default layout. A failed reset must still stop the app.
   try {
     if (expanded) await click(expanded);
     await resetLayout();

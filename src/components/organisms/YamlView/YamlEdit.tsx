@@ -12,8 +12,11 @@ import { Segmented } from "../../molecules/Segmented/Segmented";
 import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
 import { ConfirmDialog } from "../../molecules/ConfirmDialog/ConfirmDialog";
 import type { Denial } from "../../../access";
+import type { Status } from "../../../theme/status";
 import { changedKeys, editedValue, maskedSecret, useRevealed, type SecretAccess, type SecretObject } from "../../../secrets";
+import { useFullWidth } from "../Workspace/pane";
 import { yamlEditor } from "./editor";
+import { effectOf } from "./effect";
 import { diffSide } from "./YamlDiff";
 import { mergePatch } from "./patch";
 import { problems, schemaOf, type OpenApi } from "./schema";
@@ -52,7 +55,7 @@ type Check = { state: "running" | "passed" } | { state: "refused"; refusal: Refu
 export type Named = { apiVersion?: string; kind?: string; metadata?: { name?: string; namespace?: string; resourceVersion?: string } };
 
 /** `creating`: `text` is the start of a new object, which the review compares with nothing and Create makes. */
-type Props = { text: string; object: Named; readAt: Date; label: string; edit: Edit; onClose: () => void; creating?: boolean };
+type Props = { text: string; object: Named; readAt: Date; label: string; edit: Edit; onClose: () => void; onApplied?: () => void; creating?: boolean };
 
 /** The lines a diff changes, counting a replaced line once. */
 export function changedLines(a: string, b: string): number {
@@ -61,14 +64,16 @@ export function changedLines(a: string, b: string): number {
   return Chunk.build(docA, docB).reduce((sum, c) => sum + Math.max(lines(docA, c.fromA, c.toA, c.endA), lines(docB, c.fromB, c.toB, c.endB)), 0);
 }
 
+type Row = { status: Status; label: string; text: ReactNode; /** The refused dry run, which takes a row of the strip. */ wide?: boolean };
+
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 /**
  * Edits the YAML `text` of an object with schema checks, then reviews it: the live and the edited version side by
- * side, and a server dry run. Apply is possible only once the dry run passed.
+ * side, and a server dry run. Apply is possible only once the dry run passed. It takes the full width of the workspace.
  * shortcut: the edit is lost when the view closes or the detail switches tab; keep drafts when users ask for it.
  */
-export function YamlEdit({ text, object: named, readAt, label, edit, onClose, creating }: Props) {
+export function YamlEdit({ text, object: named, readAt, label, edit, onClose, onApplied = onClose, creating }: Props) {
   const parent = useRef<HTMLDivElement>(null);
   const draft = useRef(text);
   const schema = useRef<OpenApi>(undefined);
@@ -79,9 +84,11 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, cr
   const [hint, setHint] = useState<string>();
   const [applying, setApplying] = useState(false);
   const [force, setForce] = useState(false);
-  const [foreign, setForeign] = useState<ForeignField[]>([]);
+  const [foreign, setForeign] = useState<ForeignField[] | "failed">();
   const [discarding, setDiscarding] = useState(false);
+  useFullWidth();
 
+  // Once per edit: the schema is of the kind, and the parent may pass a new `edit` while the object changes.
   useEffect(() => {
     let current = true;
     // Without the schema, the editor still reports YAML errors and the dry run checks the rest.
@@ -96,7 +103,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, cr
     return () => {
       current = false;
     };
-  }, [edit]);
+  }, []);
 
   useEffect(() => {
     if (review) {
@@ -154,7 +161,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, cr
     const id = dryRun(object, false);
     edit.foreignFields?.(object).then(
       (fields) => id === checks.current && setForeign(fields),
-      () => {},
+      () => id === checks.current && setForeign("failed"),
     );
   };
 
@@ -177,7 +184,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, cr
 
   const apply = () => {
     setApplying(true);
-    edit.save(review!.object, false, force).then(onClose, (refusal: Refusal) => {
+    edit.save(review!.object, false, force).then(onApplied, (refusal: Refusal) => {
       setApplying(false);
       if (refusal.kind !== "cancelled") setCheck({ state: "refused", refusal });
     });
@@ -190,7 +197,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, cr
     checks.current++;
     setReview(undefined);
     setCheck(undefined);
-    setForeign([]);
+    setForeign(undefined);
     setForce(false);
   };
 
@@ -216,9 +223,33 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, cr
   };
 
   const { kind, metadata } = named;
+  // A new object has no live version to conflict with, and closing would lose it.
+  const reload = () => {
+    edit.reload();
+    if (!creating) onClose();
+  };
+  const checked: Row[] = review
+    ? [
+        review.schema
+          ? { status: "ok", label: "Schema", text: `Valid ${named.apiVersion} ${kind}` }
+          : { status: "unk", label: "Schema", text: `None for ${named.apiVersion} ${kind}, the dry run checks it` },
+        {
+          status: check?.state === "passed" ? "ok" : check?.state === "refused" ? "fail" : "pend",
+          label: "Server dry run",
+          text: <Outcome check={check} onReload={reload} onForce={forceApply} />,
+          wide: check?.state === "refused",
+        },
+        ...(edit.foreignFields ? [ownerRow(foreign)] : []),
+        { label: "Effect", ...(creating ? { status: "ok" as const, text: `Creates the ${kind}` } : effectOf(named, review.object)) },
+      ]
+    : [];
   return (
-    <div className="yaml" onKeyDown={onKeyDown} onKeyDownCapture={onKeyDownCapture}>
+    // Focusable, so a click beside its controls keeps Esc and Ctrl Enter working.
+    <div className="yaml" tabIndex={-1} onKeyDown={onKeyDown} onKeyDownCapture={onKeyDownCapture}>
       <div className="yaml-head">
+        <Button size="sm" variant="ghost" onClick={close}>
+          Close <Kbd>Esc</Kbd>
+        </Button>
         <span className="yaml-title">
           {metadata?.namespace && <span className="faint">{metadata.namespace} / </span>}
           {kind} {metadata?.name}
@@ -239,9 +270,6 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, cr
             },
           ]}
         />
-        <Button size="sm" variant="ghost" onClick={close}>
-          Close <Kbd>Esc</Kbd>
-        </Button>
       </div>
       {edit.guard?.(copyPatch)}
       {review && edit.secret && review.changed.length > 0 && <ChangedValues keys={review.changed} live={parse(text)} edited={(review.object ?? {}) as SecretObject} access={edit.secret} />}
@@ -254,33 +282,32 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, cr
           <div className="codehead">
             <b>Your version</b>
             <span className="faint">{plural(review.count, edit.secret ? "key" : "line")} changed</span>
-            <span className="check">
-              <StatusIcon status={review.schema ? "ok" : "unk"} small />
-              {review.schema ? `Valid against ${named.apiVersion} ${kind} schema` : `No schema for ${named.apiVersion} ${kind}, the dry run checks it`}
-            </span>
           </div>
         </div>
       )}
       <div className="yaml-editor" ref={parent} />
-      <div className="applybar">
-        <div className="checks">
-          {review ? (
-            <>
-              <Outcome check={check} onReload={edit.reload} onForce={forceApply} />
-              {foreign.map(({ field, manager }) => (
-                <span key={`${field} ${manager}`} className="check">
-                  <StatusIcon status="pend" small />
-                  Field <code>{field}</code> belongs to {manager}
-                </span>
-              ))}
-              <span className="faint">{creating ? "Creates it, field manager binnacle" : <>Applies with server-side apply{force && ", forced"}, field manager binnacle</>}</span>
-            </>
-          ) : (
-            <span className="faint" role="status">
-              {hint}
-            </span>
-          )}
+      {review && (
+        // Focusable, as a long refusal or many owners scroll.
+        <div className="yaml-checks" role="group" aria-label="Checks" tabIndex={0}>
+          {checked.map(({ status, label, text, wide }) => (
+            <div key={label} className={wide ? "yaml-check wide" : "yaml-check"}>
+              <b>
+                <StatusIcon status={status} small />
+                {label}
+              </b>
+              {text}
+            </div>
+          ))}
         </div>
+      )}
+      <div className="applybar">
+        {review ? (
+          <span className="faint">{creating ? "Creates it, as field manager binnacle" : `Server-side apply${force ? ", forced" : ""}, as field manager binnacle`}</span>
+        ) : (
+          <span className="faint" role="status">
+            {hint}
+          </span>
+        )}
         <div className="right">
           {review ? (
             <>
@@ -321,19 +348,29 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, cr
   );
 }
 
-function Outcome({ check, onReload, onForce }: { check?: Check; onReload: () => void; onForce: () => void }) {
-  if (check?.state !== "refused")
-    return (
-      <span className="check" role="status">
-        <StatusIcon status={check?.state === "passed" ? "ok" : "pend"} small />
-        {check?.state === "passed" ? "Server dry run passed" : "Server dry run..."}
+/** Which other field managers own the changed fields: undefined while it is read. */
+function ownerRow(foreign: ForeignField[] | "failed" | undefined): Row {
+  const label = "Field owner";
+  if (!foreign) return { status: "pend", label, text: "Reading the field managers..." };
+  if (foreign === "failed") return { status: "unk", label, text: "Could not read the field managers" };
+  if (foreign.length === 0) return { status: "ok", label, text: "No other manager owns the changed fields" };
+  return {
+    status: "pend",
+    label,
+    text: foreign.map(({ field, manager }) => (
+      <span key={`${field} ${manager}`}>
+        {manager} owns <code>{field}</code>
       </span>
-    );
+    )),
+  };
+}
+
+function Outcome({ check, onReload, onForce }: { check?: Check; onReload: () => void; onForce: () => void }) {
+  if (check?.state !== "refused") return <span role="status">{check?.state === "passed" ? "Accepted by the API server" : "Asking the API server..."}</span>;
   const { kind, message, fields } = check.refusal;
   if (kind === "fieldConflict")
     return (
-      <span className="check yaml-refused" role="alert">
-        <StatusIcon status="fail" small />
+      <span className="yaml-refused" role="alert">
         {fields?.map(({ field, manager }) => (
           <span key={`${field} ${manager}`}>
             Field <code>{field}</code> belongs to {manager}.{" "}
@@ -346,16 +383,14 @@ function Outcome({ check, onReload, onForce }: { check?: Check; onReload: () => 
       </span>
     );
   return kind === "conflict" ? (
-    <span className="check yaml-refused" role="alert">
-      <StatusIcon status="fail" small />
+    <span className="yaml-refused" role="alert">
       Changed on the cluster since you opened it, so nothing was applied.{" "}
       <Button size="sm" onClick={onReload}>
         Reload
       </Button>
     </span>
   ) : (
-    <span className="check yaml-refused" role="alert">
-      <StatusIcon status="fail" small />
+    <span className="yaml-refused" role="alert">
       {message}
     </span>
   );

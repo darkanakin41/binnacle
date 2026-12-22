@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor } from "storybook/test";
-import { Workspace } from "./Workspace";
+import { useDeleted, useFullWidth } from "./pane";
+import { Workspace, type NamedLayout } from "./Workspace";
 
 const meta = {
   title: "Organisms/Workspace",
@@ -201,6 +202,70 @@ export const ShowBeside: Story = {
   },
 };
 
+// The layout with three tabs in one pane, the first one shown, as a restart restores it.
+const RESTORED = {
+  grid: {
+    root: { type: "branch", data: [{ type: "leaf", data: { views: ["a-1", "b-1", "c-1"], activeView: "a-1", id: "1" }, size: 800 }], size: 480 },
+    width: 800,
+    height: 480,
+    orientation: "HORIZONTAL",
+  },
+  panels: Object.fromEntries(["a", "b", "c"].map((view) => [`${view}-1`, { id: `${view}-1`, contentComponent: "view", params: { view, title: `Tab ${view}` }, title: `Tab ${view}` }])),
+  activeGroup: "1",
+} as unknown as NamedLayout["layout"];
+
+const mounted = fn();
+function Session({ view }: { view: string }) {
+  const [typed, setTyped] = useState(0);
+  useEffect(() => {
+    mounted(`open ${view}`);
+    return () => mounted(`close ${view}`);
+  }, [view]);
+  return <button type="button" style={{ margin: 16 }} onClick={() => setTyped(typed + 1)}>{`Session ${view}, typed ${typed}`}</button>;
+}
+
+/** A restored layout mounts only the tab it shows; a tab opened once keeps its session while it is hidden. */
+export const MountsWhenShown: Story = {
+  args: { saved: { homelab: { active: 0, layouts: [{ name: "Default", layout: RESTORED }] } }, render: (view) => <Session view={view} /> },
+  beforeEach: () => {
+    mounted.mockClear();
+  },
+  play: async ({ canvas, canvasElement }) => {
+    const tab = (title: string) => [...canvasElement.querySelectorAll<HTMLElement>(".dv-tab")].find((tab) => tab.textContent === title)!;
+    await userEvent.click(await canvas.findByRole("button", { name: "Session a, typed 0" }));
+    await expect(mounted.mock.calls).toEqual([["open a"]]);
+
+    await userEvent.click(tab("Tab b"));
+    await expect(await canvas.findByRole("button", { name: "Session b, typed 0" })).toBeVisible();
+    await userEvent.click(tab("Tab a"));
+    await expect(await canvas.findByRole("button", { name: "Session a, typed 1" })).toBeVisible();
+    await expect(mounted.mock.calls).toEqual([["open a"], ["open b"]]);
+  },
+};
+
+const saved = (layout: NamedLayout["layout"]) => ({ homelab: { active: 0, layouts: [{ name: "Default", layout }] } });
+const tabs = (root: HTMLElement) => [...root.querySelectorAll(".dv-tab")].map((tab) => tab.textContent);
+
+/** A saved layout with a tab the app no longer opens keeps the others, and tells which one shows. */
+export const DropsARetiredTab: Story = {
+  args: { saved: saved(RESTORED), opens: (view) => view !== "a", onActive: fn(), render: (view) => <p style={{ padding: 16 }}>{`View ${view}`}</p> },
+  play: async ({ canvasElement, args }) => {
+    await waitFor(() => expect(tabs(canvasElement)).toEqual(["Tab b", "Tab c"]));
+    const shown = canvasElement.querySelector(".dv-active-tab")!.textContent!;
+    await expect(args.onActive).toHaveBeenLastCalledWith(shown.slice(4));
+    await expect(canvasElement.querySelector(".ws-view")).toHaveTextContent(`View ${shown.slice(4)}`);
+  },
+};
+
+/** With no tab left, it opens the first view, as a new layout does. */
+export const DropsEveryTab: Story = {
+  args: { saved: saved(RESTORED), opens: (view) => view === "pods" },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByText("64 pods")).toBeVisible();
+    await expect(tabs(canvasElement)).toEqual(["Pods"]);
+  },
+};
+
 // Throws until the story fixes it, like a section that reads a field the API left null.
 const hpa = { metrics: null as string[] | null };
 function Metrics() {
@@ -240,5 +305,55 @@ export const CrashedPane: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Reload" }));
     await expect(await canvas.findByText("cpu 40%")).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Clicked 1" })).toBeVisible();
+  },
+};
+
+function Editor({ onClose }: { onClose: () => void }) {
+  useFullWidth();
+  return (
+    <button type="button" onClick={onClose}>
+      Close the editor
+    </button>
+  );
+}
+function Detail() {
+  const [editing, setEditing] = useState(false);
+  return editing ? (
+    <Editor onClose={() => setEditing(false)} />
+  ) : (
+    <button type="button" onClick={() => setEditing(true)}>
+      Edit
+    </button>
+  );
+}
+
+/** A view takes the whole workspace until it gives it back, which no saved layout keeps. */
+export const FullWidth: Story = {
+  args: { show: { view: "detail", title: "Pod web", beside: true }, render: (view) => view === "detail" && <Detail /> },
+  play: async ({ canvas, canvasElement, args }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(canvas.getByText("64 pods")).not.toBeVisible());
+    const [pane] = [...groups(canvasElement)].filter((group) => group.textContent?.includes("Close the editor"));
+    await expect(pane.clientWidth).toBeGreaterThan(canvasElement.clientWidth * 0.9);
+    // A layout saved meanwhile, as when the window resizes, has both panes at their width.
+    await waitFor(() => expect(args.onSave).toHaveBeenCalled());
+    await userEvent.click(canvas.getByRole("button", { name: "Close the editor" }));
+    await waitFor(() => expect(canvas.getByText("64 pods")).toBeVisible());
+    await expect(JSON.stringify((args.onSave as ReturnType<typeof fn>).mock.calls)).not.toContain("maximizedNode");
+  },
+};
+
+function Gone() {
+  useDeleted(true);
+  return <p>Deleted at 13:02</p>;
+}
+
+/** The tab of a deleted object says so, which no saved layout keeps. */
+export const DeletedTab: Story = {
+  args: { show: { view: "detail", title: "Pod web", beside: true }, render: (view) => view === "detail" && <Gone /> },
+  play: async ({ canvas, args }) => {
+    const tab = await canvas.findByRole("tab", { name: "Pod web Deleted" });
+    await expect(tab).toHaveTextContent("Pod web Deleted");
+    await expect(JSON.stringify((args.onSave as ReturnType<typeof fn>).mock.calls)).not.toContain("Deleted");
   },
 };

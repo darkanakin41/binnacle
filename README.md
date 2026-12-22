@@ -55,7 +55,7 @@ The user systemd service must also delegate the `cpuset` and `io` cgroup control
 
 ## Cluster access
 
-Binnacle reads the kubeconfig like kubectl (`KUBECONFIG` files merged, else `~/.kube/config`), then the files added with Home > Add from kubeconfig (their paths are in `kubeconfigs.json`), and never writes them. Home keeps a snapshot of each cluster opened (counts and versions only) in `snapshots.json` and the pinned clusters in `favourites.json`. Settings > Clusters edits the per-context overrides, which go in `connections.json` in the app config directory (`~/.config/com.binnacle.desktop/` on Linux), keyed by context name:
+Binnacle reads the kubeconfig like kubectl (`KUBECONFIG` files merged, else `~/.kube/config`), then the files added with Home > Add from kubeconfig (their paths are in `kubeconfigs.json`), and never writes them. An added file must agree with the others: Binnacle refuses one that defines a cluster, user or context of the same name differently, or whose contexts use a cluster or user of another file, and Home says why its contexts are missing. Home keeps a snapshot of each cluster opened (counts and versions only) in `snapshots.json` and the pinned clusters in `favourites.json`. Settings > Clusters edits the per-context overrides, which go in `connections.json` in the app config directory (`~/.config/com.binnacle.desktop/` on Linux), keyed by context name:
 
 ```json
 { "my-context": { "proxyUrl": "http://proxy:3128", "certificateAuthority": "/path/to/ca.pem", "tlsServerName": "api.internal", "connectTimeoutSeconds": 10 } }

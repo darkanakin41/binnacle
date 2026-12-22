@@ -49,6 +49,15 @@ const LOCK = (
   </svg>
 );
 
+export function SidebarEntry({ item, currentId, onSelect }: { item: SidebarItem; currentId?: string; onSelect: (id: string) => void }) {
+  return (
+    <button type="button" className={item.locked ? "ritem locked" : "ritem"} aria-current={item.id === currentId ? "page" : undefined} onClick={() => onSelect(item.id)}>
+      <span className="tl">{item.label}</span>
+      {item.locked ? <span className="n">{LOCK}</span> : <Count count={item.count} problems={item.problems} />}
+    </button>
+  );
+}
+
 export function SidebarGroup({ title, icon, items, expanded, onToggle, currentId, onSelect, problems, children }: Props) {
   const id = useId();
   return (
@@ -63,16 +72,7 @@ export function SidebarGroup({ title, icon, items, expanded, onToggle, currentId
       </button>
       <div id={id} className="ritems" hidden={!expanded}>
         {items.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={item.locked ? "ritem locked" : "ritem"}
-            aria-current={item.id === currentId ? "page" : undefined}
-            onClick={() => onSelect(item.id)}
-          >
-            <span className="tl">{item.label}</span>
-            {item.locked ? <span className="n">{LOCK}</span> : <Count count={item.count} problems={item.problems} />}
-          </button>
+          <SidebarEntry key={item.id} item={item} currentId={currentId} onSelect={onSelect} />
         ))}
         {children}
       </div>

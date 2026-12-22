@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { groupKinds, pluralLabel } from "./kinds";
+import { findKinds, groupKinds, pluralLabel } from "./kinds";
 
 const kind = (group: string, kind: string, plural: string, locked = false) => ({ group, kind, plural, locked });
 
@@ -30,4 +30,38 @@ test("puts served kinds in their group, custom resources under their API group, 
     ["traefik.io", ["IngressRoutes", "Middlewares"]],
   ]);
   expect(all.map((kind) => kind.id)).toContain("events.k8s.io/Event");
+});
+
+const finder = groupKinds([
+  kind("autoscaling", "HorizontalPodAutoscaler", "horizontalpodautoscalers"),
+  kind("batch", "CronJob", "cronjobs"),
+  kind("batch", "Job", "jobs"),
+  kind("external-secrets.io", "ClusterSecretStore", "clustersecretstores"),
+  kind("monitoring.coreos.com", "PodMonitor", "podmonitors"),
+  kind("policy", "PodDisruptionBudget", "poddisruptionbudgets"),
+  kind("serving.knative.dev", "Service", "services"),
+  kind("", "Pod", "pods"),
+  kind("", "Secret", "secrets"),
+  kind("", "Service", "services"),
+  kind("", "ServiceAccount", "serviceaccounts"),
+]).all;
+
+test.each([
+  ["pod", "/Pod"],
+  ["Pods", "/Pod"],
+  ["secret", "/Secret"],
+  ["service", "/Service"],
+  ["job", "batch/Job"],
+  ["po", "/Pod"],
+  ["svc", "/Service"],
+  ["cj", "batch/CronJob"],
+  ["hpa", "autoscaling/HorizontalPodAutoscaler"],
+  ["store", "external-secrets.io/ClusterSecretStore"],
+])("finds the kind named %s first", (text, id) => {
+  expect(findKinds(finder, text)[0]?.id).toBe(id);
+});
+
+test("orders the exact name, then the prefixes, then the rest", () => {
+  expect(findKinds(finder, "pod").map((kind) => kind.kind)).toEqual(["Pod", "PodDisruptionBudget", "PodMonitor", "HorizontalPodAutoscaler"]);
+  expect(findKinds(finder, "nothing")).toEqual([]);
 });

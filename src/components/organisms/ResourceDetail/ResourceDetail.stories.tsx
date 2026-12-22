@@ -305,6 +305,40 @@ export const Deployment: Story = {
   },
 };
 
+/** A restart of its only pod: the header says what the list says, not the Available condition, which is False meanwhile. */
+export const RollingOut: Story = {
+  args: {
+    kind: "Deployment",
+    name: "forgejo",
+    detail: {
+      ...DEPLOYMENT,
+      health: { status: "pend", problem: false, label: "Rolling out" },
+      object: { ...DEPLOYMENT.object, status: { conditions: [{ type: "Available", status: "False", reason: "MinimumReplicasUnavailable" }] } } as Detail["object"],
+    },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Rolling out", { selector: ".pill" })).toHaveClass("pend");
+    await expect(canvas.queryByText("MinimumReplicasUnavailable", { selector: ".pill" })).toBeNull();
+  },
+};
+
+/** A Deployment whose pods stay down: its rollout is not in progress. */
+export const StaysDown: Story = {
+  args: {
+    kind: "Deployment",
+    name: "forgejo",
+    detail: {
+      ...DEPLOYMENT,
+      health: { status: "fail", problem: true, label: "Failing" },
+      object: { ...DEPLOYMENT.object, status: { observedGeneration: 4, replicas: 2, updatedReplicas: 2 } } as Detail["object"],
+    },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Failing", { selector: ".pill" })).toHaveClass("fail");
+    await expect(canvas.getByRole("region", { name: "Rollout" })).toHaveTextContent("Stalled0 of 2 available.");
+  },
+};
+
 /** An object on the path of a request: its relations chain in the Overview, whose Graph link shows the Relations tab. */
 export const RelationsInOverview: Story = {
   args: {
@@ -950,11 +984,15 @@ export const HeaderKeys: Story = {
     await expect(editor).not.toHaveAttribute("aria-readonly");
     await userEvent.click(editor);
     await userEvent.keyboard("l");
-    await expect(canvas.getByRole("tab", { name: "YAML" })).toHaveAttribute("aria-selected", "true");
     await expect(editor).toHaveTextContent(/l/);
+    // The edit shows alone, so no action of the header runs on the object meanwhile.
+    await expect(canvas.queryByRole("button", { name: "Logs l" })).toBeNull();
+    await expect(canvas.queryByRole("tab")).toBeNull();
     // Esc goes back to the read-only view, as the YAML edit stories end, once the typed change is discarded.
     await userEvent.keyboard("{Escape}");
     await userEvent.click(await canvas.findByRole("button", { name: "Discard" }));
     await expect(await canvas.findByRole("button", { name: "Edit" })).toBeVisible();
+    await expect(canvas.getByRole("tab", { name: "YAML" })).toHaveAttribute("aria-selected", "true");
+    await expect(canvas.getByRole("button", { name: "Edit YAML e" })).toHaveFocus();
   },
 };

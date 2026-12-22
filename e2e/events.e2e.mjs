@@ -11,7 +11,7 @@ before(async () => {
 });
 
 after(async () => {
-  // A failed test skips its own cleanup; the next files expect Home, and a failed reset must still stop the app.
+  // A failed test skips its own cleanup; the next files expect the default layout, and a failed reset must still stop the app.
   try {
     await resetLayout();
   } finally {
@@ -21,7 +21,7 @@ after(async () => {
 
 const GRID = '[role="grid"][aria-label="Events"]';
 
-// The default layout shows Home, which the next e2e files expect; this test leaves its tabs open otherwise.
+// The next e2e files expect the default layout; this test leaves its tabs open otherwise.
 async function resetLayout() {
   await driver.findElement(By.css('button[popovertarget="ws-layouts"]')).click();
   await driver.findElement(By.xpath('//button[normalize-space()="Reset to default"]')).click();

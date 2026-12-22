@@ -20,6 +20,7 @@ test("a controller wins over the deploying layer and links to its object", () =>
   expect(guard).toEqual({
     headline: "This Secret is managed by ExternalSecret db",
     text: "ExternalSecret db reconciles it and overwrites this change at its next sync. Change the ExternalSecret to keep it.",
+    deletion: "ExternalSecret db may create it again. To remove it for good, delete the ExternalSecret.",
     link: { label: "Edit the ExternalSecret instead", ref: { group: "external-secrets.io", kind: "ExternalSecret", namespace: "apps", name: "db" } },
   });
 });
@@ -38,6 +39,8 @@ test("low confidence on both layers warns of nothing", () => {
 test("Argo CD says what its sync policy does, or what it may do when the Application is unreadable", () => {
   const argo = (automated: boolean, selfHeal: boolean) => editGuard(secret, provenance(null, owner("Argo CD", "web")), { namespace: "argocd", name: "web", automated, selfHeal });
   expect(argo(true, true)?.text).toBe("Self-heal is on, so Argo CD reverts this change at once. Change it in Git to keep it.");
+  expect(argo(true, true)?.deletion).toBe("Self-heal is on, so Argo CD creates it again at once. To remove it for good, delete it in Git.");
+  expect(argo(false, false)?.deletion).toBe("Auto-sync is off, so the next sync creates it again. To remove it for good, delete it in Git.");
   expect(argo(true, false)?.text).toMatch(/^Auto-sync is on without self-heal/);
   expect(argo(false, false)?.text).toMatch(/^Auto-sync is off/);
   expect(argo(true, true)?.link).toEqual({ label: "Open the Application instead", ref: { group: "argoproj.io", kind: "Application", namespace: "argocd", name: "web" } });
@@ -45,6 +48,7 @@ test("Argo CD says what its sync policy does, or what it may do when the Applica
   const unknown = editGuard(secret, provenance(null, owner("Argo CD", "web")), null);
   expect(unknown?.headline).toBe("This Secret is deployed by Argo CD app web");
   expect(unknown?.text).toMatch(/^Argo CD may revert/);
+  expect(unknown?.deletion).toMatch(/^Argo CD may create it again at once, if self-heal is on/);
   expect(unknown?.link).toBeUndefined();
 });
 
@@ -54,6 +58,7 @@ test("Flux links to the HelmRelease its labels name; Helm and custom rules have 
   expect(editGuard(secret, provenance(null, owner("Helm", "grafana")), null)).toEqual({
     headline: "This Secret is deployed by Helm release grafana",
     text: "The next helm upgrade of the release overwrites this change. Change the chart values to keep it.",
+    deletion: "The next helm upgrade of the release may create it again. To remove it for good, change the chart values.",
   });
   expect(editGuard(secret, provenance(null, owner("Helm", "")), null)?.headline).toBe("This Secret is deployed by Helm");
   expect(editGuard(secret, provenance(null, owner("Pulumi", "stack")), null)?.text).toBe("Pulumi stack may overwrite this change the next time it deploys the Secret.");

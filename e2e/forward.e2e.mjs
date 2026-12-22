@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
-import { closeSettings, startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, closeTab, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 const context = process.env.E2E_CONTEXT;
@@ -113,7 +113,7 @@ test("forwards a service from its detail and fetches through it", async () => {
 });
 
 test("closes the forward when the app quits, restores it on launch and closes it when stopped", async () => {
-  // The layout is saved per cluster and reopens on its next connect: left with these tabs, it would hide Home from later files.
+  // The layout is saved per cluster and reopens on its next connect: left with these tabs, it would cover the views of later files.
   await resetLayout();
   assert.ok(port, "the first test started a forward");
   await stopApp(driver);
@@ -124,7 +124,6 @@ test("closes the forward when the app quits, restores it on launch and closes it
   await driver.wait(async () => (await invoke("list_forwards")).some?.((forward) => forward.localPort === port), 30_000, "the saved forward restarts");
   assert.equal(await fetchThrough(port), "binnacle-forward-ok");
 
-  await resetLayout();
   await palette("> show port forwards");
   await driver.actions().sendKeys(Key.ENTER).perform();
   const stop = await driver.wait(
@@ -136,6 +135,9 @@ test("closes the forward when the app quits, restores it on launch and closes it
   await closed(port, "stopping closes the forward");
   // Stopped, it no longer starts on launch.
   await driver.wait(async () => ((await invoke("load_cluster_settings"))[context].forwards ?? []).length === 0, 10_000, "the forward is no longer saved");
+  // Without a cluster the layout is saved too, and closing its last tab goes back to Home.
+  await closeTab(driver, "Port forwards");
+  await driver.wait(until.elementLocated(By.css(".home")), 10_000);
 });
 
 test("lists several forwards, saves one from its toggle, shows them in the cluster settings and stops them all", async () => {
@@ -144,6 +146,7 @@ test("lists several forwards, saves one from its toggle, shows them in the clust
   assert.ok(first.localPort && second.localPort, `started: ${JSON.stringify([first, second])}`);
   const row = (localPort, list = '//section[@aria-label="Port forwards"]') => `${list}//tr[td[.="localhost:${localPort}"]]`;
 
+  await connect();
   await resetLayout();
   await palette("> show port forwards");
   await driver.actions().sendKeys(Key.ENTER).perform();

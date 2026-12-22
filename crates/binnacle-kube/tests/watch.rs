@@ -154,7 +154,7 @@ async fn watches_start_and_stop_with_subscriptions() {
         .await
         .unwrap();
     assert_eq!(manager.open_watches(), 1);
-    assert_eq!(read_list(&mut second, 6).await, 1);
+    assert_eq!(read_list(&mut second, 6).await, 3);
 
     create_config_map(&config_maps, "added").await;
     for subscription in [&mut first, &mut second] {

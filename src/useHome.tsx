@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import { Home } from "./components/organisms/Home/Home";
+import type { KubeconfigReview } from "./components/molecules/ReviewKubeconfig/ReviewKubeconfig";
+import { RefusedKubeconfigs, type RefusedFile } from "./components/molecules/RefusedKubeconfigs/RefusedKubeconfigs";
 import type { HomeCluster, Probe, Reach, Snapshot } from "./components/molecules/ClusterCard/ClusterCard";
 import type { Connection, ConnectError } from "./App";
 import type { AllClusterSettings } from "./clusters";
@@ -25,7 +27,9 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
   const [reach, setReach] = useState<Record<string, Reach>>({});
   const [opening, setOpening] = useState<string>();
   const [adding, setAdding] = useState(false);
+  const [picked, setPicked] = useState<KubeconfigReview & { path: string }>();
   const [error, setError] = useState<string>();
+  const [refused, setRefused] = useState<RefusedFile[]>([]);
 
   const setOne = (context: string, one: Reach) => setReach((all) => ({ ...all, [context]: one }));
 
@@ -38,12 +42,14 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
   }, []);
 
   const load = useCallback(
-    () =>
-      invoke<HomeCluster[]>("list_clusters").then((all) => {
+    () => {
+      invoke<RefusedFile[]>("refused_kubeconfigs").then(setRefused, (reason) => setError(String(reason)));
+      return invoke<HomeCluster[]>("list_clusters").then((all) => {
         setClusters(all);
         // Only clusters opened before: a probe of a new one would run its exec plugin before the user asked.
         all.filter(({ snapshot }) => snapshot).forEach(({ context }) => probe(context));
-      }, (reason) => setError(String(reason))),
+      }, (reason) => setError(String(reason)));
+    },
     [probe],
   );
 
@@ -73,8 +79,8 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
 
   const add = () => {
     setAdding(true);
-    invoke<boolean>("add_kubeconfig")
-      .then((added) => (added ? load() : undefined), (reason) => setError(String(reason)))
+    invoke<(KubeconfigReview & { path: string }) | null>("pick_kubeconfig")
+      .then((file) => setPicked(file ?? undefined), (reason) => setError(String(reason)))
       .finally(() => setAdding(false));
   };
 
@@ -87,6 +93,7 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
   const home = (
     <>
       {error && <p role="alert">{error}</p>}
+      <RefusedKubeconfigs files={refused} />
       {clusters && (
         <Home
           clusters={clusters}
@@ -99,8 +106,11 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
           onOpen={open}
           onRetry={probe}
           onToggleFavourite={toggleFavourite}
+          picked={picked}
           onAdd={add}
-          onCheckPaste={(text) => invoke<string[]>("check_kubeconfig", { text })}
+          onConfirmPicked={() => invoke<void>("add_kubeconfig", { path: picked?.path }).then(load).then(() => setPicked(undefined))}
+          onCancelPicked={() => setPicked(undefined)}
+          onCheckPaste={(text) => invoke<KubeconfigReview>("check_kubeconfig", { text })}
           onPaste={(text) => invoke<string>("add_pasted_kubeconfig", { text }).then(load)}
         />
       )}

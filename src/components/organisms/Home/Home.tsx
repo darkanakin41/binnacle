@@ -4,6 +4,7 @@ import { ExternalLink } from "../../atoms/ExternalLink/ExternalLink";
 import { Input } from "../../atoms/Input/Input";
 import { ClusterCard, type HomeCluster, type Reach } from "../../molecules/ClusterCard/ClusterCard";
 import { PasteKubeconfig } from "../../molecules/PasteKubeconfig/PasteKubeconfig";
+import { ReviewKubeconfig, type KubeconfigReview } from "../../molecules/ReviewKubeconfig/ReviewKubeconfig";
 import { homeSections } from "./sections";
 import type { AllClusterSettings } from "../../../clusters";
 import "./Home.css";
@@ -16,23 +17,55 @@ type Props = {
   /** The context being opened, if any. */
   opening?: string;
   adding: boolean;
+  /** The file chosen with `onAdd`, until the user confirms or cancels it. */
+  picked?: KubeconfigReview & { path: string };
   /** The current time in ms, so snapshot ages are stable in stories. */
   now: number;
   onOpen: (context: string) => void;
   onRetry: (context: string) => void;
   onToggleFavourite: (context: string) => void;
+  /** Asks for a kubeconfig file, which becomes `picked`. */
   onAdd: () => void;
-  /** The contexts a pasted kubeconfig adds; rejects with why it is not one. */
-  onCheckPaste: (text: string) => Promise<string[]>;
+  onConfirmPicked: () => Promise<void>;
+  onCancelPicked: () => void;
+  /** What a pasted kubeconfig adds; rejects with why it is not one. */
+  onCheckPaste: (text: string) => Promise<KubeconfigReview>;
   /** Saves a pasted kubeconfig as a new file and adds its contexts. */
   onPaste: (text: string) => Promise<void>;
 };
 
 const KUBECONFIG_DOCS = "https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/";
 
-export function Home({ clusters, settings, favourites, reach, opening, adding, now, onOpen, onRetry, onToggleFavourite, onAdd, onCheckPaste, onPaste }: Props) {
+export function Home({
+  clusters,
+  settings,
+  favourites,
+  reach,
+  opening,
+  adding,
+  picked,
+  now,
+  onOpen,
+  onRetry,
+  onToggleFavourite,
+  onAdd,
+  onConfirmPicked,
+  onCancelPicked,
+  onCheckPaste,
+  onPaste,
+}: Props) {
   const [query, setQuery] = useState("");
   const [pasting, setPasting] = useState(false);
+  const review = picked && (
+    <ReviewKubeconfig
+      key={picked.path}
+      review={picked}
+      note={`Binnacle reads ${picked.path} and does not change it.`}
+      confirm="Add"
+      onConfirm={onConfirmPicked}
+      onCancel={onCancelPicked}
+    />
+  );
 
   if (clusters.length === 0) {
     return (
@@ -42,7 +75,9 @@ export function Home({ clusters, settings, favourites, reach, opening, adding, n
           Binnacle looked in <code>$KUBECONFIG</code> and <code>~/.kube/config</code>. Choose a kubeconfig file to add its clusters, or paste one.
           Binnacle reads kubeconfig files and does not change them.
         </p>
-        {pasting ? (
+        {review ? (
+          review
+        ) : pasting ? (
           <PasteKubeconfig onCheck={onCheckPaste} onAdd={onPaste} onCancel={() => setPasting(false)} />
         ) : (
           <div className="home-empty-acts">
@@ -78,6 +113,7 @@ export function Home({ clusters, settings, favourites, reach, opening, adding, n
           Add from kubeconfig
         </Button>
       </div>
+      {review}
       {sections.map(({ title, clusters }) => (
         <section key={title} className="home-sec">
           <h2>{title}</h2>

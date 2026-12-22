@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   DockviewReact,
@@ -10,9 +10,11 @@ import {
   type SerializedDockview,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
+import { Pill } from "../../atoms/Pill/Pill";
 import { LayoutPicker, type NamedLayout } from "../../molecules/LayoutPicker/LayoutPicker";
 import { ErrorBoundary } from "../../molecules/ErrorBoundary/ErrorBoundary";
 import { editable } from "../../../keyboard/keys";
+import { PaneContext } from "./pane";
 import "./Workspace.css";
 
 export type View = { title: string; content: ReactNode };
@@ -23,7 +25,7 @@ export type SavedLayouts = Record<string, ClusterLayouts>;
 
 type Props = {
   cluster: string;
-  /** Keyed by view id. The first one opens in a new layout. */
+  /** Keyed by view id. The first one opens in a new layout, and in place of a saved one that holds no view of `opens`. */
   views: Record<string, View>;
   saved: SavedLayouts;
   onSave: (saved: SavedLayouts) => void;
@@ -37,6 +39,10 @@ type Props = {
   render?: (view: string, title: string) => ReactNode;
   /** Where the layout picker goes, such as the context bar; above the panes when absent. */
   pickerIn?: HTMLElement | null;
+  /** Whether a view still opens in a tab; a saved layout loses the tabs of the others. */
+  opens?: (view: string) => boolean;
+  /** Tells the view of the active tab as it changes, undefined for none. */
+  onActive?: (view?: string) => void;
 };
 
 type ViewParams = { view: string; title?: string };
@@ -48,15 +54,51 @@ const FIRST_LAYOUT: ClusterLayouts = { active: 0, layouts: [{ name: "Default", l
 const shown = new WeakSet<object>();
 
 // Panels render inside DockviewReact's tree, so they read the current views without dockview re-creating them.
-const ViewsContext = createContext<Pick<Props, "views" | "render">>({ views: {} });
+// `deleted` holds the panels whose object is gone, which their tabs show and no layout saves.
+type Views = Pick<Props, "views" | "render"> & { deleted: ReadonlySet<string>; setDeleted: (panel: string, deleted: boolean) => void };
+const ViewsContext = createContext<Views>({ views: {}, deleted: new Set(), setDeleted: () => {} });
 
-function ViewPanel({ params }: IDockviewPanelProps<ViewParams>) {
-  const { views, render } = useContext(ViewsContext);
+function ViewPanel({ api, params }: IDockviewPanelProps<ViewParams>) {
+  const { views, render, setDeleted } = useContext(ViewsContext);
+  const [fullWidth, setFullWidth] = useState(false);
+  const pane = useMemo(() => ({ setFullWidth, setDeleted: (deleted: boolean) => setDeleted(api.id, deleted) }), [api, setDeleted]);
+
+  useEffect(() => {
+    if (!fullWidth) return;
+    // Another tab of the pane gives the other panes back, and this one takes the width again when it returns.
+    const fit = () => (api.isVisible ? api.maximize() : api.exitMaximized());
+    fit();
+    const visibility = api.onDidVisibilityChange(fit);
+    return () => {
+      visibility.dispose();
+      api.exitMaximized();
+    };
+  }, [api, fullWidth]);
+
+  // A tab mounts its view when it is first shown, and keeps it mounted after: a shell or a log stream goes on while hidden.
+  const [opened, setOpened] = useState(api.isVisible);
+  useEffect(() => {
+    if (opened) return;
+    const showing = api.onDidVisibilityChange(({ isVisible }) => isVisible && setOpened(true));
+    if (api.isVisible) setOpened(true);
+    return () => showing.dispose();
+  }, [api, opened]);
+
   return (
     <div className="ws-view">
-      <ErrorBoundary>{views[params.view]?.content ?? render?.(params.view, params.title ?? params.view)}</ErrorBoundary>
+      <PaneContext value={pane}>
+        <ErrorBoundary>{opened && (views[params.view]?.content ?? render?.(params.view, params.title ?? params.view))}</ErrorBoundary>
+      </PaneContext>
     </div>
   );
+}
+
+/** The layout to save: a pane takes the full width only while its view asks for it. */
+function layoutOf(api: DockviewApi): SerializedDockview {
+  // Its type leaves out maximizedNode, which it writes for a pane in full width.
+  const layout = api.toJSON();
+  const { maximizedNode: _, ...grid } = layout.grid as SerializedDockview["grid"] & { maximizedNode?: unknown };
+  return { ...layout, grid };
 }
 
 function openView(api: DockviewApi, view: string, title: string, position?: Parameters<DockviewApi["addPanel"]>[0]["position"]) {
@@ -69,9 +111,19 @@ function openView(api: DockviewApi, view: string, title: string, position?: Para
 
 // Without a nested close button, which screen readers cannot reach inside a tab; Delete closes the focused tab.
 function Tab({ api }: IDockviewPanelHeaderProps) {
+  const deleted = useContext(ViewsContext).deleted.has(api.id);
+  const root = useRef<HTMLSpanElement>(null);
+  // dockview names the tab after its title alone, which hides the pill from assistive tech.
+  useEffect(() => {
+    if (!deleted) return;
+    const tab = root.current?.closest('[role="tab"]');
+    tab?.setAttribute("aria-label", `${api.title} Deleted`);
+    return () => tab?.setAttribute("aria-label", api.title ?? "");
+  }, [api, deleted]);
   return (
-    <span className="ws-tab">
+    <span ref={root} className="ws-tab">
       {api.title}
+      {deleted && <> <Pill status="term">Deleted</Pill></>}
       <span
         className="ws-tab-close"
         aria-hidden="true"
@@ -142,13 +194,18 @@ function SplitRight({ containerApi, group }: IDockviewHeaderActionsProps) {
   );
 }
 
-export function Workspace({ cluster, views, saved, onSave, show, render, pickerIn }: Props) {
+export function Workspace({ cluster, views, saved, onSave, show, render, pickerIn, opens, onActive }: Props) {
   const [api, setApi] = useState<DockviewApi>();
   const [all, setAll] = useState(saved);
   // The dockview listener outlives renders, so it reads these instead of the props.
-  const live = useRef({ all, cluster, views, onSave });
-  live.current.views = views;
-  live.current.onSave = onSave;
+  const live = useRef({ all, cluster, views, onSave, opens, onActive });
+  Object.assign(live.current, { views, onSave, opens, onActive });
+  const root = useRef<HTMLDivElement>(null);
+  const [deleted, setDeletedPanels] = useState<ReadonlySet<string>>(new Set());
+  const setDeleted = useCallback(
+    (panel: string, gone: boolean) => setDeletedPanels((panels) => new Set(gone ? [...panels, panel] : [...panels].filter((id) => id !== panel))),
+    [],
+  );
   const beside = useRef<string>(undefined);
   const current = all[cluster] ?? FIRST_LAYOUT;
 
@@ -162,7 +219,10 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
     if (layout) {
       try {
         api.fromJSON(layout);
-        return;
+        const { opens = () => true } = live.current;
+        const [kept, gone] = [true, false].map((open) => api.panels.filter((panel) => opens((panel.params as ViewParams).view) === open));
+        gone.forEach((panel) => panel.api.close());
+        if (kept.length > 0 || gone.length === 0) return;
       } catch {
         // A layout this dockview cannot read opens the first view instead of an empty workspace.
       }
@@ -181,15 +241,19 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
   useEffect(() => {
     if (!api) return;
     live.current.cluster = cluster;
+    const showing = api.onDidActivePanelChange(({ panel }) => live.current.onActive?.((panel?.params as ViewParams | undefined)?.view));
     const { active, layouts } = live.current.all[cluster] ?? FIRST_LAYOUT;
     apply(api, layouts[active].layout);
     const saving = api.onDidLayoutChange(() => {
       const { all, cluster } = live.current;
       const { active, layouts } = all[cluster] ?? FIRST_LAYOUT;
-      const next = layouts.map((named, i) => (i === active ? { ...named, layout: api.toJSON() } : named));
+      const next = layouts.map((named, i) => (i === active ? { ...named, layout: layoutOf(api) } : named));
       commit({ ...all, [cluster]: { active, layouts: next } });
     });
-    return () => saving.dispose();
+    return () => {
+      showing.dispose();
+      saving.dispose();
+    };
   }, [api, cluster]);
 
   useEffect(() => {
@@ -217,6 +281,8 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Behind Home.
+      if (!root.current?.offsetParent) return;
       const digit = /^Digit([1-9])$/.exec(e.code);
       if (e.altKey && !e.ctrlKey && !e.metaKey && digit) {
         e.preventDefault();
@@ -240,7 +306,7 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
 
   const saveAs = (name: string) => {
     if (!api) return;
-    select(current.layouts.length, [...current.layouts, { name, layout: api.toJSON() }]);
+    select(current.layouts.length, [...current.layouts, { name, layout: layoutOf(api) }]);
   };
 
   const picker = (
@@ -248,9 +314,9 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
   );
 
   return (
-    <div className="ws">
+    <div ref={root} className="ws">
       {pickerIn ? createPortal(picker, pickerIn) : <div className="ws-bar">{picker}</div>}
-      <ViewsContext.Provider value={{ views, render }}>
+      <ViewsContext.Provider value={{ views, render, deleted, setDeleted }}>
         <DockviewReact
           className="ws-dock"
           theme={THEME}

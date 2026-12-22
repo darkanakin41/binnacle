@@ -48,8 +48,11 @@ export function guessedOwner(kind: string, { managedBy, deployedBy, lastWrittenB
 /** As `resource_detail` returns it: crates/binnacle-kube/src/detail.rs. */
 export type ArgoApplication = { namespace: string; name: string; automated: boolean; selfHeal: boolean };
 
-/** The warning before a change to an object that something else reconciles, and the object to change instead. */
-export type Guard = { headline: string; text: string; link?: { label: string; ref: Ref } };
+/**
+ * The warning before a change to an object that something else reconciles, and the object to change instead. `deletion`
+ * replaces `text` before a delete.
+ */
+export type Guard = { headline: string; text: string; deletion: string; link?: { label: string; ref: Ref } };
 
 // Flux labels its objects with the name and the namespace of the HelmRelease or Kustomization that applied them.
 const FLUX: Record<string, { group: string; kind: string }> = {
@@ -76,21 +79,24 @@ export function editGuard(
     return {
       headline: `${what} is managed by ${named(managedBy)}`,
       text: `${named(managedBy)} reconciles it and overwrites this change at its next sync. Change the ${managedBy.kind} to keep it.`,
+      deletion: `${named(managedBy)} may create it again. To remove it for good, delete the ${managedBy.kind}.`,
       link: ref && { label: `Edit the ${managedBy.kind} instead`, ref },
     };
   }
   if (!deployedBy || deployedBy.confidence === "low") return null;
   if (deployedBy.kind === "Argo CD") {
-    const sync = !argo
-      ? "Argo CD may revert this change at once, if self-heal is on for the app."
-      : argo.selfHeal
-        ? "Self-heal is on, so Argo CD reverts this change at once."
-        : argo.automated
-          ? "Auto-sync is on without self-heal, so Argo CD reverts this change at the next commit."
-          : "Auto-sync is off, so the next sync reverts this change.";
+    const sync = (does: string, may: string, what: string) =>
+      !argo
+        ? `Argo CD may ${may} ${what} at once, if self-heal is on for the app.`
+        : argo.selfHeal
+          ? `Self-heal is on, so Argo CD ${does} ${what} at once.`
+          : argo.automated
+            ? `Auto-sync is on without self-heal, so Argo CD ${does} ${what} at the next commit.`
+            : `Auto-sync is off, so the next sync ${does} ${what}.`;
     return {
       headline: `${what} is deployed by Argo CD app ${argo?.name ?? deployedBy.name}`,
-      text: `${sync} Change it in Git to keep it.`,
+      text: `${sync("reverts", "revert", "this change")} Change it in Git to keep it.`,
+      deletion: `${sync("creates", "create", "it again")} To remove it for good, delete it in Git.`,
       link: argo ? { label: "Open the Application instead", ref: { group: "argoproj.io", kind: "Application", namespace: argo.namespace, name: argo.name } } : undefined,
     };
   }
@@ -100,6 +106,7 @@ export function editGuard(
     return {
       headline: `${what} is deployed by ${named(deployedBy)}`,
       text: "Flux reverts this change at its next reconcile. Change it in Git to keep it.",
+      deletion: "Flux creates it again at its next reconcile. To remove it for good, delete it in Git.",
       link: namespace && deployedBy.name ? { label: `Edit the ${flux.kind} instead`, ref: { ...flux, namespace, name: deployedBy.name } } : undefined,
     };
   }
@@ -107,9 +114,11 @@ export function editGuard(
     return {
       headline: `${what} is deployed by Helm${deployedBy.name && ` release ${deployedBy.name}`}`,
       text: "The next helm upgrade of the release overwrites this change. Change the chart values to keep it.",
+      deletion: "The next helm upgrade of the release may create it again. To remove it for good, change the chart values.",
     };
   return {
     headline: `${what} is deployed by ${named(deployedBy)}`,
     text: `${named(deployedBy)} may overwrite this change the next time it deploys the ${object.kind}.`,
+    deletion: `${named(deployedBy)} may create it again the next time it deploys.`,
   };
 }

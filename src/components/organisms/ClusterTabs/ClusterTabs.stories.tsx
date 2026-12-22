@@ -9,7 +9,7 @@ const CONTEXTS = ["work-prod", "work-staging", "work-int", "homelab-dev", "k3d-l
 const meta = {
   title: "Organisms/ClusterTabs",
   component: ClusterTabs,
-  args: { contexts: CONTEXTS, settings: { "k3d-local": { name: "Laptop" } }, current: "work-prod", onSelect: fn() },
+  args: { contexts: CONTEXTS, settings: { "k3d-local": { name: "Laptop" } }, current: "work-prod", onSelect: fn(), home: false, onHome: fn() },
   // The window the tabs sit in, framed as the app frames it.
   decorators: [
     (Story, { args }) => (
@@ -69,8 +69,27 @@ export const NoEnvironment: Story = {
   },
 };
 
+/** Home comes first, whatever clusters are connected, and shows no production frame. */
+export const HomeShows: Story = {
+  args: { current: undefined, home: true },
+  play: async ({ canvas, args }) => {
+    const home = canvas.getAllByRole("tab")[0];
+    await expect(home).toHaveTextContent("Home");
+    await expect(canvas.getAllByRole("tab", { selected: true })).toEqual([home]);
+    await userEvent.click(home);
+    await expect(args.onHome).toHaveBeenCalledOnce();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect(args.onSelect).toHaveBeenLastCalledWith("work-prod");
+  },
+};
+
+/** Before any cluster is connected. */
+export const HomeAlone: Story = { args: { contexts: [], current: undefined, home: true } };
+
 export const CtrlDigitPicksATab: Story = {
   play: async ({ args }) => {
+    await userEvent.keyboard("{Control>}0{/Control}");
+    await expect(args.onHome).toHaveBeenCalledOnce();
     await userEvent.keyboard("{Control>}2{/Control}");
     await expect(args.onSelect).toHaveBeenLastCalledWith("work-staging");
     await userEvent.keyboard("{Control>}9{/Control}");
@@ -82,6 +101,20 @@ export const ArrowsMoveBetweenTabs: Story = {
   play: async ({ args, canvas }) => {
     await userEvent.tab();
     await expect(canvas.getByRole("tab", { name: "PROD work-prod" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect(args.onHome).toHaveBeenCalledOnce();
+    await expect(canvas.getByRole("tab", { name: "Home" })).toHaveFocus();
+    canvas.getByRole("tab", { name: "PROD work-prod" }).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect(args.onSelect).toHaveBeenLastCalledWith("work-staging");
+  },
+};
+
+export const ArrowsWrapAround: Story = {
+  args: { current: undefined, home: true },
+  play: async ({ args, canvas }) => {
+    await userEvent.tab();
+    await expect(canvas.getByRole("tab", { name: "Home" })).toHaveFocus();
     await userEvent.keyboard("{ArrowLeft}");
     await expect(args.onSelect).toHaveBeenLastCalledWith("k3d-local");
     await expect(canvas.getByRole("tab", { name: "Laptop" })).toHaveFocus();

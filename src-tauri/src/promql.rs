@@ -106,12 +106,13 @@ pub async fn probe_metrics_packs(
 }
 
 /// Keeps the token or password of the URL source of `context` in the OS keychain; an empty one removes it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_metrics_secret(context: String, secret: String) -> Result<(), ConnectError> {
     store(keychain(&context)?, &secret)
 }
 
-/// Keeps `secret` in the keychain `entry`; an empty one removes it.
+/// Keeps `secret` in the keychain `entry`; an empty one removes it. The commands that use a keychain are async: it may
+/// ask the user to unlock it, which would freeze the window from the main thread.
 pub(crate) fn store(entry: keyring::Entry, secret: &str) -> Result<(), ConnectError> {
     match secret {
         "" => match entry.delete_credential() {

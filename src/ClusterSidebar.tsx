@@ -4,6 +4,7 @@ import { Sidebar } from "./components/organisms/Sidebar/Sidebar";
 import { groupKinds, HELM_RELEASES, HELM_REPOSITORIES, OVERVIEW, type ServedKind, type SidebarKind } from "./components/organisms/Sidebar/kinds";
 import type { ConnectError } from "./App";
 import { DEFAULT_OPEN, DEFAULT_PINNED, type ClusterSettings } from "./clusters";
+import { poll } from "./polling";
 import type { Problems } from "./theme/status";
 
 type Layout = { open: string[]; rail: boolean };
@@ -35,6 +36,7 @@ export function ClusterSidebar({
   namespace,
   live = {},
   recount,
+  current,
   onOpen,
 }: {
   context: string;
@@ -45,12 +47,13 @@ export function ClusterSidebar({
   live?: Record<string, LiveBadge>;
   /** Changes to count the problems again now, such as on the Overview Refresh. */
   recount: number;
+  /** The id of the kind the workspace shows. */
+  current?: string;
   onOpen: (kind: SidebarKind) => void;
 }) {
   const key = `binnacle.sidebar.${context}`;
   const [layout, setLayout] = useState(() => stored(key, settings?.open ?? DEFAULT_OPEN));
   const [kinds, setKinds] = useState<ServedKind[]>([]);
-  const [current, setCurrent] = useState<string>();
   const [error, setError] = useState<string>();
   const [counted, setCounted] = useState<Counted>();
 
@@ -63,11 +66,10 @@ export function ClusterSidebar({
   useEffect(() => {
     let current = true;
     const read = (again: boolean) => invoke<Counted>("sidebar_problems", { context, recount: again }).then((read) => current && setCounted(read), () => {});
-    read(recount > 0);
-    const timer = setInterval(() => read(true), RECOUNT_MS);
+    const stop = poll((first) => read(!first || recount > 0), RECOUNT_MS);
     return () => {
       current = false;
-      clearInterval(timer);
+      stop();
     };
   }, [context, recount]);
 
@@ -97,7 +99,6 @@ export function ClusterSidebar({
         onToggleRail={() => setLayout((all) => ({ ...all, rail: !all.rail }))}
         currentId={current}
         onSelect={(id) => {
-          setCurrent(id);
           const kind = groupKinds(kinds).all.find((kind) => kind.id === id);
           if (kind) onOpen(kind);
         }}

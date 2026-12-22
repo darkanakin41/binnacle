@@ -58,7 +58,7 @@ async function forceOver(field) {
   const refused = await driver.wait(until.elementLocated(By.xpath('//*[@role="alert" and contains(., "Nothing was applied.")]')), 30_000);
   assert.match(await refused.getText(), new RegExp(`Field ${field} belongs to kubectl`));
   await click(await refused.findElement(By.xpath('.//button[.="Force apply"]')));
-  await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Server dry run passed"]')), 30_000);
+  await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Accepted by the API server"]')), 30_000);
 }
 
 /** Applies from the review, and confirms the force. */
@@ -68,6 +68,9 @@ async function applyForced(detail) {
   assert.match(await dialog.getText(), /The force takes the fields you changed/);
   await dialog.findElement(By.xpath('.//button[.="Apply anyway"]')).click();
 }
+
+/** Applied, the edit ends and the detail says so. */
+const applied = () => driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//*[@role="status" and starts-with(., "Applied")]')), 30_000);
 
 const ctrlEnter = () => driver.actions().keyDown(Key.CONTROL).sendKeys(Key.ENTER).keyUp(Key.CONTROL).perform();
 
@@ -105,8 +108,7 @@ test("editing the replicas of a deployment shows the diff, forces over kubectl, 
   assert.equal(await liveReplicas(), 1, "the dry run stores nothing");
 
   await applyForced(detail);
-  // Applied, the YAML is read-only again and shows the stored object.
-  await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//button[.="Edit"]')), 30_000);
+  await applied();
   assert.equal(await liveReplicas(), 2);
 });
 
@@ -139,7 +141,8 @@ test("Ctrl Enter reviews an edit of a ConfigMap, names the manager of the change
   assert.equal(await liveKey(), "before", "the dry run stores nothing");
 
   await applyForced(detail);
-  await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//button[.="Edit"]')), 30_000);
+  await applied();
+  await click(await detail.findElement(By.xpath('.//*[@role="tab" and .="YAML"]')));
   await driver.wait(until.elementLocated(By.xpath('//section[contains(@class, "detail")]//*[contains(@class, "cm-line") and normalize-space()="key: after"]')), 30_000);
   assert.equal(await liveKey(), "after");
   assert.ok(await detail.isDisplayed());

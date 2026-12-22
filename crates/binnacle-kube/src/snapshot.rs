@@ -2,7 +2,9 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use futures::future::try_join_all;
 use kube::Client;
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::ConnectError;
@@ -11,10 +13,13 @@ use crate::store::Table;
 use crate::watch::table_request;
 
 /// The kinds Home and the sidebar badges check, by sidebar id (`<API group>/<Kind>`), with their list path.
-pub(crate) const CHECKED: [(&str, &str); 7] = [
+pub(crate) const CHECKED: [(&str, &str); 10] = [
     ("/Pod", "/api/v1/pods"),
     ("/Node", "/api/v1/nodes"),
     ("/PersistentVolumeClaim", "/api/v1/persistentvolumeclaims"),
+    ("apps/Deployment", "/apis/apps/v1/deployments"),
+    ("apps/StatefulSet", "/apis/apps/v1/statefulsets"),
+    ("apps/DaemonSet", "/apis/apps/v1/daemonsets"),
     ("batch/Job", "/apis/batch/v1/jobs"),
     (
         "autoscaling/HorizontalPodAutoscaler",
@@ -136,14 +141,12 @@ pub async fn snapshot(client: &Client) -> Result<Snapshot, ConnectError> {
 
 /// The badge of each checked kind that has one, by sidebar id, in every namespace.
 pub async fn problems(client: &Client) -> Result<BTreeMap<String, Problems>, ConnectError> {
-    let mut problems = BTreeMap::new();
-    for (id, path) in CHECKED {
+    let lists = CHECKED.map(|(id, path)| async move {
         let kind = id.rsplit('/').next().unwrap_or(id);
-        if let Some(found) = problems_of(client, kind, path).await? {
-            problems.insert(id.to_string(), found);
-        }
-    }
-    Ok(problems)
+        let found = problems_of(client, kind, path).await?;
+        Ok::<_, ConnectError>(found.map(|found| (id.to_string(), found)))
+    });
+    Ok(try_join_all(lists).await?.into_iter().flatten().collect())
 }
 
 /// Milliseconds since the Unix epoch.
@@ -171,8 +174,8 @@ async fn count(client: &Client, path: &str) -> Result<u64, ConnectError> {
 }
 
 /// The badge of a kind from its rows in every namespace, or None when all are healthy, the cluster does not serve the
-/// kind or the user may not list it. The rows come without their object (`includeObject=None`), about 200 B each,
-/// but Certificates.
+/// kind or the user may not list it. The rows come without their object (`includeObject=None`), about 200 B each, but
+/// Certificates and the pages with a row whose health depends on its dates.
 async fn problems_of(
     client: &Client,
     kind: &str,
@@ -192,8 +195,8 @@ async fn problems_of(
     Ok(badge(&unhealthy, limits))
 }
 
-/// Gives each page of the `kind` Table at `path` in every namespace to `each`, with its object as `include` says;
-/// nothing when the cluster does not serve the kind or the user may not list it.
+/// Gives each page of the `kind` Table at `path` in every namespace to `each`, as `list_pages` does; nothing when the
+/// cluster does not serve the kind or the user may not list it.
 pub(crate) async fn pages(
     client: &Client,
     kind: &str,
@@ -201,6 +204,22 @@ pub(crate) async fn pages(
     include: &str,
     mut each: impl FnMut(&Table),
 ) -> Result<(), ConnectError> {
+    match list_pages(client, kind, path, include, |page, _| each(&page)).await {
+        Err(kube::Error::Api(status)) if status.is_not_found() || status.is_forbidden() => Ok(()),
+        listed => Ok(listed?),
+    }
+}
+
+/// Gives each page of the `kind` Table at `path` in every namespace to `each`, read and as the server sent it, with its
+/// object as `include` says, or with its metadata for None when the health of a row needs it.
+pub(crate) async fn list_pages(
+    client: &Client,
+    kind: &str,
+    path: &str,
+    include: &str,
+    mut each: impl FnMut(Table, Value),
+) -> Result<(), kube::Error> {
+    let read = |page: &Value| Table::deserialize(page).map_err(kube::Error::SerdeError);
     let mut next = String::new();
     loop {
         // A Certificate's expiry is in its status, and an IngressRoute's hosts in its spec, which only the object holds.
@@ -211,22 +230,24 @@ pub(crate) async fn pages(
         } else {
             include
         };
-        let uri = format!("{path}?limit={PAGE_SIZE}&includeObject={include}&continue={next}");
-        let mut page: Value = match client.request(table_request(&uri)).await {
-            Err(kube::Error::Api(status)) if status.is_not_found() || status.is_forbidden() => {
-                return Ok(());
-            }
-            page => page?,
+        let ask = |include: &str| {
+            let uri = format!("{path}?limit={PAGE_SIZE}&includeObject={include}&continue={next}");
+            client.request::<Value>(table_request(&uri))
         };
+        let mut page = ask(include).await?;
         if certificates {
             crate::certmanager::add_validity(&mut page);
         }
         if routes {
             crate::traefik::add_routing(&mut page);
         }
-        let page: Table = serde_json::from_value(page)?;
-        each(&page);
-        next = page.metadata.next;
+        let mut table = read(&page)?;
+        if include == "None" && table.needs_dates(kind) {
+            page = ask("Metadata").await?;
+            table = read(&page)?;
+        }
+        next = table.metadata.next.clone();
+        each(table, page);
         if next.is_empty() {
             return Ok(());
         }
@@ -277,10 +298,121 @@ fn distribution(version: &str) -> &'static str {
     .map_or("Kubernetes", |(_, name)| name)
 }
 
+/// An API server in the process, for the tests of what the reads ask.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::sync::{Arc, Mutex};
+
+    use kube::Client;
+    use kube::client::Body;
+    use serde_json::{Value, json};
+
+    #[derive(Debug, Default)]
+    pub(crate) struct Requests {
+        /// The path and query of each request.
+        pub(crate) uris: Vec<String>,
+        /// Those that asked for the metadata of the objects only.
+        pub(crate) metadata_only: Vec<String>,
+        waiting: usize,
+        /// The most requests that waited for their answer at the same time.
+        pub(crate) together: usize,
+    }
+
+    /// A client whose requests `answer` serves from their path and query: a JSON body, or the code of an error.
+    pub(crate) fn server(
+        answer: impl Fn(&str) -> Result<Value, u16> + Send + Sync + 'static,
+    ) -> (Client, Arc<Mutex<Requests>>) {
+        let requests = Arc::new(Mutex::new(Requests::default()));
+        let (record, answer) = (requests.clone(), Arc::new(answer));
+        let service = tower::service_fn(move |request: http::Request<Body>| {
+            let (record, answer) = (record.clone(), answer.clone());
+            async move {
+                let uri = request.uri().path_and_query().unwrap().to_string();
+                let accept = request.headers().get(http::header::ACCEPT);
+                let metadata_only = accept.is_some_and(|accept| {
+                    accept.to_str().unwrap().contains("PartialObjectMetadata")
+                });
+                {
+                    let mut requests = record.lock().unwrap();
+                    requests.uris.push(uri.clone());
+                    if metadata_only {
+                        requests.metadata_only.push(uri.clone());
+                    }
+                    requests.waiting += 1;
+                    requests.together = requests.together.max(requests.waiting);
+                }
+                // Lets the requests sent together arrive before the first answer.
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                record.lock().unwrap().waiting -= 1;
+                let (code, body) = match answer(&uri) {
+                    Ok(body) => (200, body),
+                    Err(code) => (
+                        code,
+                        json!({ "kind": "Status", "apiVersion": "v1", "status": "Failure", "code": code, "message": "refused", "reason": "" }),
+                    ),
+                };
+                let body = Body::from(body.to_string().into_bytes());
+                Ok::<_, std::convert::Infallible>(
+                    http::Response::builder().status(code).body(body).unwrap(),
+                )
+            }
+        });
+        (Client::new(service, "default"), requests)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn counts_a_workload_that_stays_down_and_not_one_in_a_rollout() {
+        let (client, requests) = fake::server(|uri| {
+            if !uri.starts_with("/apis/apps/v1/deployments") {
+                return Err(404);
+            }
+            let row = |name: &str, ready: &str, changed: &str| {
+                let object = uri.contains("includeObject=Metadata").then(|| {
+                    json!({ "metadata": { "name": name, "managedFields": [{ "time": changed }] } })
+                });
+                json!({ "cells": [name, ready, 1], "object": object })
+            };
+            let now = jiff::Timestamp::now().to_string();
+            Ok(json!({
+                "kind": "Table",
+                "columnDefinitions": [
+                    { "name": "Name", "type": "string" },
+                    { "name": "Ready", "type": "string" },
+                    { "name": "Up-to-date", "type": "integer" },
+                ],
+                "rows": [
+                    row("web", "1/1", &now),
+                    row("restarted", "0/1", &now),
+                    row("down", "0/1", "2026-12-01T10:00:00Z"),
+                ],
+            }))
+        });
+        let problems = problems(&client).await.unwrap();
+        let down = Problems {
+            status: Status::Failing,
+            count: 1,
+        };
+        assert_eq!(
+            problems,
+            BTreeMap::from([("apps/Deployment".to_string(), down)])
+        );
+        // Only the page with a workload that is not ready is asked again, with its metadata.
+        let again: Vec<_> = requests
+            .lock()
+            .unwrap()
+            .uris
+            .iter()
+            .filter(|uri| uri.contains("includeObject=Metadata"))
+            .cloned()
+            .collect();
+        assert_eq!(again.len(), 1, "{again:?}");
+    }
 
     #[test]
     fn names_the_distribution_from_the_version() {

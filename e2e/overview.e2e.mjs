@@ -12,7 +12,7 @@ before(async () => {
 });
 
 after(async () => {
-  // A failed test skips its own cleanup; the next files expect Home, and a failed reset must still stop the app.
+  // A failed test skips its own cleanup; the next files expect the default layout, and a failed reset must still stop the app.
   try {
     await resetLayout();
   } finally {
@@ -44,7 +44,7 @@ test("a crash-looping pod appears in the attention list and its actions open its
   const crashLooping = () =>
     driver.executeScript(`
       return [...document.querySelectorAll('${ATTENTION} > li')].some((row) =>
-        row.textContent.includes('Pod CrashLoopBackOff') && row.textContent.includes('default / e2e-crashloop'))`);
+        row.textContent.includes('e2e-crashloop keeps crashing') && row.textContent.includes('default'))`);
   await driver.wait(until.elementLocated(By.css(ATTENTION)), 60_000);
   await driver.wait(
     async () => {
@@ -58,7 +58,7 @@ test("a crash-looping pod appears in the attention list and its actions open its
     "the crash-looping pod is in the attention list",
   );
 
-  // A concern's action opens the detail at the tab it names: Events, then Logs for a crash-looping pod.
+  // A concern's action opens the detail at the tab it names: the Overview, then Logs for a crash-looping pod.
   const DETAIL = '//section[contains(@class, "detail") and @aria-label="Pod e2e-crashloop"]';
   const concernAction = async (label) => {
     const button = await driver.findElement(By.css(`${ATTENTION} button[aria-label="${label}: Pod e2e-crashloop"]`));
@@ -76,8 +76,8 @@ test("a crash-looping pod appears in the attention list and its actions open its
       30_000,
       `the ${tab} tab is selected`,
     );
-  await concernAction("Events");
-  await selected("Events");
+  await concernAction("Open");
+  await selected("Overview");
   await concernAction("Logs");
   await selected("Logs");
   await driver.findElement(By.xpath(`${DETAIL}//*[@role="tab" and .="Overview"]`)).click();

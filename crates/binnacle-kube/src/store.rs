@@ -5,17 +5,18 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
+use jiff::Timestamp;
 use kube::core::WatchEvent;
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::health::{Health, Status, evaluate};
+use crate::health::{Dates, Health, Status, Write, evaluate, needs_dates};
 use crate::list_metrics::{Amount, Limits, Quantities, Scope, Usage};
 use crate::provenance::{self, Facts, OwnerRef, Rule};
 use crate::{ConnectError, Update};
 
-/// A list page or a watch event as the API server sends it. Deserializing into it skips managedFields
+/// A list page or a watch event as the API server sends it. Deserializing into it skips the fields managedFields list
 /// and the rest of the metadata without allocating them.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -145,6 +146,14 @@ struct RowMeta {
     annotations: Vec<(String, String)>,
     #[serde(deserialize_with = "nullable")]
     owner_references: Vec<OwnerRef>,
+    #[serde(deserialize_with = "nullable")]
+    managed_fields: Vec<Write>,
+}
+
+impl RowMeta {
+    fn dates(&self) -> Dates {
+        Dates::new(&self.creation_timestamp, &self.managed_fields)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -184,6 +193,8 @@ pub struct Row {
     /// Pods and nodes: what the use compares to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limits: Option<Limits>,
+    #[serde(skip)]
+    dates: Dates,
     #[serde(skip)]
     labels: Vec<(String, String)>,
     /// The controller among the owner references, which a grouped list groups by.
@@ -407,6 +418,8 @@ pub struct TableStore {
     counts: Counts,
     /// The index of the `facet` column.
     facet_index: Option<usize>,
+    /// When the first Pending row has to be evaluated again, see `Health::due`.
+    due: Option<Timestamp>,
     /// See `Window::remaining`.
     remaining: usize,
     /// The last metrics, which a row that arrives meanwhile takes.
@@ -417,9 +430,17 @@ pub struct TableStore {
 impl Table {
     /// The health of each row of a `kind` list.
     pub fn health<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = Health> + 'a {
+        self.rows.iter().map(move |row| {
+            let dates = row.object.metadata.dates();
+            evaluate(kind, &self.column_definitions, &row.cells, &dates)
+        })
+    }
+
+    /// Whether the health of a row of a `kind` list depends on dates that only its metadata tells.
+    pub(crate) fn needs_dates(&self, kind: &str) -> bool {
         self.rows
             .iter()
-            .map(move |row| evaluate(kind, &self.column_definitions, &row.cells))
+            .any(|row| needs_dates(kind, &self.column_definitions, &row.cells))
     }
 
     pub fn columns(&self) -> &[Column] {
@@ -431,6 +452,28 @@ impl Table {
         self.rows.iter().map(|row| {
             let meta = &row.object.metadata;
             (meta.namespace.as_str(), meta.name.as_str(), &row.cells[..])
+        })
+    }
+}
+
+/// An `Update` parsed for a store, which takes most of the time of a large page: parse it before locking the store.
+pub enum Change {
+    Page(Table),
+    Event(WatchEvent<Table>),
+    Relisted,
+    /// A failed list or watch, or its end: the rows stay as they are.
+    None,
+}
+
+impl Change {
+    pub fn parse(update: Update) -> Result<Self, ConnectError> {
+        Ok(match update {
+            Update::Page(page) => Self::Page(serde_json::from_value(page)?),
+            Update::Event(event) => {
+                Self::Event(serde_json::from_value(serde_json::to_value(event)?)?)
+            }
+            Update::Relisted => Self::Relisted,
+            Update::Failed(_) | Update::Live => Self::None,
         })
     }
 }
@@ -479,18 +522,19 @@ impl TableStore {
         }
     }
 
-    /// Applies what a watch sends. A failed list or watch leaves the rows as they are and returns its error.
+    /// Applies what a watch sends.
     pub fn apply_update(&mut self, update: Update) -> Result<(), ConnectError> {
-        match update {
-            Update::Page(page) => self.apply_page(serde_json::from_value(page)?),
-            Update::Event(event) => {
-                self.apply_event(serde_json::from_value(serde_json::to_value(event)?)?)
-            }
-            Update::Relisted => self.clear(),
-            // The view tells the webview itself; the rows stay as they are.
-            Update::Failed(_) | Update::Live => {}
-        }
+        self.apply_change(Change::parse(update)?);
         Ok(())
+    }
+
+    pub fn apply_change(&mut self, change: Change) {
+        match change {
+            Change::Page(page) => self.apply_page(page),
+            Change::Event(event) => self.apply_event(event),
+            Change::Relisted => self.clear(),
+            Change::None => {}
+        }
     }
 
     /// Drops every row and keeps the columns and the query, for a watch that lists again.
@@ -704,7 +748,20 @@ impl TableStore {
         group
     }
 
-    fn set_columns(&mut self, columns: Vec<Column>) {
+    fn set_columns(&mut self, mut columns: Vec<Column>) {
+        // The server gives workloads no Status. The rows have no cell for it: their health carries its label.
+        if matches!(
+            self.kind.as_str(),
+            "Deployment" | "StatefulSet" | "DaemonSet"
+        ) && !columns.is_empty()
+        {
+            columns.push(Column {
+                name: "Status".into(),
+                kind: "string".into(),
+                format: String::new(),
+                priority: 0,
+            });
+        }
         if !columns.is_empty() && columns != self.columns {
             self.columns = columns;
             self.rev += 1;
@@ -727,9 +784,8 @@ impl TableStore {
     fn upsert(&mut self, mut row: Row) {
         self.rev += 1;
         row.rev = self.rev;
-        // shortcut: evaluated when the row arrives, so a Pending row with no later event never times out into a
-        // problem; re-evaluate on a timer if stuck rows go unnoticed.
-        row.health = evaluate(&self.kind, &self.columns, &row.cells);
+        row.health = evaluate(&self.kind, &self.columns, &row.cells, &row.dates);
+        self.due = [self.due, row.health.due].into_iter().flatten().min();
         self.counts.tally(&row, self.facet_index, true);
         if self.kind == "Event" {
             self.counts.received += 1;
@@ -764,11 +820,54 @@ impl TableStore {
         self.hidden += hidden as usize;
         self.rows[slot as usize] = Some(row);
         if matched && !hidden {
-            let at = self
-                .view
-                .partition_point(|&other| self.compare(other, slot).is_lt());
-            self.view.insert(at, slot);
+            self.view_at(slot);
         }
+    }
+
+    /// Evaluates again the Pending rows whose time is up, which become problems without an event.
+    pub fn time_out(&mut self) {
+        let now = Timestamp::now();
+        if self.due.is_none_or(|due| due > now) {
+            return;
+        }
+        self.due = None;
+        for slot in 0..self.rows.len() as u32 {
+            let Some(row) = &self.rows[slot as usize] else {
+                continue;
+            };
+            let mut health = row.health;
+            if health.due.is_some_and(|due| due <= now) {
+                health = evaluate(&self.kind, &self.columns, &row.cells, &row.dates);
+            }
+            self.due = [self.due, health.due].into_iter().flatten().min();
+            if health != row.health {
+                self.set_health(slot, health);
+            }
+        }
+    }
+
+    fn set_health(&mut self, slot: u32, health: Health) {
+        self.rev += 1;
+        self.unview(slot);
+        let mut row = self.rows[slot as usize]
+            .take()
+            .expect("the caller names a live slot");
+        self.counts.tally(&row, self.facet_index, false);
+        (row.health, row.rev) = (health, self.rev);
+        self.counts.tally(&row, self.facet_index, true);
+        // A Pending row is never a completed one, which the filter may hide.
+        let shown = self.matches(&row);
+        self.rows[slot as usize] = Some(row);
+        if shown {
+            self.view_at(slot);
+        }
+    }
+
+    fn view_at(&mut self, slot: u32) {
+        let at = self
+            .view
+            .partition_point(|&other| self.compare(other, slot).is_lt());
+        self.view.insert(at, slot);
     }
 
     fn remove(&mut self, key: &str) {
@@ -889,9 +988,11 @@ impl TableStore {
                 .and_then(|index| row.cells.get(index)?.as_str())
                 .is_some_and(|cell| contains(cell, text))
         };
+        let label = |text: &str| row.health.label.is_some_and(|label| contains(label, text));
         match term {
             Term::Text(text) => {
-                contains(&row.name, text)
+                label(text)
+                    || contains(&row.name, text)
                     || contains(&row.namespace, text)
                     || self.columns.iter().zip(&row.cells).any(|(column, cell)| {
                         column.priority == 0
@@ -902,8 +1003,9 @@ impl TableStore {
             Term::Namespace(text) => contains(&row.namespace, text),
             Term::Node(text) => cell("Node", text),
             // The cell, such as CrashLoopBackOff, or the health the status chips filter by, such as Failing.
-            Term::Status(text) => cell("Status", text) || contains(row.health.status.name(), text),
-
+            Term::Status(text) => {
+                label(text) || cell("Status", text) || contains(row.health.status.name(), text)
+            }
             Term::Label(label) => label.matches(&row.labels),
         }
     }
@@ -1107,6 +1209,7 @@ impl Row {
             Some(_) => row.object.last_seen().to_owned(),
             None => String::new(),
         };
+        let dates = row.object.metadata.dates();
         let RowMeta {
             name,
             namespace,
@@ -1115,6 +1218,7 @@ impl Row {
             labels,
             annotations,
             owner_references,
+            ..
         } = row.object.metadata;
         let owner = owner_references.into_iter().find(|owner| owner.controller);
         let provenance = provenance::evaluate(
@@ -1142,6 +1246,7 @@ impl Row {
             last_seen,
             usage: None,
             limits,
+            dates,
             labels,
             owner,
             rev: 0,
@@ -1545,6 +1650,86 @@ mod tests {
         }
         let window = store.window(0, 10, &mut Sent::default());
         assert_eq!((window.count, window.all), (1, 3));
+    }
+
+    /// A Deployment whose object changed `ago` before now.
+    fn deployment(name: &str, ready: &str, ago: jiff::SignedDuration) -> Value {
+        json!({
+            "cells": [name, ready, 2, "9d"],
+            "object": { "metadata": {
+                "namespace": "a", "name": name, "creationTimestamp": "2026-01-01T00:00:00Z",
+                "managedFields": [{ "manager": "helm", "time": Timestamp::now() - ago }],
+            } },
+        })
+    }
+
+    fn deployments(rows: Vec<Value>) -> Table {
+        serde_json::from_value(json!({
+            "columnDefinitions": [
+                { "name": "Name", "type": "string" },
+                { "name": "Ready", "type": "string" },
+                { "name": "Up-to-date", "type": "integer" },
+                { "name": "Age", "type": "string" },
+            ],
+            "rows": rows,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn gives_workloads_a_status_to_sort_and_filter_by() {
+        let mut store = TableStore::new("Deployment", Vec::new());
+        let old = jiff::SignedDuration::from_hours(1);
+        store.apply_page(deployments(vec![
+            deployment("api", "2/2", old),
+            deployment("web", "0/2", old),
+        ]));
+        store
+            .set_query(sorted("Status", false), Filter::default())
+            .unwrap();
+        assert_eq!(names(&store), ["a/web", "a/api"]);
+        assert_eq!(store.counts.problems, 1);
+        let window = store.window(0, 1, &mut Sent::default());
+        assert_eq!(window.columns.unwrap().last().unwrap().name, "Status");
+        assert_eq!(
+            serde_json::to_value(row(&window.rows.unwrap()[0])).unwrap()["health"],
+            json!({ "status": "fail", "problem": true, "label": "Failing" })
+        );
+        let available = Filter {
+            text: "status:available".into(),
+            ..Filter::default()
+        };
+        store.set_query(sorted("Status", false), available).unwrap();
+        assert_eq!(names(&store), ["a/api"]);
+        // A page with the server's columns again does not count as a change of columns.
+        let columns_rev = store.columns_rev;
+        store.apply_page(deployments(Vec::new()));
+        assert_eq!(store.columns_rev, columns_rev);
+    }
+
+    #[test]
+    fn a_rollout_that_times_out_becomes_a_problem_without_an_event() {
+        let mut store = TableStore::new("Deployment", Vec::new());
+        let almost = jiff::SignedDuration::from_millis(299_700);
+        store.apply_page(deployments(vec![
+            deployment("api", "2/2", almost),
+            deployment("web", "0/2", almost),
+        ]));
+        store
+            .set_query(sorted("Status", false), Filter::default())
+            .unwrap();
+        store.time_out();
+        assert_eq!(
+            (names(&store), store.counts.problems),
+            (vec!["a/api".into(), "a/web".into()], 0)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        store.time_out();
+        assert_eq!(
+            (names(&store), store.counts.problems),
+            (vec!["a/web".into(), "a/api".into()], 1)
+        );
+        assert_eq!(store.due, None);
     }
 
     #[test]

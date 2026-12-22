@@ -13,7 +13,7 @@ const REPOSITORIES_FILE: &str = "helmrepositories.json";
 fn helm(app: &tauri::AppHandle, context: &str) -> Result<Helm, ConnectError> {
     let failed = |message| ConnectError::Failed { message };
     let settings = crate::load_config(app, crate::CLUSTERS_FILE).map_err(failed)?;
-    let added: Vec<String> = crate::read_json(app, crate::KUBECONFIGS_FILE).map_err(failed)?;
+    let added = crate::kubeconfigs(app).map_err(failed)?.added;
     Ok(Helm {
         binary: binary(&settings, context),
         kubeconfig: binnacle_kube::helm::kubeconfig_env(&added),
@@ -173,13 +173,13 @@ pub async fn helm_chart_files(
 }
 
 /// The username saved for the repository at `url`, or none; the password stays in the keychain.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn helm_repository_username(url: String) -> Result<Option<String>, ConnectError> {
     Ok(credentials(&url)?.map(|saved| saved.username))
 }
 
 /// Keeps the credentials of the repository at `url` in the OS keychain; an empty password removes them.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_helm_repository_credentials(
     url: String,
     username: String,

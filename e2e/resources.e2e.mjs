@@ -124,14 +124,20 @@ test("groups the pods by owner, and a group expands to its pods", async () => {
   await driver.findElement(By.xpath('//button[normalize-space()="Reset to default"]')).click();
   await driver.wait(async () => (await driver.findElements(By.css(".dv-groupview"))).length === 1, 10_000, "one pane after the reset");
   await driver.findElement(By.xpath('//nav[@aria-label="Resources"]//button[.//span[@class="tl" and .="Pods"]]')).click();
-  // The toolbar gains the Status chips before the View with the first rows, which moves it under a click sent before.
+  // The toolbar gains the Status chips with the first rows, which may move a click sent before.
   await driver.wait(async () => (await names()).length > 2, 30_000, "pods listed");
-  await driver.findElement(By.xpath('//*[@role="radiogroup" and @aria-label="View"]//label[normalize-space()="By owner"]')).click();
+  const view = (choice) => By.xpath(`//*[@role="dialog" and @aria-label="View of Pods"]//*[@role="radiogroup" and @aria-label="Group"]//label[normalize-space()="${choice}"]`);
+  await driver.findElement(By.css(".rlist-view")).click();
+  await driver.wait(until.elementIsVisible(driver.findElement(view("By owner"))), 5_000);
+  await driver.findElement(view("By owner")).click();
+  await driver.actions().sendKeys(Key.ESCAPE).perform();
   const tree = '//*[@role="treegrid" and @aria-label="Pods"]';
   const owner = await driver.wait(until.elementLocated(By.xpath(`${tree}//tr[@aria-level="1"]/td[contains(., "ReplicaSet coredns-")]`)), 10_000);
   await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", owner);
   await owner.click();
   await driver.wait(until.elementLocated(By.xpath(`${tree}//tr[@aria-level="2"]/td[starts-with(., "coredns-")]`)), 10_000);
-  await driver.findElement(By.xpath('//*[@role="radiogroup" and @aria-label="View"]//label[normalize-space()="Flat"]')).click();
+  await driver.findElement(By.css(".rlist-view")).click();
+  await driver.wait(until.elementIsVisible(driver.findElement(view("Flat"))), 5_000);
+  await driver.findElement(view("Flat")).click();
   await driver.wait(until.elementLocated(By.css(GRID)), 10_000);
 });

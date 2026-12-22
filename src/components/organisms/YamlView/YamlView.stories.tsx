@@ -149,12 +149,12 @@ export const Edit: Story = {
     change(canvasElement, "replicas: 1", "replicas: 3");
     await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
 
-    await expect(await canvas.findByText("Server dry run passed")).toBeVisible();
+    await expect(await canvas.findByText("Accepted by the API server")).toBeVisible();
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web, on the cluster" })).toHaveTextContent("replicas: 1");
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web, your version" })).toHaveTextContent("replicas: 3");
     await expect(canvas.getByText(/^resourceVersion 4815162 - read \d\d:\d\d:\d\d$/)).toBeVisible();
     await expect(canvas.getByText("1 line changed")).toBeVisible();
-    await expect(canvas.getByText("Valid against apps/v1 Deployment schema")).toBeVisible();
+    await expect(canvas.getByText("Valid apps/v1 Deployment")).toBeVisible();
     await expect(canvas.getByRole("radio", { name: "Review changes 1" })).toBeChecked();
     const object = expect.objectContaining({ spec: expect.objectContaining({ replicas: 3 }) });
     await expect(args.edit!.save).toHaveBeenCalledWith(object, true, false);
@@ -191,7 +191,7 @@ export const DryRunRefused: Story = {
     change(canvasElement, "replicas: 1", "replicas: -1");
     await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
     await expect(await canvas.findByRole("alert")).toHaveTextContent("spec.replicas: Invalid value: -1");
-    await expect(canvas.getByText("No schema for apps/v1 Deployment, the dry run checks it")).toBeVisible();
+    await expect(canvas.getByText("None for apps/v1 Deployment, the dry run checks it")).toBeVisible();
     await expect(canvas.getByRole("button", { name: /^Apply/ })).toBeDisabled();
     await userEvent.click(canvas.getByRole("button", { name: "Back to edit" }));
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web" })).toHaveTextContent("replicas: -1");
@@ -208,6 +208,8 @@ export const Conflict: Story = {
     await expect(canvas.getByRole("button", { name: /^Apply/ })).toBeDisabled();
     await userEvent.click(canvas.getByRole("button", { name: "Reload" }));
     await expect(args.edit!.reload).toHaveBeenCalled();
+    // The live object replaces the draft.
+    await waitFor(() => expect(canvas.getByRole("button", { name: "Edit" })).toBeVisible());
   },
 };
 
@@ -228,8 +230,8 @@ export const FieldConflict: Story = {
     await expect(await canvas.findByRole("alert")).toHaveTextContent("Field spec.replicas belongs to helm. Nothing was applied.");
     await expect(canvas.getByRole("button", { name: /^Apply/ })).toBeDisabled();
     await userEvent.click(canvas.getByRole("button", { name: "Force apply" }));
-    await expect(await canvas.findByText("Server dry run passed")).toBeVisible();
-    await expect(canvas.getByText("Applies with server-side apply, forced, field manager binnacle")).toBeVisible();
+    await expect(await canvas.findByText("Accepted by the API server")).toBeVisible();
+    await expect(canvas.getByText("Server-side apply, forced, as field manager binnacle")).toBeVisible();
     const object = expect.objectContaining({ spec: expect.objectContaining({ replicas: 2 }) });
     await expect(args.edit!.save).toHaveBeenLastCalledWith(object, true, true);
     await userEvent.click(canvas.getByRole("button", { name: /^Apply anyway/ }));
@@ -259,7 +261,7 @@ export const EditManaged: Story = {
     await expect(canvas.queryByRole("button", { name: "Copy the patch" })).toBeNull();
     change(canvasElement, "replicas: 1", "replicas: 2");
     await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
-    await expect(await canvas.findByText("Server dry run passed")).toBeVisible();
+    await expect(await canvas.findByText("Accepted by the API server")).toBeVisible();
     await expect(canvas.getByRole("note")).toBeVisible();
     const write = spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     await userEvent.click(canvas.getByRole("button", { name: "Copy the patch" }));
@@ -335,7 +337,7 @@ export const CtrlEnterApplies: Story = {
     change(canvasElement, "replicas: 1", "replicas: 4");
     await userEvent.click(editor(canvasElement));
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
-    await expect(await canvas.findByText("Server dry run passed")).toBeVisible();
+    await expect(await canvas.findByText("Accepted by the API server")).toBeVisible();
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web, your version" })).toHaveFocus();
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     await expect(args.edit!.save).toHaveBeenLastCalledWith(expect.objectContaining({ spec: expect.objectContaining({ replicas: 4 }) }), false, false);
@@ -350,10 +352,12 @@ export const ForeignField: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
     change(canvasElement, "replicas: 1", "replicas: 2");
     await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
-    await expect(await canvas.findByText(/belongs to argocd-controller/)).toHaveTextContent("Field spec.replicas belongs to argocd-controller");
+    const checks = canvas.getByRole("group", { name: "Checks" });
+    await waitFor(() => expect(checks).toHaveTextContent("argocd-controller owns spec.replicas"));
+    await expect(checks).toHaveTextContent("Scales from 1 to 2 pods");
     await expect(args.edit!.foreignFields).toHaveBeenCalledWith(expect.objectContaining({ spec: expect.objectContaining({ replicas: 2 }) }));
     await userEvent.click(canvas.getByRole("button", { name: "Back to edit" }));
-    await expect(canvas.queryByText(/belongs to argocd-controller/)).toBeNull();
+    await expect(canvas.queryByRole("group", { name: "Checks" })).toBeNull();
   },
 };
 

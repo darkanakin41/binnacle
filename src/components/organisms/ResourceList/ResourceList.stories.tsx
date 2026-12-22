@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Column, Counts, Entry, Group, Health, Row } from "../../../table";
+import { Workspace } from "../Workspace/Workspace";
+import { Button } from "../../atoms/Button/Button";
 import { ResourceList } from "./ResourceList";
 
 // Sample data: the server's Table columns for pods, and rows as Rust sends them, problems first.
@@ -84,6 +86,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+const openView = (canvas: { getByRole: (role: "button", options: { name: RegExp }) => HTMLElement }) => userEvent.click(canvas.getByRole("button", { name: /^View/ }));
+
 export const Default: Story = {
   play: async ({ canvas }) => {
     const grid = canvas.getByRole("grid", { name: "Pods" });
@@ -108,6 +112,33 @@ export const Default: Story = {
   },
 };
 
+const workload = (name: string, ready: string, health: Health): Row => ({ ...pod("shop", name, ready, "", "", 40 * 1440, health), cells: [name, ready, 2, ""] });
+
+/** Workloads and the pods that run but are not ready show the label of their health: the server gives them no such Status. */
+export const WorkloadStatus: Story = {
+  args: {
+    label: "Deployments",
+    columns: [COLUMNS[0], COLUMNS[1], { name: "Up-to-date", type: "integer", format: "", priority: 0 }, COLUMNS[4], COLUMNS[2]],
+    rows: [
+      workload("checkout-worker", "0/2", { status: "fail", problem: true, label: "Failing" }),
+      workload("zigbee2mqtt", "1/2", { status: "pend", problem: true, label: "Not ready" }),
+      workload("api", "2/3", { status: "pend", problem: false, label: "Rolling out" }),
+      workload("web", "3/3", { status: "ok", problem: false, label: "Available" }),
+      workload("batch", "0/0", { status: "ok", problem: false, label: "Scaled to 0" }),
+    ],
+    counts: { statuses: { fail: 1, pend: 2, ok: 2 }, problems: 2, managers: { "": 5 }, values: {} },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("button", { name: /^Problems/ })).toHaveTextContent("Problems 2");
+    const status = (name: RegExp) => canvas.getByRole("row", { name }).querySelector<HTMLElement>(".status")!;
+    await expect(status(/checkout-worker/)).toHaveTextContent("Failing");
+    await expect(status(/checkout-worker/).getAttribute("style")).toContain("var(--fail)");
+    await expect(status(/zigbee2mqtt/)).toHaveTextContent("Not ready");
+    await expect(status(/zigbee2mqtt/).getAttribute("style")).toContain("var(--pend)");
+    await expect(status(/batch/)).toHaveTextContent("Scaled to 0");
+  },
+};
+
 /** On the rows, / goes to the filter; Esc back on the rows closes the detail and clears the filter. */
 export const FilterKeys: Story = {
   args: { onClose: fn() },
@@ -126,7 +157,7 @@ export const FilterKeys: Story = {
   },
 };
 
-/** The Managed by chips offer the kinds of all the rows with their counts, None for the rows without one; Rust filters. */
+/** In the View menu, the Managed by chips offer the kinds of all the rows with their counts, None for the rows without one; Rust filters. */
 export const ManagedByFilter: Story = {
   args: {
     label: "Secrets",
@@ -134,9 +165,10 @@ export const ManagedByFilter: Story = {
     all: 64,
   },
   play: async ({ canvas, args }) => {
+    await openView(canvas);
     const chips = within(canvas.getByRole("group", { name: "Managed by" }));
     await expect(chips.getAllByRole("button").map((chip) => chip.textContent)).toEqual([
-      "All 64",
+      "Any",
       "ExternalSecret 9",
       "Certificate 22",
       "SealedSecret 2",
@@ -145,20 +177,29 @@ export const ManagedByFilter: Story = {
     ]);
     await userEvent.click(chips.getByRole("button", { name: /^Certificate/ }));
     await expect(args.onFilter).toHaveBeenLastCalledWith({ managedBy: "Certificate" });
+    // The toolbar tells of a filter that only the menu shows.
+    await expect(canvas.getByRole("button", { name: "View 1 filter" })).toBeVisible();
     await userEvent.click(chips.getByRole("button", { name: /^None/ }));
     await expect(args.onFilter).toHaveBeenLastCalledWith({ managedBy: "" });
-    await userEvent.click(chips.getByRole("button", { name: /^All/ }));
+    await userEvent.click(chips.getByRole("button", { name: "Any" }));
     await expect(args.onFilter).toHaveBeenLastCalledWith({ managedBy: undefined });
   },
 };
 
-/** A chip per health with its count, which Rust keeps as rows change; the filter box's `status:` term names the same. */
+/**
+ * Problems and All in the toolbar, and a chip per health with its count in the View menu, which Rust keeps as rows
+ * change; the filter box's `status:` term names the same. A health picked there takes the place of Problems.
+ */
 export const StatusChips: Story = {
   args: { counts: { statuses: { fail: 1, pend: 1, term: 1, unk: 1, ok: 60 }, problems: 3, managers: {}, values: {} }, all: 64, count: 64 },
   play: async ({ canvas, args }) => {
-    const chips = within(canvas.getByRole("group", { name: "Status" }));
+    const bar = within(canvas.getByRole("group", { name: "Status" }));
+    const inBar = () => bar.getAllByRole("button").map((chip) => chip.textContent);
+    await expect(inBar()).toEqual(["Problems 3", "All 64"]);
+    await openView(canvas);
+    const chips = within(canvas.getByRole("group", { name: "Only the status" }));
     await expect(chips.getAllByRole("button").map((chip) => chip.textContent)).toEqual([
-      "All 64",
+      "Any",
       "Problems 3",
       "Failing 1",
       "Pending 1",
@@ -169,8 +210,10 @@ export const StatusChips: Story = {
     await userEvent.click(chips.getByRole("button", { name: /^Terminating/ }));
     await expect(args.onFilter).toHaveBeenLastCalledWith({ problems: false, status: "term" });
     await expect(chips.getByRole("button", { name: /^Terminating/ })).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(chips.getByRole("button", { name: /^All/ }));
+    await expect(inBar()).toEqual(["Terminating 1", "All 64"]);
+    await userEvent.click(bar.getByRole("button", { name: /^All/ }));
     await expect(args.onFilter).toHaveBeenLastCalledWith({ problems: false, status: undefined });
+    await expect(inBar()).toEqual(["Problems 3", "All 64"]);
   },
 };
 
@@ -214,12 +257,12 @@ export const Grouped: Story = {
     await userEvent.keyboard("{Enter}");
     await expect(args.onSelect).toHaveBeenLastCalledWith("apps/StatefulSet/queue");
 
+    await openView(canvas);
     await expect(canvas.getByRole("radio", { name: "By owner" })).toBeChecked();
     await userEvent.click(canvas.getByRole("radio", { name: "Flat" }));
     await expect(args.onGrouped).toHaveBeenLastCalledWith(false);
-    const hide = canvas.getByRole("button", { name: /Hide completed/ });
-    await expect(hide).toHaveAttribute("aria-pressed", "true");
-    await expect(hide).toHaveTextContent("312 hidden");
+    const hide = canvas.getByRole("checkbox", { name: "Hide completed 312 hidden" });
+    await expect(hide).toBeChecked();
     await userEvent.click(hide);
     await expect(args.onFilter).toHaveBeenLastCalledWith({ hideCompleted: false });
   },
@@ -229,10 +272,48 @@ export const Grouped: Story = {
 export const PodsFlat: Story = {
   args: { grouped: false, onGrouped: fn(), hideToggle: "Hide completed", filter: { hideCompleted: true }, hidden: 3 },
   play: async ({ canvas, args }) => {
+    await openView(canvas);
     await expect(canvas.getByRole("radio", { name: "Flat" })).toBeChecked();
     await expect(canvas.queryAllByRole("row", { expanded: true })).toHaveLength(0);
     await userEvent.click(canvas.getByRole("radio", { name: "By owner" }));
     await expect(args.onGrouped).toHaveBeenLastCalledWith(true);
+  },
+};
+
+/** The View menu hides columns, except the name and the status; Esc closes the menu and leaves the list as it is. */
+export const HiddenColumns: Story = {
+  args: { onClose: fn(), filter: { text: "web" } },
+  render: function Render(args) {
+    const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
+    return <ResourceList {...args} hiddenColumns={hiddenColumns} onHiddenColumns={setHiddenColumns} />;
+  },
+  play: async ({ canvas, args }) => {
+    const headers = () => canvas.getAllByRole("columnheader").map((th) => th.textContent);
+    await openView(canvas);
+    const columns = within(canvas.getByRole("group", { name: "Columns" }));
+    await expect(columns.getAllByRole("checkbox").map((box) => box.parentElement!.textContent)).toEqual(["Namespace", "Ready", "Restarts", "Managed by", "Age"]);
+    await userEvent.click(columns.getByRole("checkbox", { name: "Managed by" }));
+    await expect(headers()).toEqual(["Status ↑", "Name", "Namespace", "Ready", "Restarts", "Age"]);
+    await userEvent.click(columns.getByRole("checkbox", { name: "Managed by" }));
+    await expect(headers()).toContain("Managed by");
+
+    columns.getByRole("checkbox", { name: "Managed by" }).focus();
+    await userEvent.keyboard("{Escape}");
+    await expect(args.onClose).not.toHaveBeenCalled();
+    await expect(args.onFilter).not.toHaveBeenCalled();
+  },
+};
+
+/** Beside a detail in a 1280 px window, the toolbar stays on one row. */
+export const BesideADetail: Story = {
+  args: { grouped: false, onGrouped: fn(), hideToggle: "Hide completed", filter: { hideCompleted: true, managedBy: "ReplicaSet" }, all: 52, actions: <Button size="sm">Create</Button> },
+  decorators: [(Story) => <div style={{ width: 470 }}>{Story()}</div>],
+  play: async ({ canvas, canvasElement }) => {
+    const bar = canvasElement.querySelector<HTMLElement>(".rlist-bar")!;
+    await expect(bar.clientHeight).toBeLessThan(48);
+    await expect(bar.scrollWidth).toBe(bar.clientWidth);
+    // The room left depends on how wide the system font is.
+    await expect(canvas.getByRole("searchbox", { name: "Filter Pods" }).clientWidth).toBeGreaterThan(40);
   },
 };
 
@@ -364,6 +445,7 @@ export const Sorting: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Name" }));
     await expect(args.onSort).toHaveBeenLastCalledWith({ column: "Name", descending: true });
     await expect(canvas.getByRole("columnheader", { name: "Name" })).toHaveAttribute("aria-sort", "descending");
+    await openView(canvas);
     await userEvent.selectOptions(canvas.getByRole("combobox", { name: "Sort by" }), "Status, problems first");
     await expect(args.onSort).toHaveBeenLastCalledWith({ column: "Status", descending: false });
   },
@@ -399,6 +481,37 @@ export const ManyRows: Story = {
   },
 };
 
+/** The list shares a pane with another tab, which takes it out of the page while it shows; it comes back where it was. */
+export const HiddenTab: Story = {
+  args: { rows: MANY, total: 5000, count: 5000, sort: { column: "Name" } },
+  render: (args) => (
+    <Workspace
+      cluster="homelab"
+      views={{ pods: { title: "Pod list", content: <ResourceList {...args} /> }, notes: { title: "Notes", content: <p>Notes</p> } }}
+      saved={{}}
+      onSave={() => {}}
+      show={{ view: "notes" }}
+    />
+  ),
+  play: async ({ canvas, canvasElement, args }) => {
+    const tab = (title: string) => [...canvasElement.querySelectorAll<HTMLElement>(".dv-tab")].find((tab) => tab.textContent === title)!;
+    await waitFor(() => expect(tab("Notes")).toBeVisible());
+    await userEvent.click(tab("Pod list"));
+    const scroller = (await waitFor(() => canvas.getByRole("grid"))).parentElement!;
+    scroller.scrollTop = 2000 * 28;
+    await waitFor(() => expect(args.onRange).toHaveBeenLastCalledWith(1980, expect.any(Number)));
+
+    await userEvent.click(tab("Notes"));
+    await waitFor(() => expect(scroller.isConnected).toBe(false));
+    // Nobody sees the rows, so none are asked for.
+    await waitFor(() => expect(args.onRange).toHaveBeenLastCalledWith(0, 0));
+    await userEvent.click(tab("Pod list"));
+    await waitFor(() => expect(scroller).toBeVisible());
+    await waitFor(() => expect(scroller.scrollTop).toBe(2000 * 28));
+    await waitFor(() => expect(args.onRange).toHaveBeenLastCalledWith(1980, expect.any(Number)));
+  },
+};
+
 // The server's Table columns for events; Rust sends when each one last happened and the object it is about.
 const EVENT_COLUMNS: Column[] = ["Last Seen", "Type", "Reason", "Object", "Message"].map((name) => ({ name, type: "string", format: "", priority: 0 }));
 const event = (name: string, type: string, reason: string, object: string, message: string, minutes: number): Row => ({
@@ -421,7 +534,7 @@ const EVENT_COUNTS: Counts = { statuses: { ok: 2 }, problems: 0, managers: {}, v
 
 /** Events, newest first: chips per Type with their counts, and Last Seen rendered from when each one last happened. */
 export const Events: Story = {
-  args: { label: "Events", columns: EVENT_COLUMNS, rows: EVENTS, total: EVENTS.length, all: EVENTS.length, sort: { column: "Last Seen" }, facet: "Type", counts: EVENT_COUNTS },
+  args: { label: "Events", columns: EVENT_COLUMNS, rows: EVENTS, total: EVENTS.length, all: EVENTS.length, sort: { column: "Last Seen" }, facet: "Type", quickFacet: true, counts: EVENT_COUNTS },
   play: async ({ canvas, args }) => {
     await expect(canvas.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Namespace", "Last Seen ↑", "Type", "Reason", "Object", "Message", "Managed by"]);
     await expect(canvas.getByRole("row", { name: /open-webui/ })).toHaveTextContent("2m");

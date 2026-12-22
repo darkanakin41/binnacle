@@ -1,17 +1,22 @@
-//! The cluster overview, health first: what is broken right now, with its cause and the next step, then the use
+//! The cluster overview, health first: what is broken right now, by workload, with its cause and the next step, then the use
 //! against capacity, the nodes and the heaviest namespaces and workloads. The use comes from the metrics API; without
 //! it the overview still lists the unhealthy objects, the node pressure and the requests.
 use std::collections::BTreeMap;
 
+use futures::future::join_all;
+use jiff::Timestamp;
 use kube::Client;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ConnectError;
-use crate::health::{Status, evaluate};
+use crate::cause::{Cause, Condition, PodStatus, Reason};
+use crate::certmanager::{EXPIRES, RENEWS};
+use crate::health::{Health, Status};
 use crate::list_metrics::quantity;
 use crate::metrics::get;
-use crate::snapshot::{CHECKED, pages};
+use crate::snapshot::{CHECKED, list_pages};
 use crate::store::{Column, nullable};
 
 /// Memory use at which a container or a node is close to its limit.
@@ -34,10 +39,13 @@ pub struct Overview {
     pub nodes: Vec<NodeUse>,
     pub namespaces: Vec<Heavy>,
     pub workloads: Vec<Heavy>,
+    /// The lists that failed, each as a sentence that says why; what they hold is missing from the rest.
+    pub failures: Vec<String>,
 }
 
-/// Something that needs attention: what is wrong, on which object, why, and what to do next.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// Something that needs attention: what is wrong, on which object, why, and what to do next. The pods of a workload are
+/// one with it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Concern {
     pub status: Status,
@@ -48,9 +56,21 @@ pub struct Concern {
     pub namespace: String,
     pub name: String,
     pub cause: String,
+    /// How much of the workload it affects, such as `2 of 3 pods, 7 restarts`; empty for other objects.
+    pub scope: String,
     pub next: String,
+    /// Why its pods are not healthy; None for other objects.
+    pub reason: Option<Reason>,
+    /// The pod that says the most of the cause, whose logs, events and use tell more; None without one.
+    pub pod: Option<String>,
     /// A warning read from the use, not from the object's status.
     pub from_metrics: bool,
+}
+
+impl Concern {
+    fn same_object(&self, other: &Self) -> bool {
+        (&self.namespace, &self.kind, &self.name) == (&other.namespace, &other.kind, &other.name)
+    }
 }
 
 /// CPU in cores, memory in bytes.
@@ -129,52 +149,267 @@ fn capacity_of(node: &NodeItem, pods: &[PodItem], node_metrics: Option<&Value>) 
     }
 }
 
+/// Asks for every list together. One that fails is told in `failures` and leaves the others; when all of them fail, so
+/// does the overview.
 pub async fn overview(client: &Client) -> Result<Overview, ConnectError> {
-    let (mut concerns, mut healthy) = (Vec::new(), 0);
-    for (id, path) in CHECKED {
-        let (group, kind) = id.rsplit_once('/').unwrap_or(("", id));
-        pages(client, kind, path, "Metadata", |page| {
-            for (namespace, name, cells) in page.rows() {
-                let health = evaluate(kind, page.columns(), cells);
-                if !health.problem {
-                    healthy += 1;
-                    continue;
-                }
-                let reason = reason(page.columns(), cells);
-                concerns.push(Concern {
-                    status: health.status,
-                    title: format!("{kind} {reason}"),
-                    group: group.into(),
-                    kind: kind.into(),
-                    namespace: namespace.into(),
-                    name: name.into(),
-                    cause: cause(page.columns(), cells),
-                    next: next_step(kind, &reason).into(),
-                    from_metrics: false,
-                });
-            }
-        })
-        .await?;
+    let [pods, nodes, others @ ..] = CHECKED;
+    let (pods, nodes, others, node_metrics, pod_metrics) = futures::join!(
+        check::<PodItem>(client, pods, "Object"),
+        check::<NodeItem>(client, nodes, "Object"),
+        join_all(others.map(|kind| check::<IgnoredAny>(client, kind, "Metadata"))),
+        get(client, "/apis/metrics.k8s.io/v1beta1/nodes"),
+        get(client, "/apis/metrics.k8s.io/v1beta1/pods"),
+    );
+    let mut failed = Vec::new();
+    let read = keep(pods, "/api/v1/pods", &mut failed);
+    let mut nodes = keep(nodes, "/api/v1/nodes", &mut failed);
+    for concern in &mut nodes.concerns {
+        concern.cause = nodes
+            .items
+            .iter()
+            .find(|(node, _)| node.metadata.name == concern.name)
+            .and_then(|(node, _)| node.condition("Ready"))
+            .map(|ready| ready.message.clone())
+            .unwrap_or_default();
     }
-    let nodes: Vec<NodeItem> = list(client, "/api/v1/nodes").await?;
-    let pods: Vec<PodItem> = list(
-        client,
-        "/api/v1/pods?fieldSelector=status.phase!%3DSucceeded,status.phase!%3DFailed",
-    )
-    .await?;
-    let node_metrics = served(get(client, "/apis/metrics.k8s.io/v1beta1/nodes").await)?;
-    let pod_metrics = served(get(client, "/apis/metrics.k8s.io/v1beta1/pods").await)?;
-    let mut overview = summarize(&nodes, &pods, node_metrics.as_ref(), pod_metrics.as_ref());
+    let mut healthy = read.healthy + nodes.healthy;
+    let mut concerns = nodes.concerns;
+    for (other, (_, path)) in others.into_iter().zip(&CHECKED[2..]) {
+        let other = keep(other, path, &mut failed);
+        concerns.extend(other.concerns);
+        healthy += other.healthy;
+    }
+    if failed.len() == CHECKED.len() {
+        return Err(failed.swap_remove(0).1.into());
+    }
+    let mut failures: Vec<String> = failed
+        .iter()
+        .map(|(what, error)| failure(what, error))
+        .collect();
+    let mut metrics = |what: &str, list| {
+        served(list).unwrap_or_else(|error| {
+            failures.push(failure(what, &error));
+            None
+        })
+    };
+    let node_metrics = metrics("the use of the nodes", node_metrics);
+    let pod_metrics = metrics("the use of the pods", pod_metrics);
+    let mut concerns = by_workload(&read.items, concerns);
+    let running: Vec<PodItem> = read
+        .items
+        .into_iter()
+        .map(|(pod, _)| pod)
+        .filter(PodItem::holds_capacity)
+        .collect();
+    let nodes: Vec<NodeItem> = nodes.items.into_iter().map(|(node, _)| node).collect();
+    let mut overview = summarize(
+        &nodes,
+        &running,
+        node_metrics.as_ref(),
+        pod_metrics.as_ref(),
+    );
+    // A workload that runs out of memory is close to its limit too.
+    overview.concerns.retain(|warning| {
+        !concerns
+            .iter()
+            .any(|found| found.reason == Some(Reason::Memory) && found.same_object(warning))
+    });
     concerns.append(&mut overview.concerns);
     // Stable, so each kind keeps the order of its list within a status.
     concerns.sort_by_key(|concern| std::cmp::Reverse(concern.status));
     overview.concerns = concerns;
     overview.healthy = healthy;
+    overview.failures = failures;
     Ok(overview)
 }
 
+/// What the list of a kind gives: its unhealthy objects but the pods, which `by_workload` groups, how many are healthy,
+/// and what `T` reads of each object.
+struct Checked<T> {
+    concerns: Vec<Concern>,
+    healthy: u64,
+    items: Vec<(T, Health)>,
+}
+
+impl<T> Default for Checked<T> {
+    fn default() -> Self {
+        Self {
+            concerns: Vec::new(),
+            healthy: 0,
+            items: Vec::new(),
+        }
+    }
+}
+
+/// Lists a kind of `CHECKED` once; it is empty when the cluster does not serve the kind.
+async fn check<T: DeserializeOwned>(
+    client: &Client,
+    (id, path): (&str, &str),
+    include: &str,
+) -> Result<Checked<T>, kube::Error> {
+    let (group, kind) = id.rsplit_once('/').unwrap_or(("", id));
+    let mut checked = Checked::default();
+    let mut unread = None;
+    let listed = list_pages(client, kind, path, include, |page, mut sent| {
+        let rows = page.rows().zip(page.health(kind));
+        let sent = sent["rows"].as_array_mut().into_iter().flatten();
+        for (((namespace, name, cells), health), row) in rows.zip(sent) {
+            match serde_json::from_value(row["object"].take()) {
+                Ok(item) => checked.items.push((item, health)),
+                Err(error) => unread = Some(error),
+            }
+            if !health.problem {
+                checked.healthy += 1;
+            } else if kind != "Pod" {
+                checked.concerns.push(Concern {
+                    status: health.status,
+                    group: group.into(),
+                    kind: kind.into(),
+                    namespace: namespace.into(),
+                    name: name.into(),
+                    ..describe(kind, name, page.columns(), cells)
+                });
+            }
+        }
+    })
+    .await;
+    match (listed, unread) {
+        (Err(kube::Error::Api(status)), _) if status.is_not_found() => Ok(Checked::default()),
+        (Err(error), _) => Err(error),
+        (_, Some(error)) => Err(kube::Error::SerdeError(error)),
+        _ => Ok(checked),
+    }
+}
+
+/// The concerns with the unhealthy pods merged into the one of their workload, or as one of their own when the workload
+/// itself is healthy or not listed.
+fn by_workload(pods: &[(PodItem, Health)], concerns: Vec<Concern>) -> Vec<Concern> {
+    #[derive(Default)]
+    struct Pods<'a> {
+        /// The pods that did not end and are not on their way out.
+        all: usize,
+        restarts: u64,
+        problem: Option<Status>,
+        unhealthy: Vec<(&'a PodItem, Cause)>,
+    }
+    let mut workloads: BTreeMap<(String, String, String), Pods> = BTreeMap::new();
+    for (pod, health) in pods {
+        if health.completed || health.status == Status::Terminating {
+            continue;
+        }
+        let (_, kind, name) = owner(&pod.metadata);
+        let found = workloads
+            .entry((pod.metadata.namespace.clone(), kind, name))
+            .or_default();
+        found.all += 1;
+        if health.status == Status::Ok {
+            continue;
+        }
+        if health.problem {
+            found.problem = found.problem.max(Some(health.status));
+        }
+        found.restarts += pod.status.restarts();
+        found.unhealthy.push((pod, pod.cause()));
+    }
+    let explain = |concern: Concern, pods: Pods| -> Concern {
+        // The first of the most telling ones, in the order of the list.
+        let Some((pod, cause)) = pods.unhealthy.iter().min_by_key(|(_, cause)| cause.reason) else {
+            return concern;
+        };
+        let mut why = vec![cause.why.clone()];
+        if let Some((_, other)) = pods
+            .unhealthy
+            .iter()
+            .find(|(_, other)| other.what != cause.what)
+        {
+            why.push(format!("Another pod {}.", other.what));
+        }
+        // A pod without a workload is the only one.
+        let count = (concern.kind != "Pod").then(|| {
+            let what = if pods.all == 1 { "pod" } else { "pods" };
+            format!("{} of {} {what}", pods.unhealthy.len(), pods.all)
+        });
+        let restarts = match pods.restarts {
+            0 => None,
+            1 => Some("1 restart".into()),
+            restarts => Some(format!("{restarts} restarts")),
+        };
+        Concern {
+            status: concern.status.max(pods.problem.unwrap_or_default()),
+            // A Job says that it failed, and its pods why.
+            title: if concern.kind == "Job" && !concern.title.is_empty() {
+                concern.title
+            } else {
+                format!("{} {}", concern.name, cause.what)
+            },
+            cause: why.join(" ").trim().into(),
+            scope: [count, restarts]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(", "),
+            next: advice(cause.reason).into(),
+            reason: Some(cause.reason),
+            pod: Some(pod.metadata.name.clone()),
+            ..concern
+        }
+    };
+    let mut grouped = Vec::new();
+    for concern in concerns {
+        let key = (
+            concern.namespace.clone(),
+            concern.kind.clone(),
+            concern.name.clone(),
+        );
+        let pods = workloads.remove(&key);
+        grouped.push(explain(concern, pods.unwrap_or_default()));
+    }
+    let mut alone: Vec<_> = Vec::new();
+    for (pod, _) in pods {
+        let (group, kind, name) = owner(&pod.metadata);
+        let key = (pod.metadata.namespace.clone(), kind, name);
+        if let Some(found) = workloads.remove(&key)
+            && found.problem.is_some()
+        {
+            let concern = Concern {
+                group,
+                kind: key.1,
+                namespace: key.0,
+                name: key.2,
+                ..Concern::default()
+            };
+            alone.push(explain(concern, found));
+        }
+    }
+    alone.append(&mut grouped);
+    alone
+}
+
+/// What `listed` gives, or nothing after keeping why the list at `path` failed.
+fn keep<T>(
+    listed: Result<Checked<T>, kube::Error>,
+    path: &str,
+    failed: &mut Vec<(String, kube::Error)>,
+) -> Checked<T> {
+    listed.unwrap_or_else(|error| {
+        let plural = path.rsplit('/').next().unwrap_or(path);
+        failed.push((plural.into(), error));
+        Checked::default()
+    })
+}
+
+fn failure(what: &str, error: &kube::Error) -> String {
+    match error {
+        kube::Error::Api(status) if status.is_forbidden() => {
+            format!("Not checked: you may not list {what}.")
+        }
+        kube::Error::Api(status) => format!("Not checked: {what}. {}", status.message),
+        error => format!("Not checked: {what}. {error}"),
+    }
+}
+
 /// The metrics API list, or None when the cluster does not serve it or the user may not read it.
-fn served(list: Result<Value, kube::Error>) -> Result<Option<Value>, ConnectError> {
+fn served(list: Result<Value, kube::Error>) -> Result<Option<Value>, kube::Error> {
     match list {
         Err(kube::Error::Api(status))
             if status.is_not_found() || status.is_forbidden() || status.code == 503 =>
@@ -245,6 +480,8 @@ fn summarize(
 
     let mut requested: BTreeMap<&str, Amount> = BTreeMap::new();
     let (mut namespaces, mut workloads) = (BTreeMap::new(), BTreeMap::new());
+    // The use, the limit and the name of each pod close to its limit, by container of a workload.
+    let mut near: BTreeMap<_, Vec<(f64, f64, &str)>> = BTreeMap::new();
     for pod in pods {
         let meta = &pod.metadata;
         let mut used = Amount::default();
@@ -263,23 +500,10 @@ fn summarize(
             used.memory += use_.memory;
             let limit = resources.limits.memory();
             if limit > 0.0 && use_.memory >= NEAR * limit {
-                concerns.push(Concern {
-                    status: Status::Pending,
-                    title: "Close to its memory limit".into(),
-                    group: String::new(),
-                    kind: "Pod".into(),
-                    namespace: meta.namespace.clone(),
-                    name: meta.name.clone(),
-                    cause: format!(
-                        "Container {} uses {} of its {} limit ({}%).",
-                        container.name,
-                        bytes(use_.memory),
-                        bytes(limit),
-                        percent(use_.memory, limit)
-                    ),
-                    next: "Raise its memory limit, or find what keeps growing: at the limit it is OOM killed.".into(),
-                    from_metrics: true,
-                });
+                let (group, kind, name) = owner(meta);
+                near.entry((&meta.namespace, group, kind, name, &container.name))
+                    .or_default()
+                    .push((use_.memory, limit, &meta.name));
             }
         }
         for (heavy, name) in [
@@ -295,13 +519,45 @@ fn summarize(
         }
     }
 
+    for ((namespace, group, kind, name, container), pods) in near {
+        let share = |&(used, limit, _): &(f64, f64, &str)| used / limit;
+        let Some(&(used, limit, pod)) = pods.iter().max_by(|a, b| share(a).total_cmp(&share(b)))
+        else {
+            continue;
+        };
+        concerns.push(Concern {
+            status: Status::Pending,
+            title: format!("{name} is close to its memory limit"),
+            group,
+            kind,
+            namespace: namespace.clone(),
+            name,
+            cause: format!(
+                "Container {container} uses {} of its {} limit ({}%).",
+                bytes(used),
+                bytes(limit),
+                percent(used, limit)
+            ),
+            scope: match pods.len() {
+                1 => String::new(),
+                count => format!("{count} pods"),
+            },
+            next:
+                "Raise its memory limit, or find what keeps growing: at the limit it is OOM killed."
+                    .into(),
+            reason: None,
+            pod: Some(pod.into()),
+            from_metrics: true,
+        });
+    }
+
     let mut node_list = Vec::new();
     for node in nodes {
         let name = node.metadata.name.as_str();
         let allocatable = &node.status.allocatable;
         let used = node_use.get(name);
         let asked = requested.get(name).copied().unwrap_or_default();
-        let condition = |kind: &str| node.status.conditions.iter().find(|c| c.kind == kind);
+        let condition = |kind: &str| node.condition(kind);
         for (kind, what) in [
             ("MemoryPressure", "memory"),
             ("DiskPressure", "disk"),
@@ -311,7 +567,7 @@ fn summarize(
                 concerns.push(node_concern(
                     name,
                     Status::Failing,
-                    format!("Node under {what} pressure"),
+                    format!("Node {name} is under {what} pressure"),
                     pressure.message.clone(),
                     "The kubelet evicts pods to recover: move or stop the heaviest pods on it.",
                     false,
@@ -325,7 +581,7 @@ fn summarize(
             concerns.push(node_concern(
                 name,
                 Status::Pending,
-                "Node close to memory pressure".into(),
+                format!("Node {name} is close to memory pressure"),
                 format!(
                     "{}% of its {} allocatable memory used, {} left.",
                     percent(used.memory, memory),
@@ -386,6 +642,7 @@ fn summarize(
         memory: total(|node| &node.memory),
         namespaces: heaviest(namespaces),
         workloads: heaviest(workloads),
+        failures: Vec::new(),
         nodes: node_list,
     }
 }
@@ -401,41 +658,110 @@ fn node_concern(
     Concern {
         status,
         title,
-        group: String::new(),
         kind: "Node".into(),
-        namespace: String::new(),
         name: name.into(),
         cause,
         next: next.into(),
         from_metrics,
+        ..Concern::default()
     }
 }
 
-/// What a row says is wrong: its Status (or Argo CD Health Status) cell, else its Ready condition.
-fn reason(columns: &[Column], cells: &[Value]) -> String {
-    let text = |name: &str| cell(columns, cells, name);
-    text("Status")
-        .or_else(|| text("Health Status"))
-        .map(|status| status.split(',').next().unwrap_or_default().to_owned())
-        .or_else(|| {
-            text("Ready").map(|ready| {
-                if ready == "False" {
-                    "not ready".into()
-                } else {
-                    format!("ready {ready}")
-                }
-            })
-        })
-        .unwrap_or_else(|| "unhealthy".into())
+/// The title, cause and next step of an unhealthy object from its row. A workload gets better ones from its pods.
+fn describe(kind: &str, name: &str, columns: &[Column], cells: &[Value]) -> Concern {
+    let text = |name: &str| cell(columns, cells, name).unwrap_or_default();
+    let status = text("Status");
+    let (title, cause, next) = match kind {
+        "Deployment" | "StatefulSet" => {
+            let ready = text("Ready");
+            let none = ready.starts_with("0/");
+            (
+                format!(
+                    "{name} {}",
+                    if none {
+                        "has no ready pod"
+                    } else {
+                        "is short of pods"
+                    }
+                ),
+                format!("Ready: {ready}."),
+                "Open it and read its conditions and events.",
+            )
+        }
+        "DaemonSet" => (
+            format!("{name} is short of pods"),
+            format!("Ready: {}/{}.", text("Ready"), text("Desired")),
+            "Open it and read its events.",
+        ),
+        "Job" => (
+            format!("{name} failed"),
+            format!("Completions: {}.", text("Completions")),
+            "Open it and read its conditions and events.",
+        ),
+        "Node" => (
+            format!("Node {name} is not ready"),
+            String::new(),
+            "Check the kubelet and the network of the node.",
+        ),
+        "PersistentVolumeClaim" if status == "Lost" => (
+            format!("Volume claim {name} lost its volume"),
+            format!("Volume {} is gone.", text("Volume")),
+            "Restore the volume, or its data into a new claim.",
+        ),
+        "PersistentVolumeClaim" => (
+            format!("Volume claim {name} waits for a volume"),
+            format!(
+                "Storage class {}, for {}.",
+                text("StorageClass"),
+                text("Age")
+            ),
+            "Read its events to see what its provisioner says.",
+        ),
+        "Certificate" => {
+            let (expires, renews) = (text(EXPIRES), text(RENEWS));
+            let now = Timestamp::now();
+            let past = |time: &str| time.parse::<Timestamp>().is_ok_and(|time| time <= now);
+            let (what, cause) = if past(&expires) {
+                ("has expired", format!("Expired on {}.", day(&expires)))
+            } else if past(&renews) {
+                (
+                    "is late to renew",
+                    format!("Due on {}, expires on {}.", day(&renews), day(&expires)),
+                )
+            } else {
+                ("is not ready", String::new())
+            };
+            (
+                format!("Certificate {name} {what}"),
+                cause,
+                "Read the status of its CertificateRequest and challenges.",
+            )
+        }
+        "Application" => (
+            format!(
+                "Argo CD app {name} is {}",
+                text("Health Status").to_lowercase()
+            ),
+            format!("Sync status: {}.", text("Sync Status")),
+            "Read which resources Argo CD reports as degraded or missing.",
+        ),
+        _ => (
+            format!("{kind} {name} is not healthy"),
+            status,
+            "Open it and read its conditions and events.",
+        ),
+    };
+    Concern {
+        title,
+        cause,
+        next: next.into(),
+        ..Concern::default()
+    }
 }
 
-/// The other cells that tell why, such as `Ready 0/1, Restarts 4 (20s ago), Age 6m`.
-fn cause(columns: &[Column], cells: &[Value]) -> String {
-    ["Ready", "Restarts", "Sync Status", "Completions", "Age"]
-        .into_iter()
-        .filter_map(|name| Some(format!("{name} {}", cell(columns, cells, name)?)))
-        .collect::<Vec<_>>()
-        .join(", ")
+/// The date of an RFC 3339 time.
+fn day(time: &str) -> &str {
+    time.split('T').next().unwrap_or(time)
 }
 
 fn cell(columns: &[Column], cells: &[Value], name: &str) -> Option<String> {
@@ -449,46 +775,55 @@ fn cell(columns: &[Column], cells: &[Value], name: &str) -> Option<String> {
     }
 }
 
-/// What to do first about an unhealthy object, from the reason its status gives.
-fn next_step(kind: &str, reason: &str) -> &'static str {
-    match (kind, reason) {
-        ("Pod", "CrashLoopBackOff" | "Error" | "OOMKilled") => {
-            "Open it and read the logs of the last run, then its events."
-        }
-        ("Pod", "ImagePullBackOff" | "ErrImagePull" | "InvalidImageName") => {
-            "Check the image name and tag, and the pull secret of the pod."
-        }
-        (_, "Pending") => "Open it and read its events to see what it waits for.",
-        ("Node", _) => "Check the kubelet and the network of the node.",
-        ("Application", _) => {
-            "Open it and read which resources Argo CD reports as degraded or missing."
-        }
-        ("Certificate", _) => {
-            "Open it and read the status of its CertificateRequest and challenges."
-        }
-        _ => "Open it and read its conditions and events.",
+/// What to do about unhealthy pods, when their logs and events do not say it.
+fn advice(reason: Reason) -> &'static str {
+    match reason {
+        Reason::Memory => "Raise its memory limit, or find what uses the memory.",
+        Reason::Image => "Check the image name and tag, and the pull secret of the pod.",
+        Reason::Unscheduled => "Lower what it requests, or make room on a node it may run on.",
+        Reason::Lost => "Check the kubelet and the network of its node.",
+        _ => "",
     }
 }
 
-/// The workload a pod belongs to, such as `deploy/web` for a pod of a ReplicaSet with a pod template hash.
-fn workload(meta: &Meta) -> String {
-    let Some(owner) = meta.owner_references.iter().find(|owner| owner.controller) else {
-        return format!("pod/{}", meta.name);
+/// The workload a pod belongs to, as its API group, kind and name: the Deployment of a ReplicaSet with a pod template
+/// hash. A pod without a controller, or a static pod, whose controller is its Node, stands for itself.
+fn owner(meta: &Meta) -> (String, String, String) {
+    let Some(owner) = meta
+        .owner_references
+        .iter()
+        .find(|owner| owner.controller && owner.kind != "Node")
+    else {
+        return (String::new(), "Pod".into(), meta.name.clone());
     };
+    let group = owner
+        .api_version
+        .rsplit_once('/')
+        .map_or("", |(group, _)| group);
     let hash = meta
         .labels
         .get("pod-template-hash")
         .map(|hash| format!("-{hash}"));
-    match owner.kind.as_str() {
-        "ReplicaSet" => match hash.and_then(|hash| owner.name.strip_suffix(&hash)) {
-            Some(deployment) => format!("deploy/{deployment}"),
-            None => format!("rs/{}", owner.name),
-        },
-        "StatefulSet" => format!("sts/{}", owner.name),
-        "DaemonSet" => format!("ds/{}", owner.name),
-        "Job" => format!("job/{}", owner.name),
-        kind => format!("{}/{}", kind.to_lowercase(), owner.name),
+    let deployment = hash
+        .filter(|_| owner.kind == "ReplicaSet" && group == "apps")
+        .and_then(|hash| owner.name.strip_suffix(&hash));
+    match deployment {
+        Some(deployment) => (group.into(), "Deployment".into(), deployment.into()),
+        None => (group.into(), owner.kind.clone(), owner.name.clone()),
     }
+}
+
+/// The workload a pod belongs to, such as `deploy/web`.
+fn workload(meta: &Meta) -> String {
+    let (_, kind, name) = owner(meta);
+    let short = match kind.as_str() {
+        "Deployment" => "deploy",
+        "ReplicaSet" => "rs",
+        "StatefulSet" => "sts",
+        "DaemonSet" => "ds",
+        kind => &kind.to_lowercase(),
+    };
+    format!("{short}/{name}")
 }
 
 fn percent(part: f64, whole: f64) -> u64 {
@@ -549,6 +884,8 @@ struct Meta {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Owner {
+    #[serde(rename = "apiVersion")]
+    api_version: String,
     kind: String,
     name: String,
     controller: bool,
@@ -559,6 +896,25 @@ struct Owner {
 struct PodItem {
     metadata: Meta,
     spec: PodSpec,
+    status: PodStatus,
+}
+
+impl PodItem {
+    /// A pod that ended gave back what it requested.
+    fn holds_capacity(&self) -> bool {
+        !matches!(self.status.phase.as_str(), "Succeeded" | "Failed")
+    }
+
+    fn cause(&self) -> Cause {
+        self.status.cause(|name| {
+            let container = self
+                .spec
+                .containers
+                .iter()
+                .find(|container| container.name == name)?;
+            container.resources.limits.memory.clone()
+        })
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -621,19 +977,96 @@ struct NodeStatus {
     conditions: Vec<Condition>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Condition {
-    #[serde(rename = "type")]
-    kind: String,
-    status: String,
-    message: String,
+impl NodeItem {
+    fn condition(&self, kind: &str) -> Option<&Condition> {
+        self.status
+            .conditions
+            .iter()
+            .find(|condition| condition.kind == kind)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::snapshot::fake;
     use serde_json::json;
+
+    /// A Table of pods or nodes, or an empty one, as the API server answers the lists of the overview.
+    fn lists(uri: &str) -> Result<Value, u16> {
+        let table = |columns: &[&str], rows: Value| {
+            let columns: Vec<_> = columns
+                .iter()
+                .map(|name| json!({ "name": name, "type": "string" }))
+                .collect();
+            json!({ "kind": "Table", "columnDefinitions": columns, "rows": rows })
+        };
+        let pod = |name: &str, status: &str, phase: &str| {
+            json!({ "cells": [name, "0/1", status, "9d"], "object": {
+                "metadata": { "namespace": "apps", "name": name },
+                "spec": { "nodeName": "n1", "containers": [{ "name": "c", "resources": { "requests": { "cpu": "1" } } }] },
+                "status": { "phase": phase },
+            } })
+        };
+        match uri.split('?').next().unwrap() {
+            "/api/v1/pods" => Ok(table(
+                &["Name", "Ready", "Status", "Age"],
+                json!([
+                    pod("web", "CrashLoopBackOff", "Running"),
+                    pod("migrate", "Completed", "Succeeded"),
+                ]),
+            )),
+            "/api/v1/nodes" => Ok(table(
+                &["Name", "Status"],
+                json!([{ "cells": ["n1", "Ready"], "object": {
+                    "metadata": { "name": "n1" }, "status": { "allocatable": { "cpu": "4" } },
+                } }]),
+            )),
+            uri if uri.contains("metrics.k8s.io") => Err(404),
+            _ => Ok(table(&["Name"], json!([]))),
+        }
+    }
+
+    #[tokio::test]
+    async fn lists_everything_together_and_the_pods_once() {
+        let (client, requests) = fake::server(lists);
+        let overview = overview(&client).await.unwrap();
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.uris.len(), CHECKED.len() + 2, "{requests:?}");
+        assert_eq!(requests.together, CHECKED.len() + 2);
+        let pods = requests
+            .uris
+            .iter()
+            .filter(|uri| uri.starts_with("/api/v1/pods"));
+        assert_eq!(pods.count(), 1);
+        assert_eq!((overview.concerns.len(), overview.healthy), (1, 2));
+        // The pod that ended holds no capacity.
+        assert_eq!(
+            (overview.cpu.requested, overview.cpu.allocatable),
+            (1.0, 4.0)
+        );
+        assert!(overview.failures.is_empty(), "{:?}", overview.failures);
+    }
+
+    #[tokio::test]
+    async fn a_list_that_fails_leaves_the_others() {
+        let (client, _) = fake::server(|uri| match uri.split('?').next().unwrap() {
+            "/apis/batch/v1/jobs" => Err(403),
+            "/api/v1/nodes" => Err(500),
+            _ => lists(uri),
+        });
+        let overview = overview(&client).await.unwrap();
+        assert_eq!(overview.concerns.len(), 1);
+        assert_eq!(
+            overview.failures,
+            [
+                "Not checked: nodes. refused",
+                "Not checked: you may not list jobs."
+            ]
+        );
+        let (client, _) = fake::server(|_| Err(500));
+        assert!(super::overview(&client).await.is_err());
+    }
 
     const MI: f64 = 1024.0 * 1024.0;
 
@@ -658,7 +1091,7 @@ mod tests {
             pod(
                 "apps",
                 "web-7d9f-x",
-                json!([{ "kind": "ReplicaSet", "name": "web-7d9f", "controller": true }]),
+                json!([{ "apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-7d9f", "controller": true }]),
                 json!([{ "name": "web", "resources": { "requests": { "cpu": "250m", "memory": "100Mi" }, "limits": { "memory": "200Mi" } } }]),
             ),
             pod(
@@ -767,8 +1200,8 @@ mod tests {
         assert_eq!(
             titles,
             [
-                ("Close to its memory limit", "web-7d9f-x"),
-                ("Node close to memory pressure", "n1")
+                ("web is close to its memory limit", "web"),
+                ("Node n1 is close to memory pressure", "n1")
             ]
         );
         assert_eq!(
@@ -793,7 +1226,7 @@ mod tests {
         let concern = &overview.concerns[0];
         assert_eq!(
             (concern.title.as_str(), concern.status, concern.from_metrics),
-            ("Node under memory pressure", Status::Failing, false)
+            ("Node n1 is under memory pressure", Status::Failing, false)
         );
     }
 
@@ -802,8 +1235,7 @@ mod tests {
         let meta = |owner: Value, hash: &str| -> Meta {
             serde_json::from_value(json!({ "name": "p", "labels": { "pod-template-hash": hash }, "ownerReferences": owner })).unwrap()
         };
-        let owner =
-            |kind: &str, name: &str| json!([{ "kind": kind, "name": name, "controller": true }]);
+        let owner = |kind: &str, name: &str| json!([{ "apiVersion": "apps/v1", "kind": kind, "name": name, "controller": true }]);
         assert_eq!(
             workload(&meta(owner("ReplicaSet", "web-5c6b"), "5c6b")),
             "deploy/web"
@@ -816,32 +1248,159 @@ mod tests {
         assert_eq!(workload(&meta(json!([]), "")), "pod/p");
     }
 
-    #[test]
-    fn a_crash_looping_pod_reads_its_reason_cause_and_next_step() {
-        let columns: Vec<Column> = serde_json::from_value(json!([
-            { "name": "Name", "type": "string" },
-            { "name": "Ready", "type": "string" },
-            { "name": "Status", "type": "string" },
-            { "name": "Restarts", "type": "string" },
-            { "name": "Age", "type": "string" },
-        ]))
+    /// A pod of the ReplicaSet of `workload`, as the list gives it with its health.
+    fn unhealthy(
+        workload: &str,
+        name: &str,
+        status: Status,
+        waiting: &str,
+        last: &str,
+    ) -> (PodItem, Health) {
+        let pod = serde_json::from_value(json!({
+            "metadata": { "namespace": "shop", "name": name, "labels": { "pod-template-hash": "7d9f" }, "ownerReferences": [
+                { "apiVersion": "apps/v1", "kind": "ReplicaSet", "name": format!("{workload}-7d9f"), "controller": true },
+            ] },
+            "spec": { "containers": [{ "name": "c", "resources": { "limits": { "memory": "256Mi" } } }] },
+            "status": { "containerStatuses": [{
+                "name": "c", "ready": status == Status::Ok, "restartCount": 3, "image": "registry.lan/c:1",
+                "state": { "waiting": { "reason": waiting, "message": "not found" } },
+                "lastState": { "terminated": { "reason": last, "exitCode": 137 } },
+            }] },
+        }))
         .unwrap();
-        let cells = [
-            json!("crash"),
-            json!("0/1"),
-            json!("CrashLoopBackOff"),
-            json!("4 (20s ago)"),
-            json!("3m"),
+        let problem = matches!(status, Status::Failing);
+        (
+            pod,
+            Health {
+                status,
+                problem,
+                ..Health::default()
+            },
+        )
+    }
+
+    fn down(kind: &str, name: &str, columns: &[&str], cells: Value) -> Concern {
+        let columns: Vec<Column> = serde_json::from_value(json!(
+            columns
+                .iter()
+                .map(|name| json!({ "name": name, "type": "string" }))
+                .collect::<Vec<_>>()
+        ))
+        .unwrap();
+        Concern {
+            status: Status::Failing,
+            kind: kind.into(),
+            namespace: "shop".into(),
+            name: name.into(),
+            ..describe(kind, name, &columns, cells.as_array().unwrap())
+        }
+    }
+
+    #[test]
+    fn two_pods_of_one_deployment_are_one_entry_with_the_cause() {
+        use Status::{Failing, Ok, Pending};
+        let pods = [
+            unhealthy("web", "web-1", Ok, "", ""),
+            unhealthy("web", "web-2", Failing, "ImagePullBackOff", ""),
+            unhealthy(
+                "worker",
+                "worker-1",
+                Failing,
+                "CrashLoopBackOff",
+                "OOMKilled",
+            ),
+            unhealthy(
+                "worker",
+                "worker-2",
+                Failing,
+                "CrashLoopBackOff",
+                "OOMKilled",
+            ),
+            // Not a problem yet, on its own.
+            unhealthy("fresh", "fresh-1", Pending, "ContainerCreating", ""),
         ];
-        let reason = reason(&columns, &cells);
-        assert_eq!(reason, "CrashLoopBackOff");
+        let deployment = down("Deployment", "worker", &["Ready"], json!(["0/2"]));
+        assert_eq!(deployment.title, "worker has no ready pod");
+        let concerns = by_workload(&pods, vec![deployment]);
+        assert_eq!(concerns.len(), 2, "{concerns:?}");
+        let [web, worker] = &concerns[..] else {
+            panic!()
+        };
         assert_eq!(
-            cause(&columns, &cells),
-            "Ready 0/1, Restarts 4 (20s ago), Age 3m"
+            (web.title.as_str(), web.cause.as_str(), web.scope.as_str()),
+            (
+                "web cannot find its image",
+                "The registry has no image registry.lan/c:1.",
+                "1 of 2 pods, 3 restarts"
+            )
         );
         assert_eq!(
-            next_step("Pod", &reason),
-            "Open it and read the logs of the last run, then its events."
+            (web.group.as_str(), web.kind.as_str(), web.status),
+            ("apps", "Deployment", Failing)
+        );
+        assert_eq!(
+            (
+                worker.title.as_str(),
+                worker.cause.as_str(),
+                worker.scope.as_str()
+            ),
+            (
+                "worker is out of memory",
+                "Container c reached its 256Mi memory limit (OOMKilled).",
+                "2 of 2 pods, 6 restarts"
+            )
+        );
+        assert_eq!(
+            (worker.pod.as_deref(), worker.reason),
+            (Some("worker-1"), Some(Reason::Memory))
+        );
+    }
+
+    #[test]
+    fn a_workload_whose_pods_disagree_says_so_and_one_without_pods_says_what_it_can() {
+        let pods = [
+            unhealthy("web", "web-1", Status::Failing, "ImagePullBackOff", ""),
+            unhealthy(
+                "web",
+                "web-2",
+                Status::Failing,
+                "CrashLoopBackOff",
+                "OOMKilled",
+            ),
+        ];
+        let empty = down("Deployment", "empty", &["Ready"], json!(["1/3"]));
+        let concerns = by_workload(&pods, vec![empty]);
+        assert!(
+            concerns[0]
+                .cause
+                .ends_with("Another pod cannot find its image."),
+            "{concerns:?}"
+        );
+        assert_eq!(
+            (concerns[1].title.as_str(), concerns[1].cause.as_str()),
+            ("empty is short of pods", "Ready: 1/3.")
+        );
+    }
+
+    #[test]
+    fn describes_the_other_kinds_from_their_row() {
+        let title =
+            |kind: &str, columns: &[&str], cells: Value| down(kind, "x", columns, cells).title;
+        assert_eq!(
+            title("PersistentVolumeClaim", &["Status"], json!(["Pending"])),
+            "Volume claim x waits for a volume"
+        );
+        assert_eq!(
+            title("Application", &["Health Status"], json!(["Degraded"])),
+            "Argo CD app x is degraded"
+        );
+        assert_eq!(
+            title("Certificate", &[EXPIRES], json!(["2026-01-01T00:00:00Z"])),
+            "Certificate x has expired"
+        );
+        assert_eq!(
+            title("Certificate", &["Ready"], json!(["False"])),
+            "Certificate x is not ready"
         );
     }
 }
