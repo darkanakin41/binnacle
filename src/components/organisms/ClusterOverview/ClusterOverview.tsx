@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import { formatCpu, formatMemory } from "../../../metrics";
-import { concernActions, type Capacity, type ConcernAction, type ConcernView, type Heavy, type Overview } from "../../../overview";
-import { STATUS } from "../../../theme/status";
+import type { Capacity, ConcernAction, ConcernView, Heavy, Overview } from "../../../overview";
 import { Button } from "../../atoms/Button/Button";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { CapacityBar } from "../../molecules/CapacityBar/CapacityBar";
+import { ConcernRow, concernKey } from "./ConcernRow";
 import "./ClusterOverview.css";
 
 type Props = {
@@ -19,6 +19,8 @@ type Props = {
   alerts?: ReactNode;
   refreshing?: boolean;
   onRefresh: () => void;
+  /** Shows the problems of every connected cluster; absent with only one. */
+  onAllClusters?: () => void;
   /** Opens the object of a concern, or its pod, at a tab of its detail. */
   onOpen: (resource: ConcernAction["resource"], view: ConcernView) => void;
 };
@@ -26,7 +28,7 @@ type Props = {
 const CHECKED = "pods, workloads, nodes, PVCs, jobs, HPAs, certificates and Argo CD apps";
 
 /** The overview of a cluster, health first: what needs attention and why, then the use against capacity. */
-export function ClusterOverview({ cluster, strip, overview, notes = [], alerts, refreshing, onRefresh, onOpen }: Props) {
+export function ClusterOverview({ cluster, strip, overview, notes = [], alerts, refreshing, onRefresh, onAllClusters, onOpen }: Props) {
   const { concerns, healthy, failures } = overview;
   const warnings = concerns.filter(({ fromMetrics }) => fromMetrics).length;
   const unhealthy = concerns.length - warnings;
@@ -38,6 +40,11 @@ export function ClusterOverview({ cluster, strip, overview, notes = [], alerts, 
           Overview <span className="faint">{cluster}</span>
         </h1>
         <span className="faint">Checks {CHECKED}</span>
+        {onAllClusters && (
+          <Button size="sm" onClick={onAllClusters}>
+            Problems of all clusters
+          </Button>
+        )}
         <Button size="sm" loading={refreshing} onClick={onRefresh}>
           Refresh
         </Button>
@@ -55,25 +62,7 @@ export function ClusterOverview({ cluster, strip, overview, notes = [], alerts, 
           </div>
           <ul aria-label="Needs attention">
             {concerns.map((concern) => (
-              <li key={`${concern.title} ${concern.group} ${concern.kind} ${concern.namespace} ${concern.name}`} className="ov-row">
-                <StatusIcon status={concern.status} label={STATUS[concern.status].label} />
-                <div className="ov-what">
-                  <span>
-                    <b>{concern.title}</b> <span className="ov-obj">{concern.namespace}</span>
-                    {concern.fromMetrics && <span className="ov-tag">from metrics</span>}
-                  </span>
-                  {concern.cause && <span className="ov-cause">{concern.cause}</span>}
-                  {concern.next && <span className="ov-next">{concern.next}</span>}
-                  {concern.scope && <span className="ov-scope">{concern.scope}</span>}
-                </div>
-                <div className="ov-acts">
-                  {concernActions(concern).map(({ label, view, resource }) => (
-                    <Button key={view} size="sm" aria-label={`${label}: ${resource.kind} ${resource.name}`} onClick={() => onOpen(resource, view)}>
-                      {label}
-                    </Button>
-                  ))}
-                </div>
-              </li>
+              <ConcernRow key={concernKey(concern)} concern={concern} onOpen={onOpen} />
             ))}
           </ul>
           <p className="ov-row ov-rest">

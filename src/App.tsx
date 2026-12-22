@@ -29,6 +29,8 @@ import { PodLogs, logsView, viewLogs, type LogTarget } from "./PodLogs";
 import { PodShell, shellView, viewShell, type ShellTarget } from "./PodShell";
 import { FORWARDS_VIEW, PortForwards, type SavedForwards } from "./PortForwards";
 import { Overview } from "./OverviewView";
+import { FleetProblems } from "./components/organisms/FleetProblems/FleetProblems";
+import { useFleet } from "./useFleet";
 import { HELM_VIEW, HelmView } from "./HelmView";
 import { HelmReleaseView, releaseView, viewRelease } from "./HelmReleaseView";
 import { HELM_REPOSITORIES_VIEW, HelmRepositoriesView } from "./HelmRepositoriesView";
@@ -45,6 +47,7 @@ export type ConnectError = { kind: "login" | "failed" | "conflict"; message: str
 export type Connection = { connecting?: boolean; version?: string; error?: ConnectError };
 
 const NO_VIEWS = {};
+const FLEET_VIEW = "fleet";
 
 let saving = Promise.resolve();
 // One save at a time, so an older file never lands after a newer one.
@@ -72,6 +75,7 @@ export default function App() {
   const [appSettings, setAppSettings] = useState<AppSettings>();
   const [update, setUpdate] = useState<UpdateState>();
   const home = useHome(showCluster, clusterSettings ?? {});
+  const fleet = useFleet(clusterSettings);
   const [keys, setKeys] = useState(false);
   const [palette, setPalette] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState<string>();
@@ -160,6 +164,7 @@ export default function App() {
   const impersonate = (context: string, impersonation: Impersonation | null) =>
     invoke<Identity>("impersonate", { context, impersonation }).then((identity) => {
       setIdentities((all) => ({ ...all, [context]: identity }));
+      fleet.forget(context);
       setEpochs((all) => ({ ...all, [context]: (all[context] ?? 0) + 1 }));
     });
 
@@ -274,6 +279,7 @@ export default function App() {
     { id: "settings", label: "Open settings", keys: ["Ctrl", ","], run: () => openSettings() },
     { id: "keys", label: "Show all keys", keys: ["?"], run: () => setKeys(true) },
     { id: "forwards", label: "Show port forwards", run: () => openForwards() },
+    ...(contexts.length > 1 ? [{ id: "fleet", label: "Show problems of all clusters", run: () => openFleet() }] : []),
     { id: "updates", label: "Check for updates", run: () => checkUpdate(false) },
     { id: "changelog", label: "Show full changelog", run: () => openChangelog() },
     ...THEMES.map(({ id, label }) => ({ id: `theme:${id}`, label: `Choose theme: ${label}`, run: () => chooseTheme(id) })),
@@ -294,6 +300,10 @@ export default function App() {
   const openLogs = (target: LogTarget) => setShow({ view: logsView(target), title: `Logs: ${target.label}` });
   const openShell = (target: ShellTarget) => setShow({ view: shellView(target), title: `Shell: ${target.pod}` });
   const openForwards = () => setShow({ view: FORWARDS_VIEW, title: "Port forwards" });
+  const openFleet = () => {
+    contexts.forEach(fleet.read);
+    setShow({ view: FLEET_VIEW, title: "All clusters" });
+  };
   const openChangelog = () => setShow({ view: CHANGELOG_VIEW, title: "Changelog" });
   // One save for every changed context, as stopping them all can change several.
   const saveForwards = (changes: SavedForwards) => {
@@ -323,6 +333,7 @@ export default function App() {
         context={connected}
         settings={clusterSettings?.[connected]}
         onOpen={(resource, tab) => openResource(resource, true, tab)}
+        onAllClusters={contexts.length > 1 ? openFleet : undefined}
         onRefresh={() => {
           contexts.forEach(home.probe);
           setRecounts((recounts) => recounts + 1);
@@ -459,6 +470,20 @@ export default function App() {
                       />,
                     );
                   if (view === FORWARDS_VIEW) return <PortForwards title="Port forwards" settings={clusterSettings ?? {}} onSaved={saveForwards} onNew={newForward} />;
+                  if (view === FLEET_VIEW)
+                    return (
+                      <FleetProblems
+                        contexts={contexts}
+                        settings={clusterSettings}
+                        reads={fleet.reads}
+                        onRead={fleet.read}
+                        onOpen={(context, resource, tab) => {
+                          // Beside the list on its own cluster; on another one, in the workspace of that cluster.
+                          if (context !== connected) showCluster(context);
+                          openResource({ context, ...resource }, context === connected, tab);
+                        }}
+                      />
+                    );
                   if (view === CHANGELOG_VIEW) return <ReleaseNotes title="Changelog" releases={RELEASES} />;
                   const lastSeen = viewWhatsNew(view);
                   if (lastSeen !== undefined)
