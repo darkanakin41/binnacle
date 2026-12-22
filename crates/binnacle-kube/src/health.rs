@@ -2,7 +2,7 @@
 //! Unhealthy means the object's own status says it is broken; normal transitions do not count.
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::argo::SYNC;
 use crate::certmanager::{EXPIRES, RENEWS};
@@ -112,19 +112,8 @@ impl Dates {
 }
 
 /// Whether `evaluate` reads the changes of a `kind` object.
-pub(crate) fn reads_changes(kind: &str) -> bool {
+fn reads_changes(kind: &str) -> bool {
     matches!(kind, "Pod" | "Deployment" | "StatefulSet" | "DaemonSet")
-}
-
-/// Keeps of the managedFields of `metadata` only what `Dates` reads, as the fields they list are most of its bytes.
-pub(crate) fn keep_changes(metadata: &mut Value) {
-    for write in metadata["managedFields"]
-        .as_array_mut()
-        .into_iter()
-        .flatten()
-    {
-        *write = json!({ "time": write["time"], "subresource": write["subresource"] });
-    }
 }
 
 /// Whether the health of a row depends on when its object changed, which only its metadata tells.
@@ -839,19 +828,6 @@ mod tests {
         assert!(recent.due.is_some());
         let stuck = health(dates(9, 8));
         assert_eq!((stuck.problem, stuck.due), (true, None));
-    }
-
-    #[test]
-    fn keeps_what_the_dates_read_of_the_managed_fields() {
-        let mut metadata = json!({ "creationTimestamp": "2026-12-01T10:00:00Z", "managedFields": [
-            { "manager": "k3s", "time": "2026-12-02T10:00:00Z", "subresource": "status", "fieldsV1": { "f:status": {} } },
-            { "manager": "helm", "time": "2026-12-01T10:00:00Z", "fieldsV1": { "f:spec": {} } },
-        ] });
-        let dates = Dates::of(&metadata);
-        keep_changes(&mut metadata);
-        assert_eq!(Dates::of(&metadata), dates);
-        assert_eq!(dates.reported, "2026-12-02T10:00:00Z".parse().ok());
-        assert!(!metadata.to_string().contains("fieldsV1"));
     }
 
     #[test]

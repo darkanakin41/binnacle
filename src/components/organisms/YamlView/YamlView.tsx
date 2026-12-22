@@ -42,8 +42,20 @@ export function YamlView({ object, label, edit, onApplied, ...controlled }: Prop
   );
 }
 
+/** What replaces the part of `before` between the first and the last character that differ from `after`. */
+export function changeBetween(before: string, after: string): { from: number; to: number; insert: string } | undefined {
+  if (before === after) return undefined;
+  const most = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < most && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < most - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
+}
+
 function Reader({ text, label, onEdit, denied }: { text: string; label: string; onEdit?: () => void; denied?: Denial | null }) {
   const parent = useRef<HTMLDivElement>(null);
+  const editor = useRef<EditorView>(undefined);
   const reasonId = useId();
   const [copied, setCopied] = useState<"Copied" | "Copy failed">();
 
@@ -60,8 +72,17 @@ function Reader({ text, label, onEdit, denied }: { text: string; label: string; 
         ],
       }),
     });
+    editor.current = view;
     return () => view.destroy();
-  }, [text, label]);
+  }, [label]);
+
+  // The object changes while it is read: only the part that differs is replaced, which keeps the scroll position, the
+  // folds and the selection around them.
+  useEffect(() => {
+    const { state } = editor.current!;
+    const change = changeBetween(state.doc.toString(), text);
+    if (change) editor.current!.dispatch({ changes: change });
+  }, [text]);
 
   useEffect(() => {
     if (!copied) return;

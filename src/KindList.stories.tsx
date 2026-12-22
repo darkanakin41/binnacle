@@ -24,6 +24,8 @@ const OUTAGE: Outage = { error: { kind: "failed", message: "No route to host" },
 let rows: Row[];
 let updates: Channel<Window | Notice> | undefined;
 let opened = 0;
+/** Why `open_table` rejects, while set. */
+let refusal: { kind: string; message: string } | undefined;
 let asked: { offset: number; limit: number };
 const windowOf = (): Window => {
   const fail = rows.filter((row) => row.health.problem).length;
@@ -66,12 +68,14 @@ const meta = {
     rows = [pod("web"), pod("api")];
     updates = undefined;
     opened = 0;
+    refusal = undefined;
     mockIPC((command, args) => {
       const sent = args as { updates: Channel<Window | Notice>; offset: number; limit: number };
       if (command === "sidebar_kinds") return [{ group: "", kind: "Pod", plural: "pods", namespace: "", locked: false }];
       if (command === "open_table") {
         updates = sent.updates;
         opened += 1;
+        if (refusal) throw refusal;
         return 1;
       }
       if (command === "table_window") {
@@ -122,19 +126,17 @@ export const HiddenTab: Story = {
   },
 };
 
-/** A list that fails keeps its rows with their age; Retry reads it again and gives the rows the focus. */
+/** A list that cannot open says why; Retry opens it again. */
 export const RetryAFailure: Story = {
   play: async ({ canvas, canvasElement }) => {
+    refusal = { kind: "failed", message: "the API server did not answer in 10 s" };
     const tab = [...canvasElement.querySelectorAll<HTMLElement>(".dv-tab")].find((tab) => tab.textContent === "Pod list")!;
     await userEvent.click(tab);
-    await canvas.findByRole("row", { name: /web/ });
-    updates!.onmessage({ error: { kind: "failed", message: "the API server did not answer in 10 s" } });
     await expect(await canvas.findByText("Cannot list Pods")).toBeVisible();
-    await expect(canvas.getByText(/^Showing the list from \d\d:\d\d:\d\d, less than a minute old\.$/)).toBeVisible();
-    await expect(canvas.getByRole("row", { name: /web/ })).toBeVisible();
+    refusal = undefined;
     await userEvent.click(canvas.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(opened).toBe(2));
+    await expect(await canvas.findByRole("row", { name: /web/ })).toBeVisible();
     await expect(canvas.queryByText("Cannot list Pods")).toBeNull();
-    await expect(canvas.getByRole("row", { name: /web/ })).toHaveFocus();
+    await expect(opened).toBe(2);
   },
 };

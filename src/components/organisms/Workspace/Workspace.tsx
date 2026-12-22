@@ -66,7 +66,13 @@ function ViewPanel({ api, params }: IDockviewPanelProps<ViewParams>) {
   const { views, render, focus, setDeleted } = useContext(ViewsContext);
   const root = useRef<HTMLDivElement>(null);
   const [fullWidth, setFullWidth] = useState(false);
-  const pane = useMemo(() => ({ setFullWidth, setDeleted: (deleted: boolean) => setDeleted(api.id, deleted) }), [api, setDeleted]);
+  const [visible, setVisible] = useState(api.isVisible);
+  useEffect(() => {
+    setVisible(api.isVisible);
+    const visibility = api.onDidVisibilityChange(({ isVisible }) => setVisible(isVisible));
+    return () => visibility.dispose();
+  }, [api]);
+  const pane = useMemo(() => ({ setFullWidth, setDeleted: (deleted: boolean) => setDeleted(api.id, deleted), visible }), [api, setDeleted, visible]);
 
   useEffect(() => {
     if (!fullWidth) return;

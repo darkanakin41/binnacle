@@ -195,14 +195,13 @@ async fn chain_then_renew(client: Client, kubeconfig: Kubeconfig, context: Strin
             other => panic!("expected a page, got {other:?}"),
         }
     };
-    let columns: Vec<_> = page["columnDefinitions"]
-        .as_array()
-        .unwrap()
+    let columns: Vec<_> = page
+        .columns
         .iter()
-        .map(|column| column["name"].as_str().unwrap())
+        .map(|column| column.name.as_str())
         .collect();
     let at = |name: &str| columns.iter().position(|column| *column == name).unwrap();
-    let cells = &page["rows"][0]["cells"];
+    let cells = &page.rows[0].cells;
     assert_eq!(cells[at(EXPIRES)], issued["notAfter"]);
     assert_eq!(cells[at(RENEWS)], issued["renewalTime"]);
 

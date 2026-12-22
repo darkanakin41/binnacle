@@ -264,7 +264,7 @@ async fn list(client: Client, kubeconfig: Kubeconfig, context: String) {
         }
     };
     let mut store = TableStore::new("Application", Vec::new());
-    store.apply_update(Update::Page(page)).unwrap();
+    store.apply_update(Update::Page(page));
     // The lists' default sort.
     let status = Sort {
         column: "Status".into(),

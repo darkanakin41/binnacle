@@ -15,6 +15,7 @@ use tauri_plugin_dialog::DialogExt;
 
 mod access;
 mod argocd;
+mod follow;
 pub mod forward;
 mod helm;
 pub mod logs;
@@ -1120,6 +1121,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(secrets::Clipboard::default())
         .manage(table::TableViews::default())
+        .manage(follow::FollowedObjects::default())
         .manage(logs::LogViews::default())
         .manage(access::Reviews::default())
         .manage(shell::ShellViews::default())
@@ -1178,6 +1180,8 @@ pub fn run() {
             access::permission_summary,
             search_resources,
             resource_detail,
+            follow::watch_resource,
+            follow::unwatch_resource,
             resource_relations,
             resource_metrics,
             kubelet_eviction,

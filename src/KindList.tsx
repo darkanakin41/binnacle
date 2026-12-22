@@ -182,7 +182,6 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     openTable(context, group, kind, picked, (update) => {
       if ("outage" in update) return setOutage(update.outage);
       if ("live" in update) return setOutage(undefined);
-      if ("error" in update) return fail(update.error.message);
       // Of a hidden list only the badge shows. The window asked once it is shown again brings the rest.
       if (live.current.hidden && !update.columns) {
         if (update.counts) onBadge(context, id, { problems: badgeOf(update.counts), namespace: live.current.picked });

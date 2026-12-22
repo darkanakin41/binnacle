@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use binnacle_kube::list_metrics;
 use binnacle_kube::provenance::Rule;
-use binnacle_kube::store::{Change, Filter, Grouping, Sent, Sort, TableStore, Window};
+use binnacle_kube::store::{Filter, Grouping, Sent, Sort, TableStore, Window};
 use binnacle_kube::{ConnectError, Update, WatchManager};
 use serde::Serialize;
 use tauri::async_runtime::JoinHandle;
@@ -20,7 +20,7 @@ struct View {
     store: TableStore,
     sent: Sent,
     flushed_rev: u64,
-    /// Serialized `Window`s, written straight from the borrowed rows, or `{"error": ConnectError}`.
+    /// Serialized `Window`s, written straight from the borrowed rows, or `{"outage": Outage}` and `{"live": true}`.
     updates: Channel<InvokeResponseBody>,
     /// Feed the store from the watch, and the metrics for pods and nodes; closing the view stops them, which leaves
     /// the watch.
@@ -51,7 +51,7 @@ impl TableViews {
             .is_some()
     }
 
-    /// Applies an update of the view's watch, and sends an outage, its end or an error to the webview. Returns false
+    /// Applies an update of the view's watch, and sends an outage or its end to the webview. Returns false
     /// once the view is closed.
     fn apply(&self, view: u32, update: Update) -> bool {
         let notice = match &update {
@@ -59,20 +59,11 @@ impl TableViews {
             Update::Live => Some(serde_json::json!({ "live": true })),
             _ => None,
         };
-        // The main thread takes the lock of the views for each window, so a large page is parsed before it.
-        let change = Change::parse(update);
         let mut views = self.views.lock().unwrap();
         let Some(view) = views.get_mut(&view) else {
             return false;
         };
-        match change {
-            Ok(change) => view.store.apply_change(change),
-            Err(error) => {
-                let _ = view
-                    .updates
-                    .send(serde_json::json!({ "error": error }).to_string().into());
-            }
-        }
+        view.store.apply_update(update);
         if let Some(notice) = notice {
             let _ = view.updates.send(notice.to_string().into());
         }

@@ -154,6 +154,14 @@ watches() {
   docker compose run --rm -T bench cargo run --quiet --release --locked -p binnacle-kube --example watch_bench >"$OUT/watches.json"
 }
 
+# Two views of one pod list through the watch manager, fed by a local process that plays the API server.
+views() {
+  mkdir -p "$OUT"
+  for pods in 5000 50000; do
+    docker compose run --rm -T bench cargo run --quiet --release --locked -p binnacle-kube --example views_bench -- "$pods" >"$OUT/views-$pods.json"
+  done
+}
+
 app() {
   mkdir -p "$OUT"
   docker compose run --rm -T bench sh -c 'corepack pnpm install --frozen-lockfile && corepack pnpm build && cargo build --quiet --release --locked -p binnacle --features tauri/custom-protocol' >&2
@@ -166,11 +174,11 @@ report() {
   docker compose run --rm -T dev node -e '
     const read = (name) => JSON.parse(require("fs").readFileSync(`target/bench/${name}.json`, "utf8"));
     const core = { rollout: read("rollout"), "pods-5000": read("pods-5000"), "objects-50k": read("objects-50k"), "pods-grouped": read("pods-grouped") };
-    console.log(JSON.stringify({ app: read("app"), core, watches: read("watches") }, null, 2));
+    console.log(JSON.stringify({ app: read("app"), core, views: { "pods-5000": read("views-5000"), "pods-50k": read("views-50000") }, watches: read("watches") }, null, 2));
   ' >"$OUT/results.json"
   cat "$OUT/results.json"
 }
 
-for step in "${@:-cluster kwok scenarios core watches app report}"; do
+for step in "${@:-cluster kwok scenarios core watches views app report}"; do
   for s in $step; do "$s"; done
 done

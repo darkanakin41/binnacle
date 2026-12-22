@@ -56,6 +56,7 @@ const ANSWERS: Record<string, (args: any) => unknown> = {
   load_favourites: () => [],
   load_cluster_settings: () => ({ homelab: { pinned: ["/Pod", "/Secret"] } }),
   list_clusters: () => [{ context: "homelab", server: "https://10.0.0.1:6443", source: null, snapshot: null }],
+  refused_kubeconfigs: () => [],
   connect_cluster: () => SNAPSHOT,
   cluster_status: () => ({ watches: 1, objects: 3, down: 0, latencyMs: 9 }),
   cluster_identity: () => ({ user: "admin", groups: [], impersonated: false }),
