@@ -8,7 +8,8 @@ import { actionCheck, deletedWith, externalSecretOf, objectActions, rollsOut, ty
 import { Button } from "./components/atoms/Button/Button";
 import { TAGS } from "./components/atoms/EnvTag/EnvTag";
 import { Input } from "./components/atoms/Input/Input";
-import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
+import { ActionButton } from "./components/molecules/ActionButton/ActionButton";
+import { DeniedActions } from "./components/molecules/DeniedActions/DeniedActions";
 import { ActionResult } from "./components/molecules/ActionResult/ActionResult";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
 import { PortSelect, type NamedPort } from "./components/molecules/PortSelect/PortSelect";
@@ -182,7 +183,6 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
                 : patchDenied;
   const isPod = group === "" && kind === "Pod";
   const logsDenied = useDenial(isPod || logs ? "get" : undefined, { context, group: "", kind: "Pod", namespace, name: isPod ? name : "" }, "log");
-  const logsReasonId = useId();
   const reasonId = useId();
   const guard = useMemo(() => detail && editGuard(detail.object, detail.provenance, detail.argoApplication), [detail]);
   const check = running && actionCheck(running.action, kind, running.replicas, environment, settings?.safety, !!guard);
@@ -197,16 +197,13 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
 
   const readOnly = settings?.safety?.readOnly;
   const editDenied = useDenial(readOnly ? undefined : "update", resource);
-  const editReasonId = useId();
   // A shell can change anything, so read-only mode has none; Rust refuses it too.
   const pod = !readOnly && isPod;
   const shellDenied = useDenial(pod ? "create" : undefined, resource, "exec");
   const shell = pod && object && shellDenied !== undefined && { context, namespace, pod: name, containers: containersOf(object) };
-  const shellReasonId = useId();
   // A forward changes nothing on the cluster, so read-only mode keeps it. A Service forward goes through its pods.
   const forwardKind = group === "" && (kind === "Pod" || kind === "Service") ? kind : undefined;
   const forwardDenied = useDenial(forwardKind && "create", { context, group: "", kind: "Pod", namespace, name: forwardKind === "Pod" ? name : "" }, "portforward");
-  const forwardReasonId = useId();
   const forwardPorts = useMemo(() => namedPorts(object), [object]);
   // An HPA's range has no field-level edit, so it opens the YAML edit; its target scales from its own detail.
   const scaleTarget =
@@ -231,7 +228,6 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const certificateSecret =
     group === "cert-manager.io" && kind === "Certificate" ? (object?.spec as { secretName?: string } | undefined)?.secretName : isSecret && detail?.certificate ? name : undefined;
   const certificateDenied = useDenial(certificateSecret ? "get" : undefined, { context, group: "", kind: "Secret", namespace, name: certificateSecret ?? "" });
-  const certificateReasonId = useId();
   const copyCertificate = () =>
     invoke<void>("copy_secret", { context, namespace, name: certificateSecret, key: "tls.crt", clearAfterMs: secretTimeouts().clipboardMs }).then(
       () => setResult({ title: "Certificate copied", at: new Date() }),
@@ -425,76 +421,76 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         }
         secret={secret}
         onProvenanceRule={() => onSettings("provenance")}
-        actions={(views) =>
-          (logs || views.logs || shell || views.editYaml || scaleTarget || certificateSecret || forwardKind || actions.length > 0) && (
-            <>
-              {(logs || views.logs) && logsDenied !== undefined && (
-                // A workload's logs open in a tab beside the detail; a pod's in the Logs tab of the detail.
-                <Button size="sm" aria-keyshortcuts="l" onClick={logs ? () => onLogs(logs) : views.logs} disabled={!!logsDenied} aria-describedby={logsDenied ? logsReasonId : undefined}>
-                  Logs
-                </Button>
-              )}
-              {(logs || views.logs) && logsDenied && <AccessDenied denial={logsDenied} reasonId={logsReasonId} />}
-              {shell && (
-                <Button size="sm" aria-keyshortcuts="s" onClick={() => onShell(shell)} disabled={!!shellDenied} aria-describedby={shellDenied ? shellReasonId : undefined}>
-                  Shell
-                </Button>
-              )}
-              {shell && shellDenied && <AccessDenied denial={shellDenied} reasonId={shellReasonId} />}
-              {views.editYaml && editDenied !== undefined && (
-                <Button size="sm" aria-keyshortcuts="e" onClick={views.editYaml} disabled={!!editDenied} aria-describedby={editDenied ? editReasonId : undefined}>
-                  Edit YAML
-                </Button>
-              )}
-              {views.editYaml && editDenied && <AccessDenied denial={editDenied} reasonId={editReasonId} />}
-              {scaleTarget && views.editYaml && editDenied !== undefined && (
-                <Button size="sm" onClick={views.editYaml} disabled={!!editDenied} aria-describedby={editDenied ? editReasonId : undefined}>
-                  Change replica range
-                </Button>
-              )}
-              {scaleTarget && (
-                <Button size="sm" variant="ghost" onClick={() => onOpen({ context, group: apiGroup(scaleTarget.apiVersion), kind: scaleTarget.kind, namespace, name: scaleTarget.name })}>
-                  Scale target
-                </Button>
-              )}
-              {forwardKind && object && forwardDenied !== undefined && (
-                <Button size="sm" aria-keyshortcuts="f" onClick={openForward} disabled={!!forwardDenied} aria-describedby={forwardDenied ? forwardReasonId : undefined}>
-                  Port forward
-                </Button>
-              )}
-              {forwardKind && forwardDenied && <AccessDenied denial={forwardDenied} reasonId={forwardReasonId} />}
-              {certificateSecret && certificateDenied !== undefined && (
-                <Button size="sm" onClick={copyCertificate} disabled={!!certificateDenied} aria-describedby={certificateDenied ? certificateReasonId : undefined}>
-                  Copy certificate
-                </Button>
-              )}
-              {certificateSecret && certificateDenied && <AccessDenied denial={certificateDenied} reasonId={certificateReasonId} />}
-              {actions.map((action) => {
-                const denied = denialOf(action);
-                return (
-                  denied !== undefined && (
-                    <Button
+        actions={(views) => {
+          const gated: { label: string; denied: Denial | null | undefined; reasonId: string }[] = [];
+          const gate = (label: string, denied: Denial | null | undefined) => {
+            const action = { label, denied, reasonId: `${reasonId}-${gated.length}` };
+            gated.push(action);
+            return { denied, reasonId: action.reasonId };
+          };
+          return (
+            (logs || views.logs || shell || views.editYaml || scaleTarget || certificateSecret || forwardKind || actions.length > 0) && (
+              <>
+                {(logs || views.logs) && (
+                  // A workload's logs open in a tab beside the detail; a pod's in the Logs tab of the detail.
+                  <ActionButton aria-keyshortcuts="l" onClick={logs ? () => onLogs(logs) : views.logs} {...gate("Logs", logsDenied)}>
+                    Logs
+                  </ActionButton>
+                )}
+                {shell && (
+                  <ActionButton aria-keyshortcuts="s" onClick={() => onShell(shell)} {...gate("Shell", shellDenied)}>
+                    Shell
+                  </ActionButton>
+                )}
+                {views.editYaml && (
+                  <ActionButton aria-keyshortcuts="e" onClick={views.editYaml} {...gate("Edit YAML", editDenied)}>
+                    Edit YAML
+                  </ActionButton>
+                )}
+                {scaleTarget && views.editYaml && (
+                  <ActionButton onClick={views.editYaml} {...gate("Change replica range", editDenied)}>
+                    Change replica range
+                  </ActionButton>
+                )}
+                {scaleTarget && (
+                  <Button size="sm" variant="ghost" onClick={() => onOpen({ context, group: apiGroup(scaleTarget.apiVersion), kind: scaleTarget.kind, namespace, name: scaleTarget.name })}>
+                    Scale target
+                  </Button>
+                )}
+                {forwardKind && object && (
+                  <ActionButton aria-keyshortcuts="f" onClick={openForward} {...gate("Port forward", forwardDenied)}>
+                    Port forward
+                  </ActionButton>
+                )}
+                {certificateSecret && (
+                  <ActionButton onClick={copyCertificate} {...gate("Copy certificate", certificateDenied)}>
+                    Copy certificate
+                  </ActionButton>
+                )}
+                {actions.map((action) => {
+                  const button = LABELS[action].button ?? LABELS[action].verb;
+                  return (
+                    <ActionButton
                       key={action}
-                      size="sm"
                       variant={action === "delete" || action === "drain" ? "danger" : undefined}
                       aria-keyshortcuts={action === "delete" ? "Control+D" : undefined}
                       title={action === "delete" ? `Delete ${what} (Ctrl D)` : undefined}
                       onClick={() => ask(action)}
-                      disabled={!!denied}
-                      aria-describedby={denied ? `${reasonId}-${action}` : undefined}
+                      {...gate(button, denialOf(action))}
                     >
-                      {LABELS[action].button ?? LABELS[action].verb}
-                    </Button>
-                  )
-                );
-              })}
-              {actions.map((action) => {
-                const denied = denialOf(action);
-                return denied && <AccessDenied key={action} denial={denied} reasonId={`${reasonId}-${action}`} />;
-              })}
-            </>
-          )
-        }
+                      {button}
+                    </ActionButton>
+                  );
+                })}
+                <DeniedActions
+                  denied={gated.flatMap(({ label, denied, reasonId }) => (denied ? [{ label, denial: denied, reasonId }] : []))}
+                  of={gated.length + Number(!!scaleTarget)}
+                  namespace={namespace}
+                />
+              </>
+            )
+          );
+        }}
       />
       {forwarding && forwardKind && (
         <ConfirmDialog

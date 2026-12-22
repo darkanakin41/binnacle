@@ -6,7 +6,8 @@ import type { ConnectError } from "./App";
 import type { Resource } from "./Palette";
 import { Button } from "./components/atoms/Button/Button";
 import { Input } from "./components/atoms/Input/Input";
-import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
+import { ActionButton } from "./components/molecules/ActionButton/ActionButton";
+import { DeniedActions } from "./components/molecules/DeniedActions/DeniedActions";
 import { YamlEdit, type Edit, type Named } from "./components/organisms/YamlView/YamlEdit";
 
 /** The kinds a name alone makes; the others start from YAML. */
@@ -77,18 +78,18 @@ export function NewResource({ context, group, kind, namespace, readOnly, onYaml,
           </Button>
         </form>
       ) : (
-        <Button size="sm" onClick={start} disabled={!!denied} aria-describedby={denied ? reasonId : undefined}>
+        <ActionButton onClick={start} denied={denied} reasonId={reasonId}>
           <span>
             Create<span className="rlist-create-kind"> {kind}</span>
           </span>
-        </Button>
+        </ActionButton>
       )}
       {error && (
         <span className="rlist-error" role="alert">
           {error}
         </span>
       )}
-      {denied && <AccessDenied denial={denied} reasonId={reasonId} />}
+      {denied && <DeniedActions denied={[{ label: `Create ${kind}`, denial: denied, reasonId }]} namespace={namespace} />}
     </>
   );
 }

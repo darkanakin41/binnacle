@@ -90,7 +90,8 @@ export const Denied: Story = {
   },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("button", { name: "Upgrade" })).toBeDisabled();
-    await expect(canvas.getByText(/may not create secrets/)).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Upgrade" })).toHaveAccessibleDescription(/may not create secrets/);
+    await expect(canvas.getByText("Your role in monitoring denies Upgrade.")).toBeVisible();
   },
 };
 

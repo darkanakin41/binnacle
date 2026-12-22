@@ -3,7 +3,7 @@ import type { Denial } from "../../../access";
 import type { Status } from "../../../theme/status";
 import { Button } from "../../atoms/Button/Button";
 import { Pill } from "../../atoms/Pill/Pill";
-import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
+import { DeniedActions } from "../../molecules/DeniedActions/DeniedActions";
 import { Tabs } from "../../molecules/Tabs/Tabs";
 import "./HelmReleases.css";
 
@@ -115,7 +115,7 @@ export function HelmReleases(props: Props) {
               </Button>
             )}
           </header>
-          {denied && <AccessDenied denial={denied} reasonId={reasonId} />}
+          {denied && <DeniedActions denied={[{ label: "Upgrade", denial: denied, reasonId }]} namespace={selected.namespace} />}
           {detailError && <p role="alert">{detailError}</p>}
           <Tabs
             label="Release"

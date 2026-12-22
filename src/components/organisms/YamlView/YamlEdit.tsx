@@ -8,7 +8,7 @@ import { parse } from "yaml";
 import { Button } from "../../atoms/Button/Button";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { Segmented } from "../../molecules/Segmented/Segmented";
-import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
+import { DeniedActions } from "../../molecules/DeniedActions/DeniedActions";
 import { ConfirmDialog } from "../../molecules/ConfirmDialog/ConfirmDialog";
 import type { Denial } from "../../../access";
 import type { Status } from "../../../theme/status";
@@ -429,7 +429,7 @@ function ChangedValues({ keys, live, edited, access }: { keys: string[]; live: S
           {error}
         </span>
       )}
-      {access.denied && <AccessDenied denial={access.denied} reasonId={reasonId} />}
+      {access.denied && <DeniedActions denied={[{ label: "Reveal", denial: access.denied, reasonId }]} />}
     </div>
   );
 }

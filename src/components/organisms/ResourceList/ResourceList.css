@@ -16,6 +16,11 @@
   border-bottom: 1px solid var(--line);
 }
 
+/* Below the toolbar, whose other controls stay on its line. */
+.rlist-bar .denied-actions {
+  order: 1;
+}
+
 .rlist-new {
   display: flex;
   align-items: center;

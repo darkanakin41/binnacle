@@ -34,7 +34,8 @@ async function resetLayout() {
 async function description(element) {
   const id = await element.getAttribute("aria-describedby");
   assert.ok(id, "the disabled action names its reason");
-  return driver.findElement(By.id(id)).getText();
+  // The reason is in the closed details, which getText leaves out.
+  return driver.findElement(By.id(id)).getAttribute("textContent");
 }
 
 test("a kind the user may not list opens on why, with the kubectl check", async () => {

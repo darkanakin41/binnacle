@@ -664,7 +664,8 @@ export const SecretDenied: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("button", { name: "Reveal AUTHENTIK_POSTGRESQL__USER" })).toBeDisabled();
     await expect(canvas.getByRole("button", { name: "Copy AUTHENTIK_POSTGRESQL__USER" })).toBeDisabled();
-    await expect(canvas.getByText("Your user on homelab may not get secrets/authentik-db in apps.")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy AUTHENTIK_POSTGRESQL__USER" })).toHaveAccessibleDescription("Your user on homelab may not get secrets/authentik-db in apps.");
+    await expect(canvas.getByText("Your role denies Reveal and Copy.")).toBeVisible();
   },
 };
 
