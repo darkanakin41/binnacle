@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { Column, Counts, Entry, Group, Health, Row } from "../../../table";
+import { Workspace } from "../Workspace/Workspace";
 import { ResourceList } from "./ResourceList";
 
 // Sample data: the server's Table columns for pods, and rows as Rust sends them, problems first.
@@ -395,6 +396,35 @@ export const ManyRows: Story = {
     const scroller = canvasElement.querySelector<HTMLElement>("[data-region=list]")!;
     await expect(scroller.scrollHeight).toBeGreaterThan(5000 * 28);
     scroller.scrollTop = 2000 * 28;
+    await waitFor(() => expect(args.onRange).toHaveBeenLastCalledWith(1980, expect.any(Number)));
+  },
+};
+
+/** The list shares a pane with another tab, which takes it out of the page while it shows; it comes back where it was. */
+export const HiddenTab: Story = {
+  args: { rows: MANY, total: 5000, count: 5000, sort: { column: "Name" } },
+  render: (args) => (
+    <Workspace
+      cluster="homelab"
+      views={{ pods: { title: "Pod list", content: <ResourceList {...args} /> }, notes: { title: "Notes", content: <p>Notes</p> } }}
+      saved={{}}
+      onSave={() => {}}
+      show={{ view: "notes" }}
+    />
+  ),
+  play: async ({ canvas, canvasElement, args }) => {
+    const tab = (title: string) => [...canvasElement.querySelectorAll<HTMLElement>(".dv-tab")].find((tab) => tab.textContent === title)!;
+    await waitFor(() => expect(tab("Notes")).toBeVisible());
+    await userEvent.click(tab("Pod list"));
+    const scroller = (await waitFor(() => canvas.getByRole("grid"))).parentElement!;
+    scroller.scrollTop = 2000 * 28;
+    await waitFor(() => expect(args.onRange).toHaveBeenLastCalledWith(1980, expect.any(Number)));
+
+    await userEvent.click(tab("Notes"));
+    await waitFor(() => expect(scroller.isConnected).toBe(false));
+    await userEvent.click(tab("Pod list"));
+    await waitFor(() => expect(scroller).toBeVisible());
+    await waitFor(() => expect(scroller.scrollTop).toBe(2000 * 28));
     await waitFor(() => expect(args.onRange).toHaveBeenLastCalledWith(1980, expect.any(Number)));
   },
 };

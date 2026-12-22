@@ -110,6 +110,7 @@ export function ResourceList(props: Props) {
   useEffect(() => {
     const element = scroller.current!;
     let held = false;
+    let [left, top] = [0, 0];
     const report = () => {
       const first = Math.floor(element.scrollTop / ROW_HEIGHT);
       const start = Math.max(0, Math.floor(first / STEP) * STEP - OVERSCAN);
@@ -122,12 +123,21 @@ export function ResourceList(props: Props) {
         onHold(held);
       }
     };
+    const scrolled = () => {
+      [left, top] = [element.scrollLeft, element.scrollTop];
+      report();
+    };
     report();
-    element.addEventListener("scroll", report, { passive: true });
-    const resize = new ResizeObserver(report);
+    element.addEventListener("scroll", scrolled, { passive: true });
+    const resize = new ResizeObserver(() => {
+      // The workspace takes the content of a hidden tab out of the page, which resets its scroll position.
+      if (element.clientHeight === 0) return;
+      element.scrollTo(left, top);
+      report();
+    });
     resize.observe(element);
     return () => {
-      element.removeEventListener("scroll", report);
+      element.removeEventListener("scroll", scrolled);
       resize.disconnect();
     };
   }, []);
