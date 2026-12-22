@@ -23,6 +23,8 @@ pub const DEFAULT_STREAMS: usize = 5;
 pub const MAX_STREAMS: usize = 20;
 /// The lines kept per stream; older lines leave first.
 pub const LINES_PER_STREAM: usize = 5000;
+/// The bytes of text kept per stream, which long lines reach before `LINES_PER_STREAM`.
+const BYTES_PER_STREAM: usize = 4 * 1024 * 1024;
 /// Longer lines are cut, so one huge line cannot grow the buffer.
 const MAX_LINE: usize = 16 * 1024;
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
@@ -142,15 +144,28 @@ struct Line {
     /// The time the container runtime stamped, RFC 3339 with 9 fraction digits so times sort as text.
     time: String,
     text: String,
+}
+
+/// A line's place in the merged order, with what counting the lines needs, so that it reads no text.
+#[derive(Debug)]
+struct Entry {
+    seq: u64,
+    stream: usize,
     /// The columns the text takes in a monospace font, see `columns`.
     width: usize,
     level: Level,
+    /// The text contains the search of the index.
+    hit: bool,
 }
 
 #[derive(Debug, Default)]
 struct Stream {
     pod: String,
     lines: VecDeque<Line>,
+    /// The bytes of text in `lines`.
+    bytes: usize,
+    /// Lines left the full buffer.
+    dropped: bool,
     error: Option<String>,
     ended: bool,
     terminated: Option<Terminated>,
@@ -172,6 +187,12 @@ pub struct LogStore {
     cap: usize,
     seq: u64,
     rev: u64,
+    /// The lines of every stream sorted by time, as of the last `refresh`.
+    index: Vec<Entry>,
+    /// The `seq` of the last line received when the index was refreshed.
+    indexed: u64,
+    /// The search the hits of the index are for.
+    search: String,
 }
 
 /// A line that contains the search: the `nth` of them from 0, which starts at `row`.
@@ -202,6 +223,8 @@ pub struct StreamState<'a> {
     pub error: Option<&'a str>,
     /// The stream reached the end of the log: the container stopped, or the previous container's log was read.
     pub ended: bool,
+    /// The oldest lines received are gone: the stream reached its limit of lines or bytes.
+    pub dropped: bool,
     /// How the previous container ended, for a view of its log.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub terminated: Option<&'a Terminated>,
@@ -238,6 +261,9 @@ impl LogStore {
             cap,
             seq: 0,
             rev: 0,
+            index: Vec::new(),
+            indexed: 0,
+            search: String::new(),
         }
     }
 
@@ -254,18 +280,19 @@ impl LogStore {
             end -= 1;
         }
         let stream = &mut self.streams[stream];
-        if stream.lines.len() == self.cap {
-            stream.lines.pop_front();
-        }
         self.seq += 1;
         let text = &text[..end];
         stream.lines.push_back(Line {
             seq: self.seq,
             time: sortable_time(time),
             text: text.to_owned(),
-            width: columns(text),
-            level: level_of(text),
         });
+        stream.bytes += text.len();
+        while stream.lines.len() > self.cap || stream.bytes > BYTES_PER_STREAM {
+            let oldest = stream.lines.pop_front().expect("a line is over the limit");
+            stream.bytes -= oldest.text.len();
+            stream.dropped = true;
+        }
         (stream.error, stream.ended) = (None, false);
         self.rev += 1;
     }
@@ -284,24 +311,60 @@ impl LogStore {
             .map(|line| line.time.as_str())
     }
 
-    /// The lines at `query.level` or above, oldest first.
-    fn matching(&self, query: &LogQuery) -> Vec<(usize, &Line)> {
-        let mut lines: Vec<_> = self
-            .streams
+    /// Brings the index up to date: drops the lines that left their stream, and merges in the ones received since.
+    fn refresh(&mut self, search: &str) {
+        let Self { streams, index, .. } = self;
+        let hit = |text: &str| !search.is_empty() && contains(text, search);
+        let oldest: Vec<u64> = streams
             .iter()
-            .enumerate()
-            .flat_map(|(at, stream)| stream.lines.iter().map(move |line| (at, line)))
-            .filter(|(_, line)| line.level >= query.level)
+            .map(|stream| stream.lines.front().map_or(0, |line| line.seq))
             .collect();
-        lines.sort_unstable_by(|(_, a), (_, b)| (&a.time, a.seq).cmp(&(&b.time, b.seq)));
-        lines
+        index.retain(|entry| entry.seq >= oldest[entry.stream]);
+        if self.search != search {
+            for entry in index.iter_mut() {
+                entry.hit = hit(&line_of(streams, entry).text);
+            }
+            self.search = search.to_owned();
+        }
+        let merged = index.len();
+        for (at, stream) in streams.iter().enumerate() {
+            let new = stream
+                .lines
+                .partition_point(|line| line.seq <= self.indexed);
+            index.extend(stream.lines.range(new..).map(|line| Entry {
+                seq: line.seq,
+                stream: at,
+                width: columns(&line.text),
+                level: level_of(&line.text),
+                hit: hit(&line.text),
+            }));
+        }
+        self.indexed = self.seq;
+        let by_time = |a: &Entry, b: &Entry| {
+            (&line_of(streams, a).time, a.seq).cmp(&(&line_of(streams, b).time, b.seq))
+        };
+        index[merged..].sort_unstable_by(by_time);
+        if let Some(first) = index.get(merged) {
+            let from = index[..merged].partition_point(|entry| by_time(entry, first).is_lt());
+            // Two sorted runs, which the stable sort merges in linear time; the unstable one would sort them again.
+            index[from..].sort_by(by_time);
+        }
+    }
+
+    /// The lines of the index at `query.level` or above, oldest first.
+    fn matching(&self, query: &LogQuery) -> Vec<&Entry> {
+        self.index
+            .iter()
+            .filter(|entry| entry.level >= query.level)
+            .collect()
     }
 
     /// The window from the line that holds `row`, or the last `limit` lines when `row` is None.
-    pub fn window(&self, row: Option<usize>, limit: usize, query: &LogQuery) -> LogWindow<'_> {
+    pub fn window(&mut self, row: Option<usize>, limit: usize, query: &LogQuery) -> LogWindow<'_> {
+        self.refresh(&query.search);
         let lines = self.matching(query);
         let total = lines.len();
-        let rows_of = |(_, line): &(usize, &Line)| rows(line.width, query.cols);
+        let rows_of = |line: &&Entry| rows(line.width, query.cols);
         let offset = match row {
             None => total.saturating_sub(limit),
             Some(row) => {
@@ -320,25 +383,22 @@ impl LogStore {
             total,
             rows: lines.iter().map(rows_of).sum(),
             row: lines[..offset].iter().map(rows_of).sum(),
-            width: lines.iter().map(|(_, line)| line.width).max().unwrap_or(0),
-            matches: match query.search.as_str() {
-                "" => 0,
-                search => lines
-                    .iter()
-                    .filter(|(_, line)| contains(&line.text, search))
-                    .count(),
-            },
+            width: lines.iter().map(|line| line.width).max().unwrap_or(0),
+            matches: lines.iter().filter(|line| line.hit).count(),
             received: self.seq,
             offset,
             lines: shown
                 .iter()
-                .map(|line| LogLine {
-                    seq: line.1.seq,
-                    stream: line.0,
-                    time: &line.1.time,
-                    text: &line.1.text,
-                    level: line.1.level,
-                    rows: rows_of(line),
+                .map(|entry| {
+                    let line = line_of(&self.streams, entry);
+                    LogLine {
+                        seq: entry.seq,
+                        stream: entry.stream,
+                        time: &line.time,
+                        text: &line.text,
+                        level: entry.level,
+                        rows: rows_of(entry),
+                    }
                 })
                 .collect(),
             streams: self.states(),
@@ -347,18 +407,19 @@ impl LogStore {
 
     /// The `nth` line that contains `query.search` among the lines `query` picks, counted back from the last when
     /// negative and around past either end; None when no line does.
-    pub fn find(&self, query: &LogQuery, nth: i64) -> Option<LogMatch> {
+    pub fn find(&mut self, query: &LogQuery, nth: i64) -> Option<LogMatch> {
         if query.search.is_empty() {
             return None;
         }
+        self.refresh(&query.search);
         let mut row = 0;
         let starts: Vec<usize> = self
             .matching(query)
             .into_iter()
-            .filter_map(|(_, line)| {
+            .filter_map(|line| {
                 let start = row;
                 row += rows(line.width, query.cols);
-                contains(&line.text, &query.search).then_some(start)
+                line.hit.then_some(start)
             })
             .collect();
         let nth = nth.rem_euclid(i64::try_from(starts.len()).ok().filter(|&n| n > 0)?) as usize;
@@ -375,6 +436,7 @@ impl LogStore {
                 pod: &stream.pod,
                 error: stream.error.as_deref(),
                 ended: stream.ended,
+                dropped: stream.dropped,
                 terminated: stream.terminated.as_ref(),
             })
             .collect()
@@ -382,16 +444,29 @@ impl LogStore {
 
     /// The lines `query` picks as a file: one line each, prefixed with the time, and with the pod when the view
     /// follows several.
-    pub fn text(&self, query: &LogQuery) -> String {
+    pub fn text(&mut self, query: &LogQuery) -> String {
+        self.refresh(&query.search);
         let several = self.streams.len() > 1;
         self.matching(query)
             .into_iter()
-            .map(|(stream, line)| match several {
-                true => format!("{} {} {}\n", self.streams[stream].pod, line.time, line.text),
-                false => format!("{} {}\n", line.time, line.text),
+            .map(|entry| {
+                let line = line_of(&self.streams, entry);
+                match several {
+                    true => format!(
+                        "{} {} {}\n",
+                        self.streams[entry.stream].pod, line.time, line.text
+                    ),
+                    false => format!("{} {}\n", line.time, line.text),
+                }
             })
             .collect()
     }
+}
+
+/// The line of an entry. The lines of a stream are in the order of their `seq`.
+fn line_of<'a>(streams: &'a [Stream], entry: &Entry) -> &'a Line {
+    let lines = &streams[entry.stream].lines;
+    &lines[lines.partition_point(|line| line.seq < entry.seq)]
 }
 
 /// The level of a line from a klog header such as `E0102 15:04:05.000000`, else from a logfmt `level=` or JSON
@@ -692,6 +767,97 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_stream_within_its_bytes_and_tells_that_lines_were_dropped() {
+        let mut store = LogStore::new(&["a".into(), "b".into()], LINES_PER_STREAM);
+        let fit = BYTES_PER_STREAM / MAX_LINE;
+        let line = format!("2026-01-01T00:00:01Z {}", "x".repeat(MAX_LINE));
+        store.push(1, "2026-01-01T00:00:00Z b");
+        for _ in 0..fit {
+            store.push(0, &line);
+        }
+        let state = |store: &LogStore| store.states().iter().map(|s| s.dropped).collect::<Vec<_>>();
+        assert_eq!(store.window(None, 0, &query("")).total, fit + 1);
+        assert_eq!(state(&store), [false, false]);
+
+        store.push(0, &line);
+        assert_eq!(state(&store), [true, false]);
+        let window = store.window(Some(0), 2, &query(""));
+        assert_eq!(window.total, fit + 1);
+        let seqs: Vec<_> = window.lines.iter().map(|line| line.seq).collect();
+        assert_eq!(seqs, [1, 3]);
+        // Short lines take the room of one long line, not one for one.
+        store.push(0, "2026-01-01T00:00:02Z y");
+        store.push(0, "2026-01-01T00:00:02Z y");
+        assert_eq!(store.window(None, 0, &query("")).total, fit + 2);
+    }
+
+    #[test]
+    fn merges_new_lines_as_a_full_sort_and_search_would() {
+        // A linear congruential generator, so a failure repeats.
+        let mut state = 1u64;
+        let mut random = |below: u64| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (state >> 33) % below
+        };
+        let pods: Vec<String> = (0..4).map(|i| format!("p{i}")).collect();
+        for _ in 0..12 {
+            let mut store = LogStore::new(&pods, 1 + random(40) as usize);
+            for step in 0..60 {
+                // Up to more lines than a stream keeps, out of time order between and within the streams.
+                for _ in 0..random(90) {
+                    let second = (step + random(12)).min(59);
+                    let level = ["info", "warn", "error"][random(3) as usize];
+                    let pad = "é\t".repeat(random(30) as usize);
+                    let raw = format!(
+                        "2026-01-01T00:00:{second:02}.{}Z level={level} id={} {pad}",
+                        random(3),
+                        random(20)
+                    );
+                    // The first stream logs the most, and the last one seldom.
+                    store.push(random(4).min(random(4)) as usize, &raw);
+                }
+                let query = LogQuery {
+                    level: [Level::Other, Level::Warn, Level::Error][random(3) as usize],
+                    search: ["", "ID=1", "warn", "absent"][random(4) as usize].into(),
+                    cols: [0, 10, 40][random(3) as usize],
+                };
+                let mut lines: Vec<(String, u64, usize, String)> = Vec::new();
+                for (at, stream) in store.streams.iter().enumerate() {
+                    for line in &stream.lines {
+                        if level_of(&line.text) >= query.level {
+                            lines.push((line.time.clone(), line.seq, at, line.text.clone()));
+                        }
+                    }
+                }
+                lines.sort();
+                let hit = |text: &str| !query.search.is_empty() && contains(text, &query.search);
+                let mut starts = Vec::new();
+                let mut end = 0;
+                for (.., text) in &lines {
+                    if hit(text) {
+                        starts.push(end);
+                    }
+                    end += rows(columns(text), query.cols);
+                }
+
+                let window = store.window(Some(0), 10_000, &query);
+                let shown: Vec<_> = window
+                    .lines
+                    .iter()
+                    .map(|line| (line.time.into(), line.seq, line.stream, line.text.into()))
+                    .collect();
+                assert_eq!(shown, lines);
+                assert_eq!((window.total, window.rows), (lines.len(), end));
+                assert_eq!(window.matches, starts.len());
+                let width = lines.iter().map(|(.., text)| columns(text)).max();
+                assert_eq!(window.width, width.unwrap_or(0));
+                let last = store.find(&query, -1).map(|found| found.row);
+                assert_eq!(last, starts.last().copied());
+            }
+        }
+    }
+
+    #[test]
     fn cuts_long_lines_on_a_character_boundary() {
         let mut store = LogStore::new(&["a".into()], 1);
         store.push(0, &format!("2026-01-01T00:00:00Z {}", "é".repeat(MAX_LINE)));
@@ -712,7 +878,7 @@ mod tests {
             cols: 4,
             ..LogQuery::default()
         };
-        let at = |row| {
+        let mut at = |row| {
             let window = store.window(row, 10, &wrapped);
             (window.offset, window.row, window.rows)
         };
@@ -788,7 +954,7 @@ mod tests {
         store.push(0, "2026-01-01T00:00:01Z level=info msg=a");
         store.push(0, "2026-01-01T00:00:02Z level=warn msg=b");
         store.push(0, "2026-01-01T00:00:03Z level=error msg=c");
-        let texts = |level| {
+        let mut texts = |level| {
             let query = LogQuery {
                 level,
                 ..LogQuery::default()
@@ -797,18 +963,21 @@ mod tests {
             window
                 .lines
                 .iter()
-                .map(|line| (line.level, line.text))
+                .map(|line| (line.level, line.text.to_owned()))
                 .collect::<Vec<_>>()
         };
         assert_eq!(texts(Level::Other).len(), 3);
         assert_eq!(
             texts(Level::Warn),
             [
-                (Level::Warn, "level=warn msg=b"),
-                (Level::Error, "level=error msg=c")
+                (Level::Warn, "level=warn msg=b".into()),
+                (Level::Error, "level=error msg=c".into())
             ]
         );
-        assert_eq!(texts(Level::Error), [(Level::Error, "level=error msg=c")]);
+        assert_eq!(
+            texts(Level::Error),
+            [(Level::Error, "level=error msg=c".into())]
+        );
     }
 
     #[test]
@@ -822,7 +991,7 @@ mod tests {
         let window = store.window(None, 10, &search);
         // The search keeps every line.
         assert_eq!((window.total, window.matches), (4, 3));
-        let row = |nth| store.find(&search, nth).map(|found| (found.nth, found.row));
+        let mut row = |nth| store.find(&search, nth).map(|found| (found.nth, found.row));
         assert_eq!(row(0), Some((0, 0)));
         assert_eq!(row(1), Some((1, 1)));
         assert_eq!(row(-1), Some((2, 3)));

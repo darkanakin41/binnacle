@@ -11,9 +11,10 @@ export type LogLine = { seq: number; stream: number; time: string; text: string;
 
 /**
  * `error` is why the last request failed, and the stream retries; `ended` means it read the end of the log.
+ * `dropped` means its oldest lines left the full buffer.
  * `terminated` tells, for the log of a previous container, when it ended (RFC 3339) and with which exit code.
  */
-export type StreamState = { pod: string; error?: string; ended: boolean; terminated?: { finishedAt: string; exitCode: number } };
+export type StreamState = { pod: string; error?: string; ended: boolean; dropped: boolean; terminated?: { finishedAt: string; exitCode: number } };
 
 /**
  * `lines` from `offset` of the `total` at the level, the widest `width` columns wide. The lines take `rows` rows, and

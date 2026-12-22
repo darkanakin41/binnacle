@@ -20,8 +20,8 @@ const TEXTS = [
 const levelOf = (text: string): Level => (text.startsWith("level=warning") ? "warn" : text.startsWith("level=error") ? "error" : "other");
 const LINES: LogLine[] = TEXTS.map((text, i) => ({ seq: i + 1, stream: i % 2, time: time(i), text, level: levelOf(text), rows: 1 }));
 const TWO: StreamState[] = [
-  { pod: "traefik-6d8f9c7b5-abq4z", ended: false },
-  { pod: "traefik-6d8f9c7b5-kd8wm", ended: false },
+  { pod: "traefik-6d8f9c7b5-abq4z", ended: false, dropped: false },
+  { pod: "traefik-6d8f9c7b5-kd8wm", ended: false, dropped: false },
 ];
 
 const meta = {
@@ -217,7 +217,7 @@ export const PreviousContainer: Story = {
     previous: true,
     container: "open-webui",
     containers: ["open-webui"],
-    streams: [{ pod: "open-webui-6c8d9b7f4-q7m2x", ended: true, terminated: { finishedAt: "2026-11-21T14:04:22Z", exitCode: 137 } }],
+    streams: [{ pod: "open-webui-6c8d9b7f4-q7m2x", ended: true, dropped: false, terminated: { finishedAt: "2026-11-21T14:04:22Z", exitCode: 137 } }],
     lines: LINES.map((line) => ({ ...line, stream: 0 })),
   },
   play: async ({ canvas }) => {
@@ -276,18 +276,40 @@ export const FullBuffer: Story = {
   },
 };
 
+/** A stream that reached its limit of lines or bytes says that its oldest lines are gone. */
+export const Dropped: Story = {
+  args: { streams: [{ ...TWO[0], dropped: true }, TWO[1]] },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Older lines dropped from 1 of 2 pods")).toBeVisible();
+    const [full, other] = canvas.getAllByRole("listitem");
+    await expect(full).toHaveAttribute("title", expect.stringContaining("Older lines dropped"));
+    await expect(other).not.toHaveAttribute("title", expect.stringContaining("Older lines dropped"));
+  },
+};
+
+export const DroppedOnePod: Story = {
+  args: { ...OnePod.args, streams: [{ ...TWO[0], dropped: true }] },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Older lines dropped")).toBeVisible();
+  },
+};
+
 /** A window far into a long log: spacers stand in for the lines out of view. */
 export const Virtual: Story = {
   args: { row: 1000, rows: 5000, total: 5000, following: false },
   play: async ({ canvas, args }) => {
     const log = canvas.getByRole("log");
     await expect(log.scrollHeight).toBeGreaterThan(5000 * 20 - 1);
-    await expect(args.onRange).toHaveBeenCalled();
+    const [, limit, , tail] = mocked(args.onRange).mock.lastCall!;
+    const visible = Math.ceil(log.clientHeight / 20);
+    // Following draws the visible rows and a small margin; scrolling keeps a wider one on both sides.
+    await expect(tail).toBe(visible + 20);
+    await expect(limit).toBeGreaterThan(tail);
   },
 };
 
 export const Waiting: Story = {
-  args: { lines: [], total: 0, streams: [{ pod: "web-1", ended: false, error: 'container "web" is waiting to start: ContainerCreating' }] },
+  args: { lines: [], total: 0, streams: [{ pod: "web-1", ended: false, dropped: false, error: 'container "web" is waiting to start: ContainerCreating' }] },
   play: async ({ canvas }) => {
     await expect(canvas.getByText("Waiting for the logs", { exact: false })).toHaveTextContent("ContainerCreating");
   },
