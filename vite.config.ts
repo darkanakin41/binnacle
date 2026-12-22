@@ -16,9 +16,9 @@ export default defineConfig(() => ({
   // after the cache was built is optimized mid-run, and the reload that follows kills the story iframes still loading.
   optimizeDeps: { include: ["@tauri-apps/api/mocks"] },
 
-  // Vitest replaces CSS with an empty string unless told otherwise; the contrast test reads the tokens.
+  // Vitest replaces CSS with an empty string unless told otherwise; the contrast test reads the theme.
   test: {
-    css: { include: /tokens\.css/ },
+    css: { include: /theme\/(tokens|base)\.css/ },
     // The agent worktrees under .claude/ are checkouts of other branches, with their own tests.
     exclude: [...configDefaults.exclude, ".claude/**"],
     projects: [

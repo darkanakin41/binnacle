@@ -65,6 +65,8 @@
 }
 
 .ritem[aria-current="page"] {
+  /* The faintest text is too faint on the tint. */
+  --fg3: var(--fg2);
   background: var(--soft-accent);
   color: var(--fg);
   box-shadow: inset 2px 0 0 var(--accent);
