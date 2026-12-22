@@ -35,20 +35,28 @@ pub fn server(url: &str, token: String) -> Result<Client, ConnectError> {
     if uri.query().is_some() {
         return Err(invalid("must not hold a query"));
     }
-    let host = authority.host().trim_matches(['[', ']']);
-    let loopback = host == "localhost"
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback());
     match uri.scheme_str() {
-        Some("https") => {}
-        Some("http") if loopback => {}
+        _ if keeps_secrets(&uri) => {}
         Some("http") => return Err(invalid("must use https, unless it is on this computer")),
         _ => return Err(invalid("must start with https://")),
     }
     let mut config = Config::new(uri);
     config.auth_info.token = Some(token.into());
     Ok(Client::try_from(config)?)
+}
+
+/// Whether a token or password sent to `uri` stays unread on the way: over HTTPS, or HTTP to this computer.
+pub(crate) fn keeps_secrets(uri: &http::Uri) -> bool {
+    let host = uri.host().unwrap_or_default().trim_matches(['[', ']']);
+    let loopback = host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    match uri.scheme_str() {
+        Some("https") => true,
+        Some("http") => loopback,
+        _ => false,
+    }
 }
 
 /// The resources of the Application whose live state differs from Git, as Argo CD compared them last. Each side is the
