@@ -19,8 +19,9 @@ const deployment: KubeObject = { apiVersion: "apps/v1", kind: "Deployment", meta
 const owner = (kind: string, name: string, confidence: Owner["confidence"] = "med"): Owner => ({ kind, name, confidence, source: "story" });
 const guard = (object: KubeObject, managedBy: Owner | null, deployedBy: Owner | null, argo: ArgoApplication | null = null) =>
   editGuard(object, { managedBy, deployedBy, lastWrittenBy: null }, argo)!;
-const argo = (automated: boolean, selfHeal: boolean) =>
-  guard(deployment, null, owner("Argo CD", "open-webui"), { namespace: "argocd", name: "open-webui", automated, selfHeal });
+const GIT = { repoUrl: "git@github.com:acme/homelab.git", path: "apps/open-webui", revision: "main" };
+const argo = (automated: boolean, selfHeal: boolean, source: ArgoApplication["source"] = null) =>
+  guard(deployment, null, owner("Argo CD", "open-webui"), { namespace: "argocd", name: "open-webui", automated, selfHeal, source });
 
 const meta = {
   title: "Molecules/EditGuard",
@@ -50,6 +51,23 @@ export const ArgoSelfHeal: Story = {
   args: { guard: argo(true, true) },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("note")).toHaveTextContent("Self-heal is on, so Argo CD reverts this change at once.");
+    await expect(canvas.getByRole("button", { name: "Open the Application instead" })).toBeVisible();
+  },
+};
+
+/** The folder of the Application, on the web page of its Git host. */
+export const ArgoGitFolder: Story = {
+  args: { guard: argo(true, true, GIT), onCopyPatch: fn(() => Promise.resolve()) },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("link", { name: "Open the folder on GitHub" })).toHaveAttribute("href", "https://github.com/acme/homelab/tree/main/apps/open-webui");
+  },
+};
+
+/** A host the app does not know has no link. */
+export const ArgoOtherGitHost: Story = {
+  args: { guard: argo(true, true, { ...GIT, repoUrl: "https://git.example.com/acme/homelab.git" }) },
+  play: async ({ canvas }) => {
+    await expect(canvas.queryByRole("link")).toBeNull();
     await expect(canvas.getByRole("button", { name: "Open the Application instead" })).toBeVisible();
   },
 };

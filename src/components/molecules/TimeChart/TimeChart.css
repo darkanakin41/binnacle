@@ -61,6 +61,19 @@
   stroke-width: 3px;
 }
 
+.tchart .rollout line {
+  stroke: var(--fg2);
+  stroke-width: 1.2;
+  stroke-dasharray: 2 3;
+}
+
+.tchart .rollout text {
+  fill: var(--fg2);
+  paint-order: stroke;
+  stroke: var(--bg2);
+  stroke-width: 3px;
+}
+
 .tchart .kill line {
   stroke: var(--fail);
   stroke-dasharray: 1 2;

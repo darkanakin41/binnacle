@@ -60,6 +60,8 @@ pub struct ArgoApplication {
     pub automated: bool,
     /// Also syncs when the cluster drifts from Git, so it reverts a change made on the cluster.
     pub self_heal: bool,
+    /// None unless one Git repository holds its manifests.
+    pub source: Option<argo::Source>,
 }
 
 /// A pod on a Node or of a workload, a Job of a CronJob or an ExternalSecret of a store, as its list row shows it.
@@ -313,6 +315,7 @@ pub async fn argo_application(client: &Client, app: &str) -> Option<ArgoApplicat
         name: name.into(),
         automated,
         self_heal,
+        source: argo::git_source(&found.data),
     })
 }
 
@@ -395,7 +398,7 @@ fn children(kind: &str, table: &Value, keep: impl Fn(&Value) -> bool) -> Vec<Chi
 
 /// A LabelSelector as the `labelSelector` parameter writes it, such as `app=web,tier in (a,b),!legacy`; None for an
 /// empty selector, which would match every pod, or an operator it does not know.
-fn label_selector(selector: &Value) -> Option<String> {
+pub(crate) fn label_selector(selector: &Value) -> Option<String> {
     let labels = selector["matchLabels"]
         .as_object()
         .into_iter()

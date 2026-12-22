@@ -4,6 +4,8 @@ import "./TimeChart.css";
 export type Line = { label: string; points: [number, number][] };
 /** A threshold the lines compare to; each kind has its own dash pattern, so it reads without colour. */
 export type Reference = { kind: "limit" | "request" | "allocatable" | "eviction" | "target" | "max" | "min"; value: number; label?: string };
+/** When a workload rolled out a revision, in Unix seconds, as src-tauri sends it. */
+export type Rollout = { revision: number; at: number };
 
 type Props = {
   title: string;
@@ -16,6 +18,8 @@ type Props = {
   references?: Reference[];
   /** The times of OOM kills, in Unix seconds. */
   kills?: number[];
+  /** Oldest first; the ones out of the range are not drawn. */
+  rollouts?: Rollout[];
   format: (value: number) => string;
   wide?: boolean;
 };
@@ -39,6 +43,8 @@ const REFERENCES: Record<Reference["kind"], [string, string]> = {
 };
 const LEFT = 40;
 const TOP = 10;
+/** The room the label of a rollout takes. */
+const MARK = 60;
 
 /** The smallest of 1, 2, 2.5 or 5 times a power of ten at or above `value`. */
 function ceiling(value: number) {
@@ -47,7 +53,7 @@ function ceiling(value: number) {
 }
 
 /** Lines over time against their references, as the metrics panels draw them. Colours come from the theme tokens. */
-export function TimeChart({ title, start, end, step, lines, references = [], kills = [], format, wide }: Props) {
+export function TimeChart({ title, start, end, step, lines, references = [], kills = [], rollouts = [], format, wide }: Props) {
   const width = wide ? 560 : 280;
   const height = wide ? 130 : 110;
   const right = width - 8;
@@ -65,6 +71,16 @@ export function TimeChart({ title, start, end, step, lines, references = [], kil
   const first = lines[0]?.points;
   const latest = first?.[first.length - 1]?.[1];
   const area = lines.length === 1 && lines[0].points.length > 1 ? lines[0].points : undefined;
+
+  const marks = rollouts.filter(({ at }) => at >= start && at <= end);
+  // A label goes left of its line, else right of it, else only the tooltip names the revision.
+  let taken = LEFT;
+  const sides = marks.map(({ at }, i) => {
+    const [here, next] = [x(at), i + 1 < marks.length ? x(marks[i + 1].at) : right];
+    const side = here - taken >= MARK ? "end" : next - here >= MARK ? "start" : undefined;
+    taken = side === "start" ? here + MARK : here;
+    return side;
+  });
 
   return (
     <section className="chartcard" aria-label={title}>
@@ -102,6 +118,17 @@ export function TimeChart({ title, start, end, step, lines, references = [], kil
             </g>
           );
         })}
+        {marks.map(({ revision, at }, i) => (
+          <g key={revision} className="rollout">
+            <title>{`Rollout of revision ${revision}, ${new Date(at * 1000).toLocaleString()}`}</title>
+            <line x1={x(at)} x2={x(at)} y1={TOP} y2={bottom} />
+            {sides[i] && (
+              <text x={x(at) + (sides[i] === "end" ? -4 : 4)} y={bottom - 4} textAnchor={sides[i]}>
+                revision {revision}
+              </text>
+            )}
+          </g>
+        ))}
         {kills.map((time) => (
           <g key={time} className="kill">
             <line x1={x(time)} x2={x(time)} y1={TOP} y2={bottom} />
@@ -118,6 +145,7 @@ export function TimeChart({ title, start, end, step, lines, references = [], kil
         {references.map((reference) => (
           <Key key={`${reference.kind} ${reference.label}`} label={reference.label ?? reference.kind} style={REFERENCES[reference.kind]} />
         ))}
+        {marks.length > 0 && <Key label="rollout" style={["var(--fg2)", "2 3"]} upright />}
         {kills.length > 0 && (
           <span>
             <svg viewBox="0 0 22 8" aria-hidden="true">
@@ -131,11 +159,11 @@ export function TimeChart({ title, start, end, step, lines, references = [], kil
   );
 }
 
-function Key({ label, style: [colour, dash] }: { label: string; style: string[] }) {
+function Key({ label, style: [colour, dash], upright }: { label: string; style: string[]; upright?: boolean }) {
   return (
     <span>
       <svg viewBox="0 0 22 8" aria-hidden="true">
-        <line x1="0" x2="22" y1="4" y2="4" stroke={colour} strokeWidth="2" strokeDasharray={dash} />
+        <line {...(upright ? { x1: 11, x2: 11, y1: 0, y2: 8 } : { x1: 0, x2: 22, y1: 4, y2: 4 })} stroke={colour} strokeWidth="2" strokeDasharray={dash} />
       </svg>
       {label}
     </span>

@@ -11,22 +11,25 @@ fn is_eso(api_version: &str) -> bool {
         .is_some_and(|(group, _)| group == GROUP)
 }
 
+/// The reference to the ExternalSecret that controls the object of `metadata`.
+pub(crate) fn owner(metadata: &Value) -> Option<&Value> {
+    let owners = metadata["ownerReferences"].as_array()?;
+    owners.iter().find(|owner| {
+        owner["kind"] == "ExternalSecret"
+            && owner["controller"] == true
+            && is_eso(owner["apiVersion"].as_str().unwrap_or_default())
+    })
+}
+
 /// The ExternalSecret that controls a Secret, then the (Cluster)SecretStore it reads from, nearest first; the store
 /// alone for an ExternalSecret. Empty for other objects. A link RBAC denies or that is missing ends the chain.
 pub(crate) async fn upstream(client: &Client, object: &Value) -> Vec<Value> {
     let namespace = object["metadata"]["namespace"].as_str().unwrap_or_default();
     let mut chain = Vec::new();
     let external_secret = if object["apiVersion"] == "v1" && object["kind"] == "Secret" {
-        let owner = object["metadata"]["ownerReferences"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|owner| {
-                owner["kind"] == "ExternalSecret"
-                    && owner["controller"] == true
-                    && is_eso(owner["apiVersion"].as_str().unwrap_or_default())
-            });
-        let Some(owner) = owner else { return chain };
+        let Some(owner) = owner(&object["metadata"]) else {
+            return chain;
+        };
         let path = format!(
             "/apis/{}/namespaces/{namespace}/externalsecrets/{}",
             owner["apiVersion"].as_str().unwrap_or_default(),

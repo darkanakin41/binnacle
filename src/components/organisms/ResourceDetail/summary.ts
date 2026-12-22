@@ -18,8 +18,9 @@ export type KubeObject = {
     labels?: Record<string, string>;
     annotations?: Record<string, string>;
     ownerReferences?: OwnerReference[];
+    finalizers?: string[];
   };
-  spec?: { nodeName?: string; replicas?: number; unschedulable?: boolean };
+  spec?: { nodeName?: string; replicas?: number; unschedulable?: boolean; suspend?: boolean; scaleTargetRef?: { kind: string; name: string } };
   status?: { phase?: string; podIP?: string; conditions?: Condition[]; containerStatuses?: ContainerStatus[] };
   /** The operation an Argo CD Application asks its controller to run, such as a sync. */
   operation?: object;

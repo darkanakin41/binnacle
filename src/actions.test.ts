@@ -14,6 +14,8 @@ test("each kind offers its actions, and every kind can be deleted", () => {
   expect(objectActions("", "ConfigMap", object())).toEqual(["delete"]);
   expect(objectActions("e2e.binnacle.dev", "Deployment", object())).toEqual(["delete"]);
   expect(objectActions("external-secrets.io", "ExternalSecret", object())).toEqual(["force-sync", "delete"]);
+  expect(objectActions("batch", "CronJob", object())).toEqual(["run", "suspend", "delete"]);
+  expect(objectActions("batch", "CronJob", object({ suspend: true }))).toEqual(["run", "resume", "delete"]);
   expect(objectActions("cert-manager.io", "Certificate", object())).toEqual(["renew", "delete"]);
   expect(objectActions("argoproj.io", "Application", object())).toEqual(["sync", "refresh", "delete"]);
 });
@@ -47,16 +49,21 @@ test("each action follows the policy of its kind of risk", () => {
   expect(actionCheck("sync", "Application", 0, "production")).toEqual({ allowed: true, type: "object" });
   expect(actionCheck("sync", "Application", 0, "none", { checks: { "force-sync": "type" } })).toEqual({ allowed: true, type: "object" });
   expect(actionCheck("refresh", "Application", 0, "production")).toEqual({ allowed: true });
+  expect(actionCheck("run", "CronJob", 0, "production")).toEqual({ allowed: true, type: "object" });
+  expect(actionCheck("suspend", "CronJob", 0, "production")).toEqual({ allowed: true, type: "object" });
+  expect(actionCheck("resume", "CronJob", 0, "production")).toEqual({ allowed: true });
 });
 
-test("scaling a managed object up is an apply over it", () => {
+test("scaling a managed object up, or suspending or resuming it, is an apply over it", () => {
+  for (const action of ["suspend", "resume"] as const)
+    expect(actionCheck(action, "CronJob", 0, "development", { checks: { "apply-managed": "type" } }, true)).toEqual({ allowed: true, type: "object" });
   expect(actionCheck("scale", "Deployment", 3, "production", {}, true)).toEqual({ allowed: true, type: "object" });
   expect(actionCheck("scale", "Deployment", 3, "development", { checks: { "apply-managed": "type" } }, true)).toEqual({ allowed: true, type: "object" });
   expect(actionCheck("restart", "Deployment", 0, "development", {}, true)).toEqual({ allowed: true });
 });
 
 test("read-only mode refuses every action, the plain ones too", () => {
-  for (const action of ["scale", "restart", "renew", "refresh", "sync", "cordon", "uncordon", "drain", "force-sync", "delete"] as const)
+  for (const action of ["scale", "restart", "run", "suspend", "resume", "renew", "refresh", "sync", "cordon", "uncordon", "drain", "force-sync", "delete"] as const)
     expect(actionCheck(action, "Node", 2, "development", { readOnly: true }).allowed).toBe(false);
 });
 
@@ -70,4 +77,35 @@ test("a delete names what goes too, and never a count it does not know", () => {
   // The children of a store are the ExternalSecrets that read from it, which stay.
   expect(deletedWith("external-secrets.io", "SecretStore", [{}, {}])).toBe("Any object it owns goes with it. Binnacle does not count what a SecretStore owns.");
   expect(deletedWith("", "Namespace", [])).toBe("Every object in the namespace goes with it.");
+});
+
+test("a delete of a Job counts its pods once they are known", () => {
+  expect(deletedWith("batch", "Job", [])).toBe("This also deletes its pods, logs included.");
+  expect(deletedWith("batch", "Job", [], 1)).toBe("This also deletes 1 pod, logs included.");
+});
+
+test("a delete of an Argo CD Application says what its resources finalizer does", () => {
+  const app = (finalizers?: string[], server = "https://kubernetes.default.svc", resources: object[] = []) =>
+    deletedWith("argoproj.io", "Application", [], undefined, {
+      ...object(),
+      metadata: { name: "shop", finalizers },
+      spec: { destination: { server } },
+      status: { resources },
+    } as KubeObject);
+  const finalizer = "resources-finalizer.argocd.argoproj.io";
+  const resources = [{ kind: "Deployment" }, { kind: "Service", health: { status: "Healthy" } }, { kind: "Deployment" }, { kind: "Secret", health: { status: "Missing" } }];
+  expect(app([finalizer], undefined, resources)).toBe(
+    "Argo CD also deletes what this Application deployed: 3 objects (2 Deployment, 1 Service). Its resources finalizer asks for that.",
+  );
+  expect(app([`${finalizer}/background`], "https://10.0.0.9:6443")).toBe(
+    "Argo CD also deletes what this Application deployed, on the cluster https://10.0.0.9:6443. Its resources finalizer asks for that.",
+  );
+  for (const none of [undefined, ["post-delete-finalizer.argocd.argoproj.io"]]) expect(app(none)).toMatch(/^What it deployed stays on the cluster/);
+});
+
+test("a delete of an ExternalSecret takes the Secret it owns", () => {
+  const secret = (target?: object) => deletedWith("external-secrets.io", "ExternalSecret", [], undefined, object({ target } as KubeObject["spec"]));
+  expect(secret()).toBe("This also deletes the Secret x, which it owns.");
+  expect(secret({ name: "db" })).toBe("This also deletes the Secret db, which it owns.");
+  expect(secret({ name: "db", creationPolicy: "Orphan" })).toBe("It does not own the Secret db, which stays (creation policy Orphan).");
 });

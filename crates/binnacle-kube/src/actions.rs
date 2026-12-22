@@ -20,6 +20,7 @@ fn api(client: &Client, kind: &Kind, namespace: &str) -> Api<DynamicObject> {
 }
 
 /// Deletes the object `name` of `kind`, in `namespace` (empty for a cluster-scoped kind), with its default grace period.
+/// What it owns goes too, as with `kubectl delete`: by default the API server keeps the pods of a Job.
 pub async fn delete(
     client: &Client,
     kind: &Kind,
@@ -27,7 +28,7 @@ pub async fn delete(
     name: &str,
 ) -> Result<(), ConnectError> {
     api(client, kind, namespace)
-        .delete(name, &DeleteParams::default())
+        .delete(name, &DeleteParams::background())
         .await?;
     Ok(())
 }
@@ -491,6 +492,66 @@ pub async fn restart(
     Ok(())
 }
 
+/// Creates a Job from the template of the CronJob `name` now, as `kubectl create job --from` does, and returns it. The
+/// CronJob owns it, so its history limits clean it up. A suspended CronJob runs too.
+pub async fn run_cron_job(
+    client: &Client,
+    kind: &Kind,
+    namespace: &str,
+    name: &str,
+) -> Result<Value, ConnectError> {
+    let cron_job = serde_json::to_value(api(client, kind, namespace).get(name).await?)?;
+    let job = manual_job(&cron_job, jiff::Timestamp::now().as_second());
+    let request = Request::new(format!("/apis/batch/v1/namespaces/{namespace}/jobs")).create(
+        &PostParams {
+            dry_run: false,
+            field_manager: Some("binnacle".into()),
+        },
+        serde_json::to_vec(&job)?,
+    )?;
+    Ok(client.request(request).await?)
+}
+
+/// The Job a manual run of `cron_job` creates at `now`, in Unix seconds.
+fn manual_job(cron_job: &Value, now: i64) -> Value {
+    let name = cron_job["metadata"]["name"].as_str().unwrap_or_default();
+    let suffix = format!("-manual-{now}");
+    // The pods carry the name of their Job in a label, which holds 63 characters. Kubernetes names are ASCII.
+    let kept = &name[..name.len().min(63 - suffix.len())];
+    let template = &cron_job["spec"]["jobTemplate"];
+    let mut metadata = json!({
+        "name": format!("{}{suffix}", kept.trim_end_matches(['-', '.'])),
+        "namespace": cron_job["metadata"]["namespace"],
+        // Without blockOwnerDeletion, which needs a right on the finalizers of the CronJob on some clusters.
+        "ownerReferences": [{
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "name": name,
+            "uid": cron_job["metadata"]["uid"],
+            "controller": true,
+        }],
+        "annotations": template["metadata"]["annotations"],
+        "labels": template["metadata"]["labels"],
+    });
+    metadata["annotations"]["cronjob.kubernetes.io/instantiate"] = json!("manual");
+    json!({ "apiVersion": "batch/v1", "kind": "Job", "metadata": metadata, "spec": template["spec"] })
+}
+
+/// Has the CronJob `name` start no run on its schedule, or start them again. A run in progress goes on.
+pub async fn suspend(
+    client: &Client,
+    kind: &Kind,
+    namespace: &str,
+    name: &str,
+    suspended: bool,
+) -> Result<(), ConnectError> {
+    let patch = json!({ "spec": { "suspend": suspended } });
+    api(client, kind, namespace)
+        .patch(name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await?;
+    Ok(())
+}
+
 /// Asks External Secrets Operator to refresh an ExternalSecret now. ESO refreshes when the hash of its labels and
 /// annotations changes, so this sets the `force-sync` annotation its docs name to the current time (docs/api/externalsecret.md:
 /// "kubectl annotate es my-es force-sync=$(date +%s) --overwrite"; pkg/controllers/externalsecret `shouldRefreshPeriodic`).
@@ -588,6 +649,34 @@ pub async fn drain(client: &Client, node: &str, patience: Duration) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kube::client::Body;
+
+    /// The API server keeps the pods of a deleted Job unless the request says otherwise.
+    #[tokio::test]
+    async fn a_delete_takes_what_the_object_owns() {
+        let (sent, mut received) = futures::channel::mpsc::unbounded();
+        let service = tower::service_fn(move |request: http::Request<Body>| {
+            let sent = sent.clone();
+            async move {
+                let body = request.into_body().collect_bytes().await?;
+                sent.unbounded_send(serde_json::from_slice::<Value>(&body).unwrap())
+                    .unwrap();
+                let status = json!({ "kind": "Status", "apiVersion": "v1", "status": "Success" });
+                Ok::<_, kube::Error>(http::Response::new(Body::from(
+                    status.to_string().into_bytes(),
+                )))
+            }
+        });
+        let job = Kind {
+            resource: kube::core::ApiResource::erase::<k8s_openapi::api::batch::v1::Job>(&()),
+            namespaced: true,
+        };
+        delete(&Client::new(service, "default"), &job, "shop", "migrate")
+            .await
+            .unwrap();
+        let body = received.try_recv().unwrap();
+        assert_eq!(body["propagationPolicy"], "Background");
+    }
 
     fn managed(manager: &str, fields: Value, object: Value) -> Value {
         let mut object = object;
@@ -773,6 +862,32 @@ mod tests {
             field_conflicts(&status),
             [foreign("data.key", "kubectl-client-side-apply")]
         );
+    }
+
+    #[test]
+    fn a_manual_job_is_owned_by_its_cron_job_and_its_name_fits_a_label() {
+        let cron_job = |name: &str| {
+            json!({ "metadata": { "name": name, "namespace": "shop", "uid": "u" }, "spec": { "jobTemplate": {
+                "metadata": { "labels": { "app": "backup" } },
+                "spec": { "backoffLimit": 1, "template": { "spec": { "containers": [{ "name": "main" }] } } },
+            } } })
+        };
+        let job = manual_job(&cron_job("backup"), 1_766_400_000);
+        assert_eq!(
+            job,
+            json!({ "apiVersion": "batch/v1", "kind": "Job",
+                "metadata": {
+                    "name": "backup-manual-1766400000", "namespace": "shop",
+                    "labels": { "app": "backup" },
+                    "annotations": { "cronjob.kubernetes.io/instantiate": "manual" },
+                    "ownerReferences": [{ "apiVersion": "batch/v1", "kind": "CronJob", "name": "backup", "uid": "u", "controller": true }],
+                },
+                "spec": { "backoffLimit": 1, "template": { "spec": { "containers": [{ "name": "main" }] } } } })
+        );
+        let long = format!("{}.{}", "a".repeat(44), "b".repeat(7));
+        let job = manual_job(&cron_job(&long), 1_766_400_000);
+        let name = job["metadata"]["name"].as_str().unwrap();
+        assert_eq!(name, format!("{}-manual-1766400000", "a".repeat(44)));
     }
 
     fn pod(value: serde_json::Value) -> Pod {

@@ -9,7 +9,7 @@ import { Input } from "../../atoms/Input/Input";
 import { Failure } from "../../molecules/Failure/Failure";
 import { FilterChips } from "../../molecules/FilterChips/FilterChips";
 import { Segmented } from "../../molecules/Segmented/Segmented";
-import { ROW_HEIGHT, Table } from "../Table/Table";
+import { ROW_HEIGHT, Table, type Column } from "../Table/Table";
 import { entryColumns, listColumns } from "./columns";
 import { FIRST_USE } from "./firstUse";
 import "./ResourceList.css";
@@ -72,6 +72,10 @@ type Props = {
   onGrouped?: (grouped: boolean) => void;
   selectedKey?: string;
   onSelect: (key: string) => void;
+  /** The rows picked for an action on several, by key, in the window or not; absent, the rows have no checkbox. */
+  marked?: { keys: ReadonlySet<string>; onToggle: (key: string) => void };
+  /** Below the rows, such as what to do with the marked ones. */
+  footer?: ReactNode;
   /** Moves the focus to the row after the one of this key, such as when its object is deleted; a new object asks again. */
   focusAfter?: { key?: string };
   /** Opens the menu of the actions of a row. */
@@ -119,11 +123,35 @@ function ViewOption({ title, children }: { title?: string; children: ReactNode }
   );
 }
 
+/** A checkbox per row, for the pointer; the keyboard marks the focused row with a key, so it is no Tab stop. */
+const markColumn = ({ keys, onToggle }: NonNullable<Props["marked"]>): Column<Entry> => ({
+  key: "marked",
+  header: <span className="sr">Selected</span>,
+  width: 40,
+  render: (entry) =>
+    !("group" in entry) && (
+      // A click beside the box must not open the row.
+      <label className="rlist-mark" onClick={(e) => e.stopPropagation()}>
+        <input
+          type="checkbox"
+          tabIndex={-1}
+          aria-label={`Select ${entry.name}${entry.namespace && ` in ${entry.namespace}`}`}
+          checked={keys.has(entry.key)}
+          onChange={(e) => {
+            onToggle(entry.key);
+            // The row keeps the keys.
+            e.currentTarget.closest("tr")?.focus();
+          }}
+        />
+      </label>
+    ),
+});
+
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
   const { label, columns, rows, offset, total, count, hidden = 0, loading, error, asOf, onRetry, notice, unmanaged, sort, onSort, filter, onFilter, facet, labelError } = props;
   const { grouped, onGrouped, hideToggle, selectedKey, onSelect, counts = NO_COUNTS, metrics, kind, cluster, namespace, all = 0, remaining = 0 } = props;
-  const { onSearch, onClose, onMenu, actions, quickFacet, filterBy = FILTER_BY, hiddenColumns = [], onHiddenColumns } = props;
+  const { onSearch, onClose, onMenu, actions, quickFacet, filterBy = FILTER_BY, hiddenColumns = [], onHiddenColumns, marked, footer } = props;
   const { chip, menu, place } = usePicker(undefined, true);
   const menuId = useId();
   const scroller = useRef<HTMLDivElement>(null);
@@ -473,7 +501,7 @@ export function ResourceList(props: Props) {
       <div ref={scroller} className="rlist-rows" data-region="list" tabIndex={-1} onFocus={(e) => e.target === e.currentTarget && focusRow()}>
         <Table
           label={label}
-          columns={entryColumns(shown)}
+          columns={marked && shown.length > 0 ? [markColumn(marked), ...entryColumns(shown)] : entryColumns(shown)}
           rows={rows}
           rowKey={entryKey}
           expanded={grouped ? (entry) => ("group" in entry ? entry.group.expanded : undefined) : undefined}
@@ -492,6 +520,7 @@ export function ResourceList(props: Props) {
           total={total}
         />
       </div>
+      {footer}
     </section>
   );
 }

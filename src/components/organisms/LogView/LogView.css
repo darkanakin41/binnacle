@@ -105,11 +105,15 @@
   --logcols: 16px 92px var(--logtext);
 }
 
+.logv-lines.json {
+  --logjson: 20px;
+}
+
 /* Lines keep their full width so the pane scrolls sideways; the spacer is as wide as the widest line, in view or not. */
 .logv-line,
 .logv-spacer {
   display: grid;
-  grid-template-columns: var(--logcols, var(--logtext));
+  grid-template-columns: var(--logjson,) var(--logcols, var(--logtext));
   gap: var(--s3);
   min-width: 100%;
   width: max-content;
@@ -158,12 +162,69 @@
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
+.logv-line.opened {
+  background: var(--soft-accent);
+}
+
+.logv-open {
+  align-self: start;
+  height: var(--logline);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r1);
+  background: none;
+  color: var(--fg3);
+  font: 600 11px / var(--logline) var(--mono);
+  cursor: pointer;
+}
+
+.logv-open:hover,
+.opened .logv-open {
+  background: var(--bg3);
+  color: var(--fg);
+}
+
+.logv-json {
+  display: flex;
+  flex-direction: column;
+  max-height: 50%;
+  border-top: 1px solid var(--line);
+}
+
+.logv-json-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s1) var(--s4);
+  background: var(--bg2);
+  color: var(--fg2);
+  font-size: var(--t12);
+}
+
+.logv-json pre {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: var(--s2) var(--s4);
+  overflow: auto;
+  color: var(--fg);
+  font: var(--t12) / 1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .logv-time {
   color: var(--fg3);
 }
 
 .logv-text {
   color: var(--fg);
+}
+
+/* The faint text falls under 4.5:1 on that background. */
+.logv-line.opened .logv-time {
+  color: var(--fg2);
 }
 
 .logv-line.warn .logv-text {

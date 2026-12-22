@@ -1,0 +1,24 @@
+.fleet {
+  height: 100%;
+  overflow: auto;
+}
+
+.fleet ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.fleet .ov-attn {
+  margin: var(--s4);
+}
+
+.fleet .failure {
+  border-width: 0 0 1px;
+  border-radius: 0;
+  background: none;
+}
+
+.fleet .ov-attn > :last-child {
+  border-bottom: 0;
+}

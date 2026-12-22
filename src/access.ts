@@ -28,23 +28,30 @@ export function denial(context: string, access: Access, authorizer = ""): Denial
   };
 }
 
+type Reviewed = { context: string; group: string; kind: string; namespace: string; name: string };
+
 /**
- * Whether the user may `verb` the object, from a SelfSubjectAccessReview the app caches until the context connects
- * again: undefined until the API server answers or without a verb, null when allowed, the denial otherwise. A failed
- * review allows, as the API server still refuses the action itself. `subresource` is such as `exec`.
+ * Why the user may not `verb` the object, null when they may, from a SelfSubjectAccessReview the app caches until the
+ * context connects again. A failed review allows, as the API server still refuses the action itself. `subresource` is
+ * such as `exec`.
  */
-export function useDenial(verb: string | undefined, object: { context: string; group: string; kind: string; namespace: string; name: string }, subresource = "") {
+export function reviewAccess(verb: string, { context, group, kind, namespace, name }: Reviewed, subresource = ""): Promise<Denial | null> {
+  return invoke<Verdict>("can_i", { context, verb, group, kind, namespace, name, subresource }).then(
+    ({ allowed, reason, plural }) =>
+      allowed ? null : denial(context, { verb, group, plural, namespace: namespace || undefined, name, subresource: subresource || undefined }, reason),
+    () => null,
+  );
+}
+
+/** `reviewAccess` of the object now shown: undefined until the API server answers or without a verb. */
+export function useDenial(verb: string | undefined, object: Reviewed, subresource = "") {
   const { context, group, kind, namespace, name } = object;
   const [denied, setDenied] = useState<Denial | null>();
   useEffect(() => {
     let current = true;
     setDenied(undefined);
     if (!verb) return;
-    invoke<Verdict>("can_i", { context, verb, group, kind, namespace, name, subresource }).then(
-      ({ allowed, reason, plural }) =>
-        current && setDenied(allowed ? null : denial(context, { verb, group, plural, namespace: namespace || undefined, name, subresource: subresource || undefined }, reason)),
-      () => current && setDenied(null),
-    );
+    reviewAccess(verb, { context, group, kind, namespace, name }, subresource).then((denied) => current && setDenied(denied));
     return () => {
       current = false;
     };

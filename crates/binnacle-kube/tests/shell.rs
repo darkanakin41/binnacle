@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use binnacle_kube::files::download;
 use binnacle_kube::shell::{ShellEvent, ShellSession};
 use binnacle_kube::{Kubeconfig, client};
 use k8s_openapi::api::core::v1::{Namespace, Pod, ServiceAccount};
@@ -176,6 +177,31 @@ async fn runs_commands_resizes_and_closes_with_the_session() {
     let bash = open(&client, &namespace, "bash").await;
     bash.run("echo shell=$0 sum=$((40+2))", "sum=42").await;
     assert!(bash.output.lock().unwrap().contains("shell=bash"));
+
+    // A download follows a link in the container, and says so when the image has no tar.
+    let shell = open(&client, &namespace, "busybox").await;
+    let made = "seq 200000 > '/tmp/a b'; ln -s '/tmp/a b' /tmp/link; echo made=$((1+1))";
+    shell.run(made, "made=2").await;
+    let local = std::env::temp_dir().join(&namespace);
+    let save = || {
+        download(
+            &client,
+            &namespace,
+            "busybox",
+            "main",
+            "/tmp/link",
+            &local,
+            |_, _| {},
+        )
+    };
+    save().await.unwrap();
+    let lines: String = (1..=200_000).map(|line| format!("{line}\n")).collect();
+    assert!(std::fs::read_to_string(&local).unwrap() == lines);
+    std::fs::remove_file(&local).unwrap();
+    shell.run("rm /bin/tar; echo gone=$((1+1))", "gone=2").await;
+    let error = format!("{:?}", save().await.unwrap_err());
+    assert!(error.contains("The container main has no tar"), "{error}");
+    assert!(!local.exists());
 
     Api::<Namespace>::all(client.clone())
         .delete(&namespace, &DeleteParams::default())

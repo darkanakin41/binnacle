@@ -15,14 +15,19 @@ import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialo
 import { PortSelect, type NamedPort } from "./components/molecules/PortSelect/PortSelect";
 import { EditGuard } from "./components/molecules/EditGuard/EditGuard";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
-import type { Pod } from "./components/organisms/ResourceDetail/Containers";
+import type { ContainerStatus, Pod } from "./components/organisms/ResourceDetail/Containers";
 import { rolledOut, rollout, type Workload } from "./components/organisms/ResourceDetail/Workload";
 import { useDeleted } from "./components/organisms/Workspace/pane";
 import { apiGroup, type KubeObject } from "./components/organisms/ResourceDetail/summary";
-import { containersOf, selectorOf } from "./logs";
+import { containersOf, logPods, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
 import { ResourceMetrics } from "./ResourceMetrics";
 import { useLiveObject } from "./liveObject";
+import { Revisions } from "./RevisionsView";
+import type { Revision } from "./revisions";
+import { DebugContainer } from "./DebugContainer";
+import { DownloadFile, formatSize } from "./DownloadFile";
+import { ConfigOrigins, hasConfig } from "./ConfigOrigins";
 import { onPath, Relations, useRelations } from "./Relations";
 import { ArgoDiff, ArgoHistory } from "./ArgoCd";
 import type { ShellTarget } from "./PodShell";
@@ -66,6 +71,9 @@ type Props = {
 const LABELS: Record<ObjectAction, { verb: string; done: string; button?: string }> = {
   scale: { verb: "Scale", done: "Scaled" },
   restart: { verb: "Restart", done: "Restarted" },
+  run: { verb: "Run", done: "Run started", button: "Run now" },
+  suspend: { verb: "Suspend", done: "Suspended" },
+  resume: { verb: "Resume", done: "Resumed" },
   renew: { verb: "Renew", done: "Renewal requested", button: "Renew now" },
   refresh: { verb: "Refresh", done: "Refresh requested" },
   sync: { verb: "Sync", done: "Sync requested" },
@@ -78,6 +86,9 @@ const LABELS: Record<ObjectAction, { verb: string; done: string; button?: string
 
 const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
   restart: "Its rollout replaces the pods, one by one for a rolling update.",
+  run: "Creates a Job from its template now, beside its schedule, and opens the logs of the Job.",
+  suspend: "It starts no Job on its schedule until it is resumed. A Job in progress goes on.",
+  resume: "It starts its Jobs on its schedule again.",
   renew: "cert-manager issues it again now, through a new CertificateRequest. Its Secret gets the new certificate once issued.",
   refresh: "Argo CD compares it with Git again now, rather than at its next poll. Nothing on the cluster changes.",
   sync: "Argo CD applies what Git holds to the cluster now. Your Kubernetes RBAC on Applications allows this; Argo CD projects and roles do not apply.",
@@ -89,9 +100,9 @@ const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
 
 /**
  * What an action did at `at`, or its `failure`. `before` is the detail it was run on, so a rollout is read from a later
- * one; `managed` when what deploys the object may undo it.
+ * one; `note` says more; `managed` when what deploys the object may undo it.
  */
-type Result = { title: string; at: Date; before?: Detail; managed?: boolean; failure?: string };
+type Result = { title: string; at: Date; before?: Detail; managed?: boolean; note?: string; failure?: string };
 
 // A StatefulSet or a DaemonSet has no deadline of its own for a rollout, so the detail stops reading one that hangs.
 const FOLLOW_MS = 10 * 60_000;
@@ -115,9 +126,10 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const [gone, setGone] = useState(false);
   const [reads, setReads] = useState(0);
   const [lastRead, setLastRead] = useState<number>();
-  const [replicaSets, setReplicaSets] = useState<number>();
+  // What a delete takes that the detail does not count, see deletedWith.
+  const [owned, setOwned] = useState<number>();
   // The apply of a managed object waits on its confirm.
-  const [confirmingApply, setConfirmingApply] = useState<{ force: boolean; resolve: () => void; reject: (refusal: { kind: string; message: string }) => void }>();
+  const [confirmingApply, setConfirmingApply] = useState<{ force: boolean; revision?: number; resolve: () => void; reject: (refusal: { kind: string; message: string }) => void }>();
 
   useEffect(() => {
     let current = true;
@@ -169,8 +181,9 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const actions = object ? objectActions(group, kind, object).filter((action) => actionCheck(action, kind, 1, environment, settings?.safety).allowed) : [];
   const offers = (...some: ObjectAction[]) => some.some((action) => actions.includes(action));
   const deleteDenied = useDenial(offers("delete") ? "delete" : undefined, resource);
-  const patchDenied = useDenial(offers("restart", "refresh", "cordon", "uncordon", "drain") ? "patch" : undefined, resource);
+  const patchDenied = useDenial(offers("restart", "suspend", "resume", "refresh", "cordon", "uncordon", "drain") ? "patch" : undefined, resource);
   const scaleDenied = useDenial(offers("scale") ? "patch" : undefined, resource, "scale");
+  const runDenied = useDenial(offers("run") ? "create" : undefined, { context, group: "batch", kind: "Job", namespace, name: "" });
   // Force sync annotates the ExternalSecret, which is the Secret's controller when the detail shows a Secret.
   const externalSecret = object && externalSecretOf(group, kind, object);
   const syncDenied = useDenial(offers("force-sync") ? "patch" : undefined, { context, group: "external-secrets.io", kind: "ExternalSecret", namespace, name: externalSecret ?? "" });
@@ -183,6 +196,8 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const denialOf = (action: ObjectAction) =>
     action === "delete"
       ? deleteDenied
+      : action === "run"
+        ? runDenied
       : action === "scale"
         ? scaleDenied
         : action === "drain"
@@ -199,7 +214,8 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const reasonId = useId();
   const guard = useMemo(() => detail && editGuard(detail.object, detail.provenance, detail.argoApplication), [detail]);
   const check = running && actionCheck(running.action, kind, running.replicas, environment, settings?.safety, !!guard);
-  const applyCheck = confirmation("apply-managed", "object", environment, settings?.safety);
+  // A rollback replaces the pods, as a restart does.
+  const applyCheck = confirmation(confirmingApply?.revision !== undefined && !guard && !confirmingApply.force ? "restart" : "apply-managed", "object", environment, settings?.safety);
   // The parent passes a new onOpen on each render; a new edit would load the schema again.
   const open = useRef(onOpen);
   open.current = onOpen;
@@ -212,8 +228,14 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const editDenied = useDenial(readOnly ? undefined : "update", resource);
   // A shell can change anything, so read-only mode has none; Rust refuses it too.
   const pod = !readOnly && isPod;
-  const shellDenied = useDenial(pod ? "create" : undefined, resource, "exec");
-  const shell = pod && object && shellDenied !== undefined && { context, namespace, pod: name, containers: containersOf(object) };
+  const shellDenied = useDenial(isPod ? "create" : undefined, resource, "exec");
+  const shell = pod && object && shellDenied !== undefined && { context, namespace, pod: name, containers: [...containersOf(object), ...runningDebuggers(object)] };
+  // A debug container opens a shell too, so it needs both rights. One added to a pod that does not run never starts.
+  const debugDenied = either(useDenial(pod ? "patch" : undefined, resource, "ephemeralcontainers"), shellDenied);
+  const [debugging, setDebugging] = useState(false);
+  // It runs `tar` as a shell runs, but only reads, so read-only mode keeps it.
+  const downloads = isPod && object?.status?.phase === "Running";
+  const [downloading, setDownloading] = useState(false);
   // A forward changes nothing on the cluster, so read-only mode keeps it. A Service forward goes through its pods.
   const forwardKind = group === "" && (kind === "Pod" || kind === "Service") ? kind : undefined;
   const forwardDenied = useDenial(forwardKind && "create", { context, group: "", kind: "Pod", namespace, name: forwardKind === "Pod" ? name : "" }, "portforward");
@@ -247,28 +269,26 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
       (reason: ConnectError) => setResult({ title: "Certificate not copied", at: new Date(), failure: reason.message }),
     );
   // Apply always goes through the diff and the dry run of the YAML view, as production requires.
-  const edit = useMemo<Edit | undefined>(
-    () =>
-      readOnly
-        ? undefined
-        : {
-            secret,
-            schema: () => invoke("resource_schema", { context, group, kind }),
-            foreignFields: (object) => invoke("foreign_fields", { context, group, kind, namespace, name, object }),
-            save: (object, dryRun, force) => {
-              // Read again after an apply, so the health and the related objects follow the change too.
-              const apply = () =>
-                invoke<void>("apply_resource", { context, group, kind, namespace, name, object, force, dryRun }).then(() => {
-                  if (dryRun) return;
-                  setResult({ title: "Applied", at: new Date(), before: latest.current, managed: true });
-                  setReads((count) => count + 1);
-                });
-              return dryRun || (!guard && !force) ? apply() : new Promise<void>((resolve, reject) => setConfirmingApply({ force, resolve, reject })).then(apply);
-            },
-            reload: () => setReads((count) => count + 1),
-            denied: editDenied,
-            guard: guard ? (copyPatch) => <EditGuard guard={guard} onOpen={(ref) => open.current({ context, ...ref })} onCopyPatch={copyPatch} /> : undefined,
-          },
+  const editOf = (revision?: number): Edit => ({
+    secret,
+    schema: () => invoke("resource_schema", { context, group, kind }),
+    foreignFields: (object) => invoke("foreign_fields", { context, group, kind, namespace, name, object }),
+    save: (object, dryRun, force) => {
+      // Read again after an apply, so the health and the related objects follow the change too.
+      const apply = () =>
+        invoke<void>("apply_resource", { context, group, kind, namespace, name, object, force, dryRun }).then(() => {
+          if (dryRun) return;
+          setResult({ title: revision === undefined ? "Applied" : `Rolled back to revision ${revision}`, at: new Date(), before: latest.current, managed: true });
+          setReads((count) => count + 1);
+        });
+      return dryRun || (!guard && !force && revision === undefined) ? apply() : new Promise<void>((resolve, reject) => setConfirmingApply({ force, revision, resolve, reject })).then(apply);
+    },
+    reload: () => setReads((count) => count + 1),
+    denied: editDenied,
+    guard: guard ? (copyPatch) => <EditGuard guard={guard} onOpen={(ref) => open.current({ context, ...ref })} onCopyPatch={copyPatch} /> : undefined,
+  });
+  const edit = useMemo(
+    () => (readOnly ? undefined : editOf()),
     [readOnly, editDenied, secret, context, group, kind, namespace, name, guard],
   );
 
@@ -302,11 +322,13 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
     if (action !== "delete") return;
     // Read again, so the dialog counts what goes now rather than when the detail opened.
     setReads((count) => count + 1);
-    if (`${group}/${kind}` !== "apps/Deployment") return;
-    setReplicaSets(undefined);
+    setOwned(undefined);
+    const id = `${group}/${kind}`;
+    if (id === "batch/Job" && selector) logPods(context, namespace, selector, "newest").then((pods) => setOwned(pods.length), () => {});
+    if (id !== "apps/Deployment") return;
     // The path leaves out a kind the user may not list, so no ReplicaSet is no count.
     invoke<{ kind: string }[][]>("resource_relations", { context, group, kind, namespace, name }).then(
-      (path) => setReplicaSets(path.flat().filter((node) => node.kind === "ReplicaSet").length || undefined),
+      (path) => setOwned(path.flat().filter((node) => node.kind === "ReplicaSet").length || undefined),
       () => {},
     );
   };
@@ -332,6 +354,13 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         ? invoke<void>("scale_resource", { ...target, replicas })
         : action === "restart"
           ? invoke<void>("restart_resource", target)
+          : action === "run"
+            ? invoke<KubeObject>("run_cron_job", { context, namespace, name }).then((job) => {
+                const selector = selectorOf(job);
+                if (selector) onLogs({ context, namespace, label: `job/${job.metadata.name}`, selector, containers: containersOf(job) });
+              })
+          : action === "suspend" || action === "resume"
+            ? invoke<void>("suspend_cron_job", { context, namespace, name, suspended: action === "suspend" })
           : action === "renew"
             ? invoke<void>("renew_certificate", { context, namespace, name })
           : action === "refresh"
@@ -353,7 +382,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
           return onDeleted?.();
         }
         const { done } = LABELS[action];
-        setResult({ title: action === "scale" ? `${done} to ${replicas}` : done, at: new Date(), before: latest.current, managed: action === "scale" });
+        setResult({ title: action === "scale" ? `${done} to ${replicas}` : done, at: new Date(), before: latest.current, managed: ["scale", "suspend", "resume"].includes(action) });
         setReads((count) => count + 1);
       },
       (reason: ConnectError) => setRunning({ ...running, error: reason.message }),
@@ -398,10 +427,41 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
             <ResourceMetrics context={context} object={object} settings={settings} onSettings={onSettings} />
           )
         }
+        config={
+          hasConfig(group, kind) && (
+            <ConfigOrigins
+              resource={resource}
+              version={object?.metadata.resourceVersion}
+              onOpen={onOpen}
+              restart={
+                offers("restart") &&
+                patchDenied === null && (
+                  <Button size="sm" onClick={() => ask("restart")}>
+                    Restart {name}
+                  </Button>
+                )
+              }
+            />
+          )
+        }
         relations={onPath(group, kind) ? (onGraph) => <Relations resource={resource} relations={relations} onOpen={onOpen} app={detail?.argoApplication} onGraph={onGraph} /> : undefined}
         argoCd={
           group === "argoproj.io" && kind === "Application" && settings?.argocd?.url
             ? { diff: <ArgoDiff resource={resource} />, history: <ArgoHistory resource={resource} settings={settings} /> }
+            : undefined
+        }
+        revisions={
+          object && group === "apps" && kind === "Deployment"
+            ? (review) => (
+                <Revisions
+                  resource={resource}
+                  now={revisionOf(detail)}
+                  limit={(object.spec as { revisionHistoryLimit?: number }).revisionHistoryLimit}
+                  onRollback={edit && (({ revision, template }: Revision) => review({ object: { ...object, spec: { ...object.spec, template } }, edit: editOf(revision) }))}
+                  denied={editDenied}
+                  guard={guard && <EditGuard guard={guard} onOpen={(ref) => onOpen({ context, ...ref })} />}
+                />
+              )
             : undefined
         }
         edit={edit}
@@ -414,7 +474,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
               progress={rolling && rolledOut(rolling)}
               onDismiss={() => setResult(undefined)}
             >
-              {result.failure}
+              {result.failure ?? result.note}
               {state && `Rollout ${state.label.toLowerCase()}${state.text ? `: ${state.text}` : "."}`}
               {result.managed && guard && (
                 <>
@@ -454,6 +514,16 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
                 {shell && (
                   <ActionButton aria-keyshortcuts="s" onClick={() => onShell(shell)} {...gate("Shell", shellDenied)}>
                     Shell
+                  </ActionButton>
+                )}
+                {shell && object?.status?.phase === "Running" && (
+                  <ActionButton onClick={() => setDebugging(true)} {...gate("Debug", debugDenied)}>
+                    Debug
+                  </ActionButton>
+                )}
+                {downloads && (
+                  <ActionButton onClick={() => setDownloading(true)} {...gate("Download file", shellDenied)}>
+                    Download file
                   </ActionButton>
                 )}
                 {views.editYaml && (
@@ -506,6 +576,36 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
           );
         }}
       />
+      {debugging && shell && object && (
+        <DebugContainer
+          context={context}
+          namespace={namespace}
+          pod={name}
+          containers={containersOf(object)}
+          cluster={cluster}
+          environment={environment}
+          onStarted={(debuggerName) => {
+            setDebugging(false);
+            onShell({ ...shell, containers: [debuggerName] });
+          }}
+          onClose={() => setDebugging(false)}
+        />
+      )}
+      {downloading && object && (
+        <DownloadFile
+          context={context}
+          namespace={namespace}
+          pod={name}
+          containers={[...containersOf(object), ...runningDebuggers(object)]}
+          cluster={cluster}
+          environment={environment}
+          onDone={(path, { size, warning }) => {
+            setDownloading(false);
+            setResult({ title: `Downloaded ${path}, ${formatSize(size)}`, at: new Date(), note: warning ?? undefined });
+          }}
+          onClose={() => setDownloading(false)}
+        />
+      )}
       {forwarding && forwardKind && (
         <ConfirmDialog
           open
@@ -578,18 +678,21 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
             </>
           ) : running.action === "delete" ? (
             <>
-              {deletedWith(group, kind, detail?.children ?? null, replicaSets)}
+              {deletedWith(group, kind, detail?.children ?? null, owned, object)}
               {guard && <EditGuard guard={{ ...guard, text: guard.deletion }} />}
             </>
           ) : (
-            EFFECTS[running.action]
+            <>
+              {EFFECTS[running.action]}
+              {(running.action === "suspend" || running.action === "resume") && guard && <EditGuard guard={guard} />}
+            </>
           )}
         </ConfirmDialog>
       )}
       {confirmingApply && applyCheck.allowed && (
         <ConfirmDialog
           open
-          title={`Apply to a managed ${what}?`}
+          title={confirmingApply.revision === undefined ? `Apply to a managed ${what}?` : `Roll back ${what} ${name} to revision ${confirmingApply.revision}?`}
           where={
             <span>
               {kind} <span className="mono">{name}</span> {namespace && <>in <b>{namespace}</b> </>}on <b>{cluster}</b>
@@ -597,7 +700,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
           }
           env={TAGS[environment]}
           prod={environment === "production"}
-          confirmLabel="Apply anyway"
+          confirmLabel={confirmingApply.revision === undefined ? "Apply anyway" : `Roll back ${what}`}
           typeToConfirm={applyCheck.type && name}
           onConfirm={() => {
             confirmingApply.resolve();
@@ -613,11 +716,18 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
               <strong>{guard.headline}.</strong> {guard.text}{" "}
             </>
           )}
+          {confirmingApply.revision !== undefined && `${EFFECTS.restart} `}
           {confirmingApply.force && "The force takes the fields you changed from the field managers that own them, which may set them back."}
         </ConfirmDialog>
       )}
     </>
   );
+}
+
+/** The debug containers of a pod that still run, which a shell can open in again. */
+function runningDebuggers(object: KubeObject): string[] {
+  const statuses = (object.status as { ephemeralContainerStatuses?: ContainerStatus[] } | undefined)?.ephemeralContainerStatuses ?? [];
+  return statuses.filter(({ state }) => state?.running).map(({ name }) => name);
 }
 
 /** The ports of a Service, or the container ports of a Pod. */

@@ -7,11 +7,12 @@ export type Region = (typeof REGIONS)[number];
 export type Shortcut = { keys: string[]; label: string };
 export type ShortcutGroup = { title: string; shortcuts: Shortcut[] };
 
-/** The keys that open a list row and run an action of its object, which the row names in `aria-keyshortcuts` when they apply. */
+/** The keys that act on a list row or, opening it, on its object, which the row names in `aria-keyshortcuts` when they apply. */
 export const ROW_ACTIONS: Shortcut[] = [
   { keys: ["l"], label: "Logs" },
   { keys: ["s"], label: "Shell" },
   { keys: ["e"], label: "Edit YAML" },
+  { keys: ["x"], label: "Select" },
 ];
 export const MOVE_HINT: Shortcut = { keys: ["j", "k"], label: "Move" };
 export const OPEN_HINT: Shortcut = { keys: ["Enter"], label: "Open" };
@@ -57,6 +58,7 @@ export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
     { keys: ["Esc"], label: "Clear search" },
     { keys: ["End"], label: "Follow" },
     { keys: ["w"], label: "Wrap" },
+    { keys: ["o"], label: "Open JSON" },
   ],
   detail: [{ keys: ["Esc"], label: "Back to the list" }],
   terminal: [
@@ -115,7 +117,8 @@ export const KEYMAP: ShortcutGroup[] = [
       { keys: ["G"], label: "Last row; End too" },
       { keys: ["/"], label: "Filter the list" },
       { keys: ["Enter"], label: "Open the detail of the row beside the list" },
-      { keys: ["Space"], label: "Select the row and open its detail" },
+      { keys: ["Space"], label: "Open the detail of the row too" },
+      { keys: ["x"], label: "Select or unselect the workload, to restart several at once" },
       { keys: ["Shift", "F10"], label: "Menu of the actions of the row; the Menu key too" },
       { keys: ["Esc"], label: "In the filter: clear it. On the rows: close the detail and clear the filter" },
       { keys: ["r"], label: "After a failure, or while the cluster is down: retry" },
@@ -146,9 +149,10 @@ export const KEYMAP: ShortcutGroup[] = [
     shortcuts: [
       { keys: ["n", "N"], label: "Next or previous search match" },
       { keys: ["Enter"], label: "In the search: next match, with Shift the previous one" },
-      { keys: ["Esc"], label: "Clear the search" },
+      { keys: ["Esc"], label: "Close the JSON line, then clear the search" },
       { keys: ["End"], label: "Follow the logs again" },
       { keys: ["w"], label: "Wrap long lines" },
+      { keys: ["o"], label: "Open the JSON line of the match, or the last one in view" },
     ],
   },
   {

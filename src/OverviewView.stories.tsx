@@ -43,3 +43,45 @@ export const RefreshFails: Story = {
     await expect(canvas.getByText(/131 objects checked/)).toBeVisible();
   },
 };
+
+const SOURCE = { via: "service", namespace: "monitoring", name: "prometheus", port: 9090, path: "" } as const;
+const WITH_SOURCE = { metrics: { history: SOURCE, queries: { "cluster-cpu-throttling": "throttling" } } };
+
+/** Answers the alerts query as `alerts` does, and the others with nothing. */
+const withAlerts = (alerts: () => unknown) => () =>
+  mockIPC((command, args) => {
+    if (command === "cluster_overview") return READ;
+    return (args as { query: string }).query.includes("ALERTS") ? alerts() : { series: 0, rows: [] };
+  });
+
+/** The alerts of the PromQL source show beside the problems. */
+export const Alerts: Story = {
+  args: { settings: WITH_SOURCE },
+  beforeEach: withAlerts(() => ({ series: 1, rows: [{ labels: { alertname: "NodeMemoryHigh", severity: "warning", node: "nuc-03" }, value: String(Date.now() / 1000 - 7200) }] })),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText("NodeMemoryHigh")).toBeVisible();
+    await expect(canvas.getByText("warning, nuc-03, for 2h")).toBeVisible();
+  },
+};
+
+/** A query that fails says so, and the overview still shows. */
+export const AlertsFail: Story = {
+  args: { settings: WITH_SOURCE },
+  beforeEach: withAlerts(() => {
+    throw { kind: "failed", message: "connect: connection refused" };
+  }),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("Cannot read the alerts");
+    await expect(canvas.getByText(/131 objects checked/)).toBeVisible();
+    await expect(canvas.queryByText(/no firing alert/)).toBeNull();
+  },
+};
+
+/** Without a PromQL source nothing is asked and nothing is shown. */
+export const NoAlertSource: Story = {
+  beforeEach: () => answers(READ),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText(/131 objects checked/)).toBeVisible();
+    await expect(canvas.queryByText(/Firing alerts/)).toBeNull();
+  },
+};
