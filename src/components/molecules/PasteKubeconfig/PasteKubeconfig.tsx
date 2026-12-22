@@ -31,7 +31,7 @@ export function PasteKubeconfig({ onCheck, onAdd, onCancel }: Props) {
     <form className="paste-kc" aria-label="Paste a kubeconfig" onSubmit={check}>
       <textarea
         className="input"
-        rows={8}
+        rows={10}
         spellCheck={false}
         aria-label="Kubeconfig"
         placeholder="apiVersion: v1&#10;kind: Config&#10;..."
