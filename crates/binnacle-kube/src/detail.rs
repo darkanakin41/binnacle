@@ -87,7 +87,6 @@ pub struct ObjectEvent {
 
 /// The object `name` of `kind`, in `namespace` (empty for a cluster-scoped kind), and the events that involve it. The
 /// custom provenance `rules` run before the built-in ones.
-// shortcut: read once when the detail opens; watch the object when the detail must follow its changes.
 pub async fn read(
     client: &Client,
     kind: &Kind,

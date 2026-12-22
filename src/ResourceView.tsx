@@ -22,6 +22,7 @@ import { apiGroup, type KubeObject } from "./components/organisms/ResourceDetail
 import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
 import { ResourceMetrics } from "./ResourceMetrics";
+import { useLiveObject } from "./liveObject";
 import { onPath, Relations, useRelations } from "./Relations";
 import { ArgoDiff, ArgoHistory } from "./ArgoCd";
 import type { ShellTarget } from "./PodShell";
@@ -98,7 +99,7 @@ const revisionOf = (detail?: Detail) => detail?.object.metadata.annotations?.["d
 /** Both denials of an action that needs two rights: pending while either is, else the first denial. */
 const either = (a: Denial | null | undefined, b: Denial | null | undefined) => (a === undefined || b === undefined ? undefined : (a ?? b));
 
-/** The detail of one object, read when it opens, and the actions on it; a pod and a workload have the logs of their pods in a tab. */
+/** The detail of one object, read when it opens and when the object changes, and the actions on it; a pod and a workload have the logs of their pods in a tab. */
 export function ResourceView({ resource, start, settings, onOpen, onLogs, onShell, onForwarded, onSettings }: Props) {
   const { context, group, kind, namespace, name } = resource;
   const [detail, setDetail] = useState<Detail>();
@@ -108,7 +109,10 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const [result, setResult] = useState<Result>();
   const [deleted, setDeleted] = useState<Date>();
   useDeleted(!!deleted);
+  // Deleted on the cluster rather than here.
+  const [gone, setGone] = useState(false);
   const [reads, setReads] = useState(0);
+  const [lastRead, setLastRead] = useState<number>();
   const [replicaSets, setReplicaSets] = useState<number>();
   // The apply of a managed object waits on its confirm.
   const [confirmingApply, setConfirmingApply] = useState<{ force: boolean; resolve: () => void; reject: (refusal: { kind: string; message: string }) => void }>();
@@ -120,26 +124,35 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         if (!current) return;
         setDetail(read);
         setError(undefined);
+        setLastRead(reads);
       },
-      (reason: ConnectError) => current && setError(reason.message),
+      (reason: ConnectError) => {
+        if (!current) return;
+        setError(reason.message);
+        setLastRead(reads);
+      },
     );
     return () => {
       current = false;
     };
   }, [context, group, kind, namespace, name, reads]);
 
-  // An Argo CD Application keeps its operation until the controller finishes it, so its detail follows until then.
-  // The detail of a workload follows the rollout its last action started the same way.
-  // shortcut: polls while an operation or a rollout is pending; watch the object when more kinds must follow their changes.
+  // An Argo CD Application keeps its operation until the controller finishes it. A workload is read until the rollout
+  // its last action started ends, and any object until its Pending health ends or counts as a problem.
   const rolling = result?.before && detail && detail !== result.before && rollsOut(group, kind) ? (detail.object as unknown as Workload) : undefined;
   const state = rolling && rollout(rolling);
   const following = state?.status === "pend" && !rolling?.spec.paused && Date.now() - result!.at.getTime() < FOLLOW_MS;
-  const pending = !deleted && (!!detail?.object.operation || following);
-  useEffect(() => {
-    if (!pending) return;
-    const timer = setTimeout(() => setReads((count) => count + 1), 2000);
-    return () => clearTimeout(timer);
-  }, [pending, detail]);
+  useLiveObject(resource, {
+    active: !deleted,
+    reading: lastRead !== reads,
+    version: detail?.object.metadata.resourceVersion,
+    settling: !!detail?.object.operation || following || (detail?.health.status === "pend" && !detail.health.problem),
+    onRead: () => setReads((count) => count + 1),
+    onDeleted: () => {
+      setDeleted(new Date());
+      setGone(true);
+    },
+  });
 
   const latest = useRef(detail);
   latest.current = detail;
@@ -304,6 +317,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
     setError(undefined);
     setResult(undefined);
     setDeleted(undefined);
+    setGone(false);
     setReads((count) => count + 1);
   };
 
@@ -407,7 +421,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         deleted={
           deleted && (
             <ActionResult status="ok" title="Deleted" at={deleted} dismiss="Read it again" onDismiss={readAgain}>
-              The list may still show it as Terminating, until its grace period and its finalizers end.
+              {gone ? "It is gone from the cluster. What manages it may create it again under this name." : "The list may still show it as Terminating, until its grace period and its finalizers end."}
               {guard && ` ${guard.headline}. ${guard.deletion}`}
             </ActionResult>
           )

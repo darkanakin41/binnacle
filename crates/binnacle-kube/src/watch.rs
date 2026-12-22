@@ -98,10 +98,26 @@ pub struct WatchCounts {
     pub down: usize,
 }
 
-/// A view's handle on a shared watch. Dropping it leaves the watch, which stops `linger` after the last view leaves;
-/// drop it inside the Tokio runtime.
+/// What the follower of one object hears of it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ObjectChange {
+    /// The object is now at this resourceVersion; the first one tells the version it had when the follower joined.
+    Changed(String),
+    Deleted,
+    /// The user may not watch the object, or the cluster refused the connection: nothing more comes.
+    Unwatched,
+}
+
+/// A view's handle on a shared watch.
 pub struct Subscription {
     pub updates: mpsc::UnboundedReceiver<Update>,
+    _lease: Lease,
+}
+
+/// Keeps a watch open. Dropping it leaves the watch, which stops `linger` after the last view leaves; drop it inside
+/// the Tokio runtime.
+struct Lease {
     manager: Arc<Inner>,
     key: Key,
     /// The rows of the watch it joined, to tell it from a later watch of the same key.
@@ -139,6 +155,8 @@ struct Key {
     context: String,
     resource: ApiResource,
     namespace: Option<String>,
+    /// The one object a detail watches; None for every object.
+    name: Option<String>,
 }
 
 struct Watch {
@@ -155,6 +173,7 @@ struct Rows {
     columns: Option<Value>,
     rows: HashMap<String, Value>,
     subscribers: Vec<mpsc::UnboundedSender<Update>>,
+    followers: Vec<Follower>,
     /// Events only: the most rows kept, and the keys by when the row last happened, the oldest first.
     cap: Option<usize>,
     by_time: BTreeSet<(String, String)>,
@@ -165,6 +184,39 @@ struct Rows {
     cells: Option<fn(&mut Value)>,
     /// Keeps when the object of each row changed, which its health reads.
     changes: bool,
+}
+
+/// A detail that follows one object of a watch.
+struct Follower {
+    namespace: String,
+    name: String,
+    changes: mpsc::UnboundedSender<ObjectChange>,
+    /// The watch has the object; a list that ends without it says it was deleted.
+    found: bool,
+}
+
+impl Follower {
+    fn follows(&self, row: &Value) -> bool {
+        let meta = &row["object"]["metadata"];
+        meta["name"] == self.name.as_str()
+            && meta["namespace"].as_str().unwrap_or_default() == self.namespace
+    }
+
+    fn changed(&mut self, row: &Value) {
+        let version = row["object"]["metadata"]["resourceVersion"].as_str();
+        self.found = true;
+        self.tell(ObjectChange::Changed(version.unwrap_or_default().into()));
+    }
+
+    fn deleted(&mut self) {
+        self.found = false;
+        self.tell(ObjectChange::Deleted);
+    }
+
+    /// A failed send means the detail closed; the next follower that joins drops this one.
+    fn tell(&self, change: ObjectChange) {
+        let _ = self.changes.send(change);
+    }
 }
 
 impl WatchManager {
@@ -484,8 +536,109 @@ impl WatchManager {
             context: context.into(),
             resource: resource.clone(),
             namespace: namespace.map(Into::into),
+            name: None,
         };
+        let lease = self.lease(key, epoch, client)?;
         let (sender, updates) = mpsc::unbounded_channel();
+        lease
+            .rows
+            .lock()
+            .unwrap()
+            .join(sender, self.inner.settings.page_size as usize);
+        Some(Subscription {
+            updates,
+            _lease: lease,
+        })
+    }
+
+    /// Tells `tell` each change of the object `name` in `namespace` (empty for a cluster-scoped kind), until it is
+    /// unwatched. It listens to a watch of the kind that has the object, without keeping that watch open, else to a
+    /// watch of the object alone.
+    pub async fn follow_object(
+        &self,
+        context: &str,
+        kind: &Kind,
+        namespace: &str,
+        name: &str,
+        mut tell: impl FnMut(ObjectChange),
+    ) {
+        loop {
+            let Ok((epoch, client)) = self.epoch_client(context).await else {
+                return tell(ObjectChange::Unwatched);
+            };
+            let Some((mut changes, _lease)) =
+                self.follow(context, kind, namespace, name, epoch, client)
+            else {
+                continue;
+            };
+            // It ends with the watch of the kind, whose last list closed.
+            while let Some(change) = changes.recv().await {
+                let unwatched = change == ObjectChange::Unwatched;
+                tell(change);
+                if unwatched {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The changes of one object, with the lease of its watch when it has one of its own. None when the identity of
+    /// `context` changed since `epoch`, the one `client` acts in.
+    fn follow(
+        &self,
+        context: &str,
+        kind: &Kind,
+        namespace: &str,
+        name: &str,
+        epoch: u64,
+        client: Client,
+    ) -> Option<(mpsc::UnboundedReceiver<ObjectChange>, Option<Lease>)> {
+        let (sender, changes) = mpsc::unbounded_channel();
+        let follower = Follower {
+            namespace: namespace.into(),
+            name: name.into(),
+            changes: sender,
+            found: false,
+        };
+        let namespace = kind.namespaced.then(|| namespace.to_owned());
+        let key = |namespace, name| Key {
+            context: context.into(),
+            resource: kind.resource.clone(),
+            namespace,
+            name,
+        };
+        let shared: Vec<_> = {
+            let watches = self.inner.watches.lock().unwrap();
+            if self.identity_epoch(context) != epoch {
+                return None;
+            }
+            [key(None, None), key(namespace.clone(), None)]
+                .iter()
+                .filter_map(|key| Some(watches.get(key)?.rows.clone()))
+                .collect()
+        };
+        for rows in shared {
+            let mut rows = rows.lock().unwrap();
+            // A capped watch deletes rows whose object lives on, and one without the object may only be late.
+            if rows.cap.is_none() && rows.rows.values().any(|row| follower.follows(row)) {
+                rows.follow(follower);
+                return Some((changes, None));
+            }
+        }
+        let lease = self.lease(key(namespace, Some(name.into())), epoch, client)?;
+        lease.rows.lock().unwrap().follow(follower);
+        Some((changes, Some(lease)))
+    }
+
+    /// Joins the watch of `key`, and starts it if no view has it. None when the identity of its context changed since
+    /// `epoch`, the one `client` acts in.
+    fn lease(&self, key: Key, epoch: u64, client: Client) -> Option<Lease> {
+        let Key {
+            context,
+            resource,
+            namespace,
+            name,
+        } = &key;
         let retry = self.retry_signal(context);
         let mut watches = self.inner.watches.lock().unwrap();
         // Under the lock `impersonate` takes to stop the watches of the old identity.
@@ -493,8 +646,10 @@ impl WatchManager {
             return None;
         }
         let watch = watches.entry(key.clone()).or_insert_with(|| {
-            let events = resource.group.is_empty() && resource.kind == "Event";
-            let cells: Option<fn(&mut Value)> = if crate::certmanager::is_certificate(resource) {
+            let events = name.is_none() && resource.group.is_empty() && resource.kind == "Event";
+            let cells: Option<fn(&mut Value)> = if name.is_some() {
+                None
+            } else if crate::certmanager::is_certificate(resource) {
                 Some(crate::certmanager::add_validity)
             } else if crate::argo::is_application(resource) {
                 Some(crate::argo::set_columns)
@@ -512,7 +667,7 @@ impl WatchManager {
                 changes: crate::health::reads_changes(&resource.kind),
                 ..Rows::default()
             }));
-            let path = DynamicObject::url_path(resource, namespace);
+            let path = DynamicObject::url_path(resource, namespace.as_deref());
             let query = Query {
                 page_size: self.inner.settings.page_size,
                 include: if events || cells.is_some() {
@@ -520,6 +675,7 @@ impl WatchManager {
                 } else {
                     "Metadata"
                 },
+                name: name.clone(),
             };
             let task = tokio::spawn(run(client, path, query, rows.clone(), retry));
             Watch {
@@ -532,11 +688,7 @@ impl WatchManager {
         watch.views += 1;
         let rows = watch.rows.clone();
         drop(watches);
-        rows.lock()
-            .unwrap()
-            .join(sender, self.inner.settings.page_size as usize);
-        Some(Subscription {
-            updates,
+        Some(Lease {
             manager: self.inner.clone(),
             key,
             rows,
@@ -601,7 +753,7 @@ fn shared_client(
     .shared()
 }
 
-impl Drop for Subscription {
+impl Drop for Lease {
     fn drop(&mut self) {
         let mut watches = self.manager.watches.lock().unwrap();
         // A change of identity stops the watch, and a view may open it again before this one leaves.
@@ -626,10 +778,13 @@ impl Drop for Subscription {
 }
 
 async fn stop_after_linger(manager: Weak<Inner>, key: Key, leaves: u64) {
-    let Some(linger) = manager.upgrade().map(|inner| inner.settings.linger) else {
-        return;
-    };
-    tokio::time::sleep(linger).await;
+    // A list may show again soon; the watch of one object costs little to open again.
+    if key.name.is_none() {
+        let Some(linger) = manager.upgrade().map(|inner| inner.settings.linger) else {
+            return;
+        };
+        tokio::time::sleep(linger).await;
+    }
     let Some(manager) = manager.upgrade() else {
         return;
     };
@@ -681,6 +836,30 @@ impl Rows {
         self.subscribers.push(subscriber);
     }
 
+    /// Tells `follower` the version of its object, if the watch has it, then every later change.
+    fn follow(&mut self, mut follower: Follower) {
+        self.followers
+            .retain(|follower| !follower.changes.is_closed());
+        if let Some(row) = self.rows.values().find(|row| follower.follows(row)) {
+            follower.changed(row);
+        }
+        self.followers.push(follower);
+    }
+
+    /// The list ended: an object it did not hold is gone.
+    fn listed(&mut self) {
+        for follower in self.followers.iter_mut().filter(|follower| !follower.found) {
+            follower.deleted();
+        }
+    }
+
+    /// The user may not list or watch the kind.
+    fn refused(&mut self) {
+        for follower in self.followers.drain(..) {
+            follower.tell(ObjectChange::Unwatched);
+        }
+    }
+
     fn fail(&mut self, outage: Outage) {
         self.outage = Some(outage.clone());
         self.send(Update::Failed(outage));
@@ -710,6 +889,11 @@ impl Rows {
                 self.by_time
                     .insert((event_last_seen(&row["object"]), key.clone()));
             }
+            for follower in &mut self.followers {
+                if follower.follows(row) {
+                    follower.changed(row);
+                }
+            }
             self.rows.insert(key, row.clone());
         }
     }
@@ -726,6 +910,9 @@ impl Rows {
     fn clear(&mut self) {
         self.rows.clear();
         self.by_time.clear();
+        for follower in &mut self.followers {
+            follower.found = false;
+        }
     }
 
     /// Drops the rows that happened first while there are more than the cap, as deleted rows for the views.
@@ -773,11 +960,24 @@ fn expired(error: &Error) -> bool {
 }
 
 /// How a watch asks for its rows.
-#[derive(Clone, Copy)]
 struct Query {
     page_size: u32,
     /// `includeObject`: Metadata, or Object for the rows whose view reads more.
     include: &'static str,
+    /// Only the object of this name.
+    name: Option<String>,
+}
+
+impl Query {
+    fn uri(&self, path: &str, parameters: &str) -> String {
+        let include = self.include;
+        let mut uri = format!("{path}?includeObject={include}&{parameters}");
+        if let Some(name) = &self.name {
+            uri.push_str("&fieldSelector=metadata.name%3D");
+            uri.extend(form_urlencoded::byte_serialize(name.as_bytes()));
+        }
+        uri
+    }
 }
 
 fn now_ms() -> u64 {
@@ -814,10 +1014,10 @@ async fn run(
     let mut failures: Option<(u32, u64)> = None;
     loop {
         let result = match version.as_mut() {
-            None => list(&client, &path, query, &rows).await.map(|listed| {
+            None => list(&client, &path, &query, &rows).await.map(|listed| {
                 version = Some(listed);
             }),
-            Some(current) => match open_watch(&client, &path, query.include, current).await {
+            Some(current) => match open_watch(&client, &path, &query, current).await {
                 Ok(events) => {
                     rows.lock().unwrap().reached();
                     let opened = tokio::time::Instant::now();
@@ -840,6 +1040,9 @@ async fn run(
             }
             Err(error) if expired(&error) => version = None,
             Err(error) => {
+                if matches!(&error, Error::Api(status) if status.is_forbidden()) {
+                    rows.lock().unwrap().refused();
+                }
                 let (attempt, since) = failures.get_or_insert((0, now_ms()));
                 *attempt += 1;
                 let outage = Outage {
@@ -863,14 +1066,14 @@ async fn run(
 async fn list(
     client: &Client,
     path: &str,
-    query: Query,
+    query: &Query,
     rows: &Mutex<Rows>,
 ) -> Result<String, Error> {
-    let Query { page_size, include } = query;
+    let page_size = query.page_size;
     let mut next = String::new();
     let mut first = true;
     loop {
-        let uri = format!("{path}?limit={page_size}&includeObject={include}&continue={next}");
+        let uri = query.uri(path, &format!("limit={page_size}&continue={next}"));
         let mut page: Value = heard(client.request(table_request(&uri))).await?;
         let mut rows = rows.lock().unwrap();
         if first {
@@ -897,6 +1100,7 @@ async fn list(
         rows.send(Update::Page(page));
         rows.evict();
         if next.is_empty() {
+            rows.listed();
             return Ok(version);
         }
     }
@@ -905,11 +1109,12 @@ async fn list(
 async fn open_watch(
     client: &Client,
     path: &str,
-    include: &str,
+    query: &Query,
     version: &str,
 ) -> Result<impl Stream<Item = Result<WatchEvent<Value>, Error>> + use<>, Error> {
-    let uri = format!(
-        "{path}?watch=true&allowWatchBookmarks=true&includeObject={include}&timeoutSeconds={WATCH_TIMEOUT_SECONDS}&resourceVersion={version}"
+    let uri = query.uri(
+        path,
+        &format!("watch=true&allowWatchBookmarks=true&timeoutSeconds={WATCH_TIMEOUT_SECONDS}&resourceVersion={version}"),
     );
     heard(client.request_events::<Value>(table_request(&uri))).await
 }
@@ -942,6 +1147,11 @@ async fn follow(
             WatchEvent::Deleted(table) => {
                 for row in table["rows"].as_array().into_iter().flatten() {
                     rows.remove(&row_key(row));
+                    for follower in &mut rows.followers {
+                        if follower.follows(row) {
+                            follower.deleted();
+                        }
+                    }
                 }
                 WatchEvent::Deleted(table)
             }
@@ -1274,6 +1484,7 @@ users: [{ name: admin, user: { token: secret } }]
             context: "lab".into(),
             resource: ApiResource::erase::<k8s_openapi::api::core::v1::Pod>(&()),
             namespace: None,
+            name: None,
         };
         let watch = || Watch {
             views: 1,
@@ -1282,8 +1493,7 @@ users: [{ name: admin, user: { token: secret } }]
             task: tokio::spawn(async {}).abort_handle(),
         };
         let stopped = watch();
-        let old = Subscription {
-            updates: mpsc::unbounded_channel().1,
+        let old = Lease {
             manager: manager.inner.clone(),
             key: key.clone(),
             rows: stopped.rows.clone(),
@@ -1322,6 +1532,7 @@ users: [{ name: admin, user: { token: secret } }]
                 context: context.into(),
                 resource: ApiResource::erase::<k8s_openapi::api::core::v1::Pod>(&()),
                 namespace: Some(kind.into()),
+                name: None,
             };
             let watch = Watch {
                 views: 1,
@@ -1468,6 +1679,7 @@ users: [{ name: admin, user: { token: secret } }]
         let query = Query {
             page_size: 500,
             include: "Metadata",
+            name: None,
         };
         let running = run(
             Client::new(service, "default"),
@@ -1534,5 +1746,255 @@ users: [{ name: admin, user: { token: secret } }]
             matches!(notices.first(), Some(Update::Failed(_))),
             "{notices:?}"
         );
+    }
+
+    /// A cluster whose pod lists hold `pods`, each with its version, and whose watches send the events `send` gives
+    /// them; it refuses every request when `refused`.
+    struct FakeCluster {
+        pods: Mutex<Vec<(&'static str, &'static str)>>,
+        watches: Mutex<Vec<(String, mpsc::UnboundedSender<Value>)>>,
+        asked: Mutex<Vec<String>>,
+        refused: bool,
+    }
+
+    fn pod_row((name, version): (&str, &str)) -> Value {
+        json!({ "cells": [name], "object": { "metadata": {
+            "uid": name, "namespace": "shop", "name": name, "resourceVersion": version,
+        } } })
+    }
+
+    impl FakeCluster {
+        fn new(pods: &[(&'static str, &'static str)], refused: bool) -> Arc<Self> {
+            Arc::new(Self {
+                pods: Mutex::new(pods.to_vec()),
+                watches: Default::default(),
+                asked: Default::default(),
+                refused,
+            })
+        }
+
+        /// A manager whose `lab` context is this cluster, served on a port of this computer.
+        async fn manager(self: &Arc<Self>) -> WatchManager {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let server = format!("http://{}", listener.local_addr().unwrap());
+            let cluster = self.clone();
+            tokio::spawn(async move {
+                loop {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    tokio::spawn(cluster.clone().answer(stream));
+                }
+            });
+            let kubeconfig = serde_json::from_value(json!({
+                "clusters": [{ "name": "lab", "cluster": { "server": server } }],
+                "contexts": [{ "name": "lab", "context": { "cluster": "lab", "user": "admin" } }],
+                "users": [{ "name": "admin", "user": { "token": "secret" } }],
+            }));
+            WatchManager::new(
+                kubeconfig.unwrap(),
+                HashMap::new(),
+                WatchSettings::default(),
+            )
+        }
+
+        /// Answers one request; the end of the connection ends the body.
+        async fn answer(self: Arc<Self>, mut stream: tokio::net::TcpStream) {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+            }
+            let request = String::from_utf8(request).unwrap();
+            let uri = request.split(' ').nth(1).unwrap().to_owned();
+            self.asked.lock().unwrap().push(uri.clone());
+            let status = if self.refused {
+                "403 Forbidden"
+            } else {
+                "200 OK"
+            };
+            let head = format!("HTTP/1.1 {status}\r\nconnection: close\r\n\r\n");
+            stream.write_all(head.as_bytes()).await.unwrap();
+            if self.refused {
+                let status = json!({ "status": "Failure", "message": "", "reason": "Forbidden", "code": 403 });
+                stream
+                    .write_all(status.to_string().as_bytes())
+                    .await
+                    .unwrap();
+            } else if uri.contains("watch=true") {
+                let (sender, mut events) = mpsc::unbounded_channel::<Value>();
+                self.watches.lock().unwrap().push((uri, sender));
+                while let Some(event) = events.recv().await {
+                    if stream
+                        .write_all(format!("{event}\n").as_bytes())
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            } else {
+                let name = uri.split("metadata.name%3D").nth(1);
+                let rows: Vec<_> = (self.pods.lock().unwrap().iter())
+                    .filter(|(pod, _)| name.is_none_or(|name| name == *pod))
+                    .map(|pod| pod_row(*pod))
+                    .collect();
+                let page = json!({ "metadata": { "resourceVersion": "9" }, "columnDefinitions": [], "rows": rows });
+                stream.write_all(page.to_string().as_bytes()).await.unwrap();
+            }
+        }
+
+        /// Sends an event to the open watches that select the pod.
+        fn send(&self, kind: &str, pod: (&str, &str)) {
+            for (uri, watch) in self.watches.lock().unwrap().iter() {
+                if !uri.contains("fieldSelector") || uri.ends_with(&format!("%3D{}", pod.0)) {
+                    let _ =
+                        watch.send(json!({ "type": kind, "object": { "rows": [pod_row(pod)] } }));
+                }
+            }
+        }
+
+        async fn watched(&self, watches: usize) {
+            while self.watches.lock().unwrap().len() < watches {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    }
+
+    fn pods() -> Kind {
+        Kind {
+            resource: ApiResource::erase::<k8s_openapi::api::core::v1::Pod>(&()),
+            namespaced: true,
+        }
+    }
+
+    /// Follows the pod `name`, until the task is aborted.
+    fn follow_pod(
+        manager: &WatchManager,
+        name: &'static str,
+    ) -> (
+        mpsc::UnboundedReceiver<ObjectChange>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let (sender, changes) = mpsc::unbounded_channel();
+        let manager = manager.clone();
+        let task = tokio::spawn(async move {
+            manager
+                .follow_object("lab", &pods(), "shop", name, |change| {
+                    let _ = sender.send(change);
+                })
+                .await
+        });
+        (changes, task)
+    }
+
+    fn changed(version: &str) -> Option<ObjectChange> {
+        Some(ObjectChange::Changed(version.into()))
+    }
+
+    #[tokio::test]
+    async fn follows_an_object_with_a_watch_of_its_own_that_stops_with_it() {
+        let cluster = FakeCluster::new(&[("web", "1"), ("db", "2")], false);
+        let manager = cluster.manager().await;
+        let (mut changes, task) = follow_pod(&manager, "web");
+
+        assert_eq!(changes.recv().await, changed("1"));
+        cluster.watched(1).await;
+        cluster.send("MODIFIED", ("web", "10"));
+        assert_eq!(changes.recv().await, changed("10"));
+        cluster.send("DELETED", ("web", "11"));
+        assert_eq!(changes.recv().await, Some(ObjectChange::Deleted));
+        let asked = cluster.asked.lock().unwrap().clone();
+        assert!(
+            asked
+                .iter()
+                .all(|uri| uri.contains("/namespaces/shop/pods?")
+                    && uri.contains("fieldSelector=metadata.name%3Dweb")),
+            "{asked:?}"
+        );
+
+        task.abort();
+        while manager.open_watches() > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn follows_an_object_on_the_open_watch_of_its_kind_then_alone_once_that_one_stops() {
+        let cluster = FakeCluster::new(&[("web", "1"), ("db", "2")], false);
+        let manager = cluster.manager().await;
+        let mut list = manager
+            .subscribe("lab", &pods().resource, None)
+            .await
+            .unwrap();
+        assert!(matches!(list.updates.recv().await, Some(Update::Page(_))));
+        cluster.watched(1).await;
+
+        let (mut changes, _task) = follow_pod(&manager, "web");
+        assert_eq!(changes.recv().await, changed("1"));
+        cluster.send("MODIFIED", ("db", "10"));
+        cluster.send("MODIFIED", ("web", "11"));
+        assert_eq!(changes.recv().await, changed("11"));
+        assert_eq!(manager.open_watches(), 1);
+
+        // As once the list closed and its linger time is over.
+        *cluster.pods.lock().unwrap() = vec![("web", "12")];
+        manager
+            .inner
+            .watches
+            .lock()
+            .unwrap()
+            .drain()
+            .for_each(|(_, watch)| watch.task.abort());
+        drop(list);
+        assert_eq!(changes.recv().await, changed("12"));
+        cluster.watched(2).await;
+        assert!(
+            cluster.watches.lock().unwrap()[1]
+                .0
+                .contains("fieldSelector")
+        );
+    }
+
+    #[tokio::test]
+    async fn tells_the_follower_of_an_object_it_may_not_watch_once_and_stops_asking() {
+        let cluster = FakeCluster::new(&[], true);
+        let manager = cluster.manager().await;
+        let (mut changes, task) = follow_pod(&manager, "web");
+
+        assert_eq!(changes.recv().await, Some(ObjectChange::Unwatched));
+        task.await.unwrap();
+        assert_eq!(changes.recv().await, None);
+        assert_eq!(cluster.asked.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_list_that_ends_without_a_followed_object_says_it_was_deleted() {
+        let mut rows = Rows::default();
+        let page = |pods: &[(&str, &str)]| json!({ "rows": pods.iter().map(|pod| pod_row(*pod)).collect::<Vec<_>>() });
+        rows.upsert(&mut page(&[("web", "1"), ("db", "2")]));
+        let follow = |rows: &mut Rows, name: &str| {
+            let (changes, received) = mpsc::unbounded_channel();
+            rows.follow(Follower {
+                namespace: "shop".into(),
+                name: name.into(),
+                changes,
+                found: false,
+            });
+            received
+        };
+        let (mut web, mut db) = (follow(&mut rows, "web"), follow(&mut rows, "db"));
+
+        rows.clear();
+        rows.upsert(&mut page(&[("db", "3")]));
+        rows.listed();
+
+        assert_eq!(web.try_recv().ok(), changed("1"));
+        assert_eq!(web.try_recv().ok(), Some(ObjectChange::Deleted));
+        assert_eq!(db.try_recv().ok(), changed("2"));
+        assert_eq!(db.try_recv().ok(), changed("3"));
+        assert!(db.try_recv().is_err());
+
+        drop(web);
+        let _again = follow(&mut rows, "db");
+        assert_eq!(rows.followers.len(), 2);
     }
 }
