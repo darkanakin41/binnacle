@@ -2,6 +2,9 @@
 import type { Status } from "./theme/status";
 import type { Answer } from "./metrics";
 
+/** Why the pods of a workload are not healthy, see crates/binnacle-kube/src/cause.rs. */
+export type Reason = "memory" | "image" | "config" | "crash" | "evicted" | "unscheduled" | "lost" | "notReady" | "starting" | "other";
+/** Something that needs attention: a workload with its pods as one, or another object. */
 export type Concern = {
   status: Status;
   title: string;
@@ -11,7 +14,12 @@ export type Concern = {
   namespace: string;
   name: string;
   cause: string;
+  /** How much of the workload it affects, such as `2 of 3 pods, 7 restarts`. */
+  scope: string;
   next: string;
+  reason: Reason | null;
+  /** The pod whose logs, events and use tell more. */
+  pod: string | null;
   fromMetrics: boolean;
 };
 /** CPU in cores, memory in bytes; `used` is null without the metrics API. */
@@ -29,21 +37,24 @@ export type Overview = {
   nodes: NodeUse[];
   namespaces: Heavy[];
   workloads: Heavy[];
+  /** Why some lists failed, each a sentence; what they hold is missing from the rest. */
+  failures: string[];
 };
 
 /** A tab of the object's detail that a concern opens at. */
 export type ConcernView = "overview" | "metrics" | "logs" | "events" | "yaml" | "pods";
-export type ConcernAction = { label: string; view: ConcernView };
+/** `resource` is the object of the concern, or the pod that tells more about it. */
+export type ConcernAction = { label: string; view: ConcernView; resource: Pick<Concern, "group" | "kind" | "namespace" | "name"> };
 
-/** The one or two next actions of a concern, each a tab of the object's detail, from what is wrong with it. */
-export function concernActions({ kind, group, title, fromMetrics }: Concern): ConcernAction[] {
-  if (group === "" && kind === "Node") return [{ label: "Open", view: "overview" }, { label: "Pods", view: "pods" }];
-  if (group === "" && kind === "Pod") {
-    if (fromMetrics) return [{ label: "Metrics", view: "metrics" }, { label: "Edit limits", view: "yaml" }];
-    // The title of an unhealthy object is its kind, then the reason its Status cell gives.
-    if (/ (CrashLoopBackOff|Error|OOMKilled)$/.test(title)) return [{ label: "Logs", view: "logs" }, { label: "Events", view: "events" }];
-  }
-  return [{ label: "Events", view: "events" }, { label: "Open", view: "overview" }];
+/** The one or two next actions of a concern, each a tab of the detail of the object or of its pod, from what is wrong. */
+export function concernActions({ group, kind, namespace, name, reason, pod, fromMetrics }: Concern): ConcernAction[] {
+  const object = { group, kind, namespace, name };
+  const own = pod === null ? object : { group: "", kind: "Pod", namespace, name: pod };
+  const open: ConcernAction = { label: "Open", view: "overview", resource: object };
+  if (group === "" && kind === "Node") return [open, { label: "Pods", view: "pods", resource: object }];
+  if (fromMetrics) return [{ label: "Metrics", view: "metrics", resource: own }, { label: "Edit limits", view: "yaml", resource: object }];
+  if (reason === "crash" || reason === "memory" || reason === "notReady") return [{ label: "Logs", view: "logs", resource: own }, open];
+  return [{ label: "Events", view: "events", resource: own }, open];
 }
 
 /** The pack panel whose query gives the share of throttled CPU periods of every pod. */
@@ -53,23 +64,37 @@ export const THROTTLING_WINDOW = "5m";
 /** A pod throttled in this share of its CPU periods or more needs attention. */
 const THROTTLED = 0.25;
 
-/** A warning for each pod throttled in THROTTLED of its CPU periods or more, from the answer of the throttling query. */
+// The suffixes Kubernetes gives the pods of a Deployment or a DaemonSet, whose random parts have no vowel, and of a
+// StatefulSet. The metric names no owner, so this only names the entry; its actions open the pod itself.
+const POD_SUFFIX = /(-[bcdfghjklmnpqrstvwxz2456789]{6,10})?-[bcdfghjklmnpqrstvwxz2456789]{5}$|-\d+$/;
+
+/** A warning for each workload with pods throttled in THROTTLED of their CPU periods or more, from the answer of the throttling query. */
 export function throttled(answer: Answer): Concern[] {
-  return answer.rows.flatMap(({ labels, value }) => {
+  const workloads = new Map<string, { workload: string; namespace: string; pods: { name: string; share: number }[] }>();
+  for (const { labels, value } of answer.rows) {
     const share = Number(value);
-    if (!(share >= THROTTLED) || !labels.pod) return [];
-    return [
-      {
-        status: "pend",
-        title: "CPU-throttled",
-        group: "",
-        kind: "Pod",
-        namespace: labels.namespace ?? "",
-        name: labels.pod,
-        cause: `Throttled in ${Math.round(share * 100)}% of its CPU periods over the last ${THROTTLING_WINDOW}.`,
-        next: "Raise or remove its CPU limit: throttling slows it down without any restart to show it.",
-        fromMetrics: true,
-      },
-    ];
+    if (!(share >= THROTTLED) || !labels.pod) continue;
+    const [namespace, workload] = [labels.namespace ?? "", labels.pod.replace(POD_SUFFIX, "")];
+    const key = `${namespace}/${workload}`;
+    const found = workloads.get(key) ?? { workload, namespace, pods: [] };
+    workloads.set(key, found);
+    found.pods.push({ name: labels.pod, share });
+  }
+  return [...workloads.values()].map(({ workload, namespace, pods }) => {
+    const worst = pods.reduce((most, pod) => (pod.share > most.share ? pod : most));
+    return {
+      status: "pend",
+      title: `${workload} is CPU-throttled`,
+      group: "",
+      kind: "Pod",
+      namespace,
+      name: worst.name,
+      cause: `Throttled in ${Math.round(worst.share * 100)}% of its CPU periods over the last ${THROTTLING_WINDOW}.`,
+      scope: pods.length > 1 ? `${pods.length} pods` : "",
+      next: "Raise or remove its CPU limit: throttling slows it down without any restart to show it.",
+      reason: null,
+      pod: worst.name,
+      fromMetrics: true,
+    };
   });
 }

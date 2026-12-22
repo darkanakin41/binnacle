@@ -123,6 +123,7 @@ impl TableViews {
 
     fn flush(&self) {
         for view in self.views.lock().unwrap().values_mut() {
+            view.store.time_out();
             if view.store.rev() == view.flushed_rev {
                 continue;
             }

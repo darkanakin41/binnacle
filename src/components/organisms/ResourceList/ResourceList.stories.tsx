@@ -112,6 +112,33 @@ export const Default: Story = {
   },
 };
 
+const workload = (name: string, ready: string, health: Health): Row => ({ ...pod("shop", name, ready, "", "", 40 * 1440, health), cells: [name, ready, 2, ""] });
+
+/** Workloads and the pods that run but are not ready show the label of their health: the server gives them no such Status. */
+export const WorkloadStatus: Story = {
+  args: {
+    label: "Deployments",
+    columns: [COLUMNS[0], COLUMNS[1], { name: "Up-to-date", type: "integer", format: "", priority: 0 }, COLUMNS[4], COLUMNS[2]],
+    rows: [
+      workload("checkout-worker", "0/2", { status: "fail", problem: true, label: "Failing" }),
+      workload("zigbee2mqtt", "1/2", { status: "pend", problem: true, label: "Not ready" }),
+      workload("api", "2/3", { status: "pend", problem: false, label: "Rolling out" }),
+      workload("web", "3/3", { status: "ok", problem: false, label: "Available" }),
+      workload("batch", "0/0", { status: "ok", problem: false, label: "Scaled to 0" }),
+    ],
+    counts: { statuses: { fail: 1, pend: 2, ok: 2 }, problems: 2, managers: { "": 5 }, values: {} },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("button", { name: /^Problems/ })).toHaveTextContent("Problems 2");
+    const status = (name: RegExp) => canvas.getByRole("row", { name }).querySelector<HTMLElement>(".status")!;
+    await expect(status(/checkout-worker/)).toHaveTextContent("Failing");
+    await expect(status(/checkout-worker/).getAttribute("style")).toContain("var(--fail)");
+    await expect(status(/zigbee2mqtt/)).toHaveTextContent("Not ready");
+    await expect(status(/zigbee2mqtt/).getAttribute("style")).toContain("var(--pend)");
+    await expect(status(/batch/)).toHaveTextContent("Scaled to 0");
+  },
+};
+
 /** On the rows, / goes to the filter; Esc back on the rows closes the detail and clears the filter. */
 export const FilterKeys: Story = {
   args: { onClose: fn() },

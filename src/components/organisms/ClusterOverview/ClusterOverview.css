@@ -108,9 +108,15 @@
 }
 
 .ov-cause,
-.ov-next {
+.ov-next,
+.ov-scope {
   font-size: var(--t12);
   color: var(--fg2);
+  overflow-wrap: anywhere;
+}
+
+.ov-scope {
+  color: var(--fg3);
 }
 
 .ov-next {
@@ -119,6 +125,7 @@
 
 .ov-tag {
   margin-left: var(--s2);
+  white-space: nowrap;
   padding: 0 var(--s1);
   border: 1px solid var(--line);
   border-radius: var(--r1);

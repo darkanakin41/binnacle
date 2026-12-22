@@ -53,12 +53,11 @@ export function listColumns(columns: ServerColumn[], namespaced: boolean, metric
           width: 168,
           sortable: true,
           render: (row) => {
-            const cell = text(row.cells[index]);
-            const { status } = row.health;
+            const { status, label } = row.health;
             return (
               <span className="status" style={{ color: STATUS[status].color }}>
                 <StatusIcon status={status} />
-                {cell}
+                {label ?? text(row.cells[index])}
               </span>
             );
           },

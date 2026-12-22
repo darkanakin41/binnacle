@@ -12,47 +12,69 @@ const concern = (extra: Partial<Concern> & Pick<Concern, "title" | "name">): Con
   kind: "Pod",
   namespace: "apps",
   cause: "",
-  next: "Open it and read its conditions and events.",
+  scope: "",
+  next: "",
+  reason: null,
+  pod: null,
   fromMetrics: false,
   ...extra,
 });
 const UNHEALTHY: Concern[] = [
   concern({
     status: "fail",
-    title: "Pod CrashLoopBackOff",
-    name: "open-webui-6c8d9b7f4-q7m2x",
-    cause: "Ready 0/1, Restarts 14 (2m ago), Age 3h",
-    next: "Open it and read the logs of the last run, then its events.",
+    title: "open-webui is out of memory",
+    group: "apps",
+    kind: "Deployment",
+    name: "open-webui",
+    cause: "Container open-webui reached its 256Mi memory limit (OOMKilled).",
+    scope: "2 of 2 pods, 14 restarts",
+    next: "Raise its memory limit, or find what uses the memory.",
+    reason: "memory",
+    pod: "open-webui-6c8d9b7f4-q7m2x",
   }),
   concern({
     status: "fail",
-    title: "Certificate not ready",
+    title: "image-resizer cannot find its image",
+    group: "apps",
+    kind: "Deployment",
+    name: "image-resizer",
+    cause: "The registry has no image registry.lan/image-resizer:2.4.0.",
+    scope: "1 of 1 pod",
+    next: "Check the image name and tag, and the pull secret of the pod.",
+    reason: "image",
+    pod: "image-resizer-6c4b9d7f8-2gbhh",
+  }),
+  concern({
+    status: "fail",
+    title: "Certificate forgejo-tls is late to renew",
     group: "cert-manager.io",
     kind: "Certificate",
     name: "forgejo-tls",
-    cause: "Ready False, Age 2d",
-    next: "Open it and read the status of its CertificateRequest and challenges.",
+    cause: "Due on 2026-12-01, expires on 2026-12-31.",
+    next: "Read the status of its CertificateRequest and challenges.",
   }),
   concern({
     status: "unk",
-    title: "Node NotReady",
+    title: "Node k3s-pi-1 is not ready",
     kind: "Node",
     namespace: "",
     name: "k3s-pi-1",
-    cause: "Age 210d",
+    cause: "Kubelet stopped posting node status.",
     next: "Check the kubelet and the network of the node.",
   }),
 ];
 const WARNINGS: Concern[] = [
   concern({
-    title: "CPU-throttled",
+    title: "authentik-worker is CPU-throttled",
     name: "authentik-worker-6f9b8c7d5-c8v2m",
     cause: "Throttled in 34% of its CPU periods over the last 5m.",
+    scope: "3 pods",
     next: "Raise or remove its CPU limit: throttling slows it down without any restart to show it.",
+    pod: "authentik-worker-6f9b8c7d5-c8v2m",
     fromMetrics: true,
   }),
   concern({
-    title: "Node close to memory pressure",
+    title: "Node k3s-w-2 is close to memory pressure",
     kind: "Node",
     namespace: "",
     name: "k3s-w-2",
@@ -61,11 +83,14 @@ const WARNINGS: Concern[] = [
     fromMetrics: true,
   }),
   concern({
-    title: "Close to its memory limit",
+    title: "loki is close to its memory limit",
+    group: "apps",
+    kind: "StatefulSet",
     namespace: "monitoring",
-    name: "loki-0",
+    name: "loki",
     cause: "Container loki uses 540Mi of its 600Mi limit (90%).",
     next: "Raise its memory limit, or find what keeps growing: at the limit it is OOM killed.",
+    pod: "loki-0",
     fromMetrics: true,
   }),
 ];
@@ -78,7 +103,7 @@ const node = (name: string, cpu: number | null, memory: number | null, extra = {
   ...extra,
 });
 const OVERVIEW: Overview = {
-  concerns: [...UNHEALTHY.slice(0, 2), ...WARNINGS, UNHEALTHY[2]],
+  concerns: [...UNHEALTHY.slice(0, 3), ...WARNINGS, UNHEALTHY[3]],
   healthy: 103,
   metrics: true,
   cpu: { used: 10.1, requested: 14.2, allocatable: 31.2 },
@@ -99,6 +124,7 @@ const OVERVIEW: Overview = {
     { name: "monitoring/sts/loki", cpu: 0.2, memory: 540 * MI },
     { name: "apps/deploy/authentik-server", cpu: 0.4, memory: 512 * MI },
   ],
+  failures: [],
 };
 
 const meta = {
@@ -113,17 +139,21 @@ type Story = StoryObj<typeof meta>;
 /** With the metrics API and a PromQL source: unhealthy objects and metric warnings, worst first, and the use. */
 export const WithMetrics: Story = {
   play: async ({ canvas, args }) => {
-    await expect(canvas.getByRole("heading", { name: "6 things need attention" })).toBeVisible();
-    await expect(canvas.getByText("3 unhealthy objects and 3 metric warnings · worst first")).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: "7 things need attention" })).toBeVisible();
+    await expect(canvas.getByText("4 unhealthy and 3 metric warnings · worst first")).toBeVisible();
     const rows = canvas.getAllByRole("listitem").filter((item) => item.closest('[aria-label="Needs attention"]'));
-    await expect(rows[0]).toHaveTextContent("Pod CrashLoopBackOff");
-    await expect(rows[0]).toHaveTextContent("Open it and read the logs of the last run");
+    // The pods of a workload are one entry, with the cause and how many it affects.
+    await expect(rows[0]).toHaveTextContent("open-webui is out of memory");
+    await expect(rows[0]).toHaveTextContent("Container open-webui reached its 256Mi memory limit (OOMKilled).");
+    await expect(rows[0]).toHaveTextContent("2 of 2 pods, 14 restarts");
     await expect(canvas.getAllByText("from metrics")).toHaveLength(3);
-    // Each concern offers its next actions, each a tab of the object's detail.
+    // Each concern offers its next actions, each a tab of the detail of the object, or of the pod that tells more.
     await userEvent.click(canvas.getByRole("button", { name: "Logs: Pod open-webui-6c8d9b7f4-q7m2x" }));
-    await expect(args.onOpen).toHaveBeenCalledWith(OVERVIEW.concerns[0], "logs");
-    await userEvent.click(canvas.getByRole("button", { name: "Edit limits: Pod loki-0" }));
-    await expect(args.onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: "loki-0" }), "yaml");
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "", kind: "Pod", namespace: "apps", name: "open-webui-6c8d9b7f4-q7m2x" }, "logs");
+    await userEvent.click(canvas.getByRole("button", { name: "Open: Deployment open-webui" }));
+    await expect(args.onOpen).toHaveBeenCalledWith({ group: "apps", kind: "Deployment", namespace: "apps", name: "open-webui" }, "overview");
+    await userEvent.click(canvas.getByRole("button", { name: "Edit limits: StatefulSet loki" }));
+    await expect(args.onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: "loki" }), "yaml");
     await userEvent.click(canvas.getByRole("button", { name: "Pods: Node k3s-w-2" }));
     await expect(args.onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: "k3s-w-2" }), "pods");
     await expect(canvas.getByRole("button", { name: "Events: Certificate forgejo-tls" })).toBeVisible();
@@ -150,12 +180,26 @@ export const WithoutMetrics: Story = {
     notes: ["CPU throttling needs a PromQL source: connect one in Settings > Clusters > homelab > Metrics."],
   },
   play: async ({ canvas }) => {
-    await expect(canvas.getByRole("heading", { name: "3 things need attention" })).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: "4 things need attention" })).toBeVisible();
     await expect(canvas.queryByText("from metrics")).toBeNull();
     await expect(canvas.getByText(/requests only: no metrics API/)).toBeVisible();
     await expect(canvas.getByRole("img", { name: "CPU: requested 14.2, allocatable 31.2 cores" })).toBeVisible();
     await expect(canvas.getByText(/Needs the metrics API/)).toBeVisible();
     await expect(canvas.getByText(/CPU throttling needs a PromQL source/)).toBeVisible();
+  },
+};
+
+/** Some lists failed: what could be read still shows, and nothing claims that the rest is healthy. */
+export const PartlyRead: Story = {
+  args: {
+    overview: { ...OVERVIEW, concerns: [], healthy: 64, failures: ["Not checked: you may not list nodes."] },
+    notes: ["Not checked: you may not list nodes."],
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("heading", { name: "Nothing found, but some checks failed" })).toBeVisible();
+    await expect(canvas.getByText("What was checked is healthy: 64 objects.")).toBeVisible();
+    await expect(canvas.getByText("Not checked: you may not list nodes.")).toBeVisible();
+    await expect(canvas.getByRole("img", { name: "CPU: used 10.1, requested 14.2, allocatable 31.2 cores" })).toBeVisible();
   },
 };
 

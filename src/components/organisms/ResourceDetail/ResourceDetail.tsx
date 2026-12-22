@@ -139,11 +139,13 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
     event.preventDefault();
     button.click();
   };
-  // The list's health shows when the object reports no status of its own, such as an HPA at its maximum, or when it
-  // finds a problem the status misses, such as a Ready Certificate that is late to renew.
-  const health = detail?.health.status;
+  // The label of the list's health comes first, so both say the same, but for a deletion. Its status shows when the
+  // object reports none of its own, such as an HPA at its maximum, or when it finds a problem that status misses, such
+  // as a Ready Certificate that is late to renew.
   const own = object && summaryStatus(object);
-  const summary = object && (own && !(detail.health.problem && own.status === "ok") ? own : health && health !== "ok" ? { status: health, reason: undefined } : undefined);
+  const { status: health, label, problem } = detail?.health ?? { status: "ok", problem: false };
+  const listed = { status: health, reason: label };
+  const summary = !object ? undefined : own?.status === "term" ? own : label ? listed : own && !(problem && own.status === "ok") ? own : health !== "ok" ? listed : undefined;
   const refs = object ? related(object) : [];
   const guess = detail && guessedOwner(kind, detail.provenance);
   const created = object?.metadata.creationTimestamp;

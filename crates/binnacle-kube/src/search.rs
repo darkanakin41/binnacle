@@ -97,7 +97,7 @@ fn rows<'a>(kind: &'a Kind, page: &'a Table) -> impl Iterator<Item = Found> + 'a
             kind: kind.resource.kind.clone(),
             namespace: namespace.into(),
             name: name.into(),
-            health: summary(columns, cells).map(|text| Summary {
+            health: summary(columns, cells, health.label).map(|text| Summary {
                 status: health.status,
                 text,
             }),
@@ -106,13 +106,22 @@ fn rows<'a>(kind: &'a Kind, page: &'a Table) -> impl Iterator<Item = Found> + 'a
     )
 }
 
-/// The status cell `health::evaluate` reads first, shortened: the Status or Health Status, else the Ready cell.
-fn summary(columns: &[Column], cells: &[Value]) -> Option<String> {
+/// The status cell `health::evaluate` reads first, shortened: the Status, or the label shown instead, or Health Status,
+/// else the Ready cell.
+fn summary(columns: &[Column], cells: &[Value], label: Option<&str>) -> Option<String> {
     let text = |name| cell(columns, cells, name);
     if let Some(status) = text("Status").or_else(|| text("Health Status")) {
-        return Some(status.replace("CrashLoopBackOff", "CrashLoop"));
+        return Some(
+            label
+                .unwrap_or(status)
+                .replace("CrashLoopBackOff", "CrashLoop"),
+        );
     }
-    Some(match text("Ready")? {
+    // The Ready cell of a DaemonSet is a number.
+    let Some(ready) = text("Ready") else {
+        return label.map(Into::into);
+    };
+    Some(match ready {
         "True" => "Ready".into(),
         "False" => "Not ready".into(),
         progress if progress.contains('/') => format!("{progress} ready"),
@@ -212,6 +221,7 @@ mod tests {
             json!([
                 row("web", json!(["web", "0/1", "CrashLoopBackOff", 5, "1d"])),
                 row("db", json!(["db", "1/1", "Running", 0, "1d"])),
+                row("api", json!(["api", "0/1", "Running", 0, "1d"])),
             ]),
         );
         let deployments = table(
@@ -233,11 +243,12 @@ mod tests {
             [
                 Some((Status::Failing, "CrashLoop".to_owned())),
                 Some((Status::Ok, "Running".to_owned())),
+                Some((Status::Pending, "Not ready".to_owned())),
             ]
         );
         assert_eq!(
             health(&kind("apps", "Deployment"), &deployments),
-            [Some((Status::Ok, "0/1 ready".to_owned()))]
+            [Some((Status::Failing, "0/1 ready".to_owned()))]
         );
         let route = rows(&kind("traefik.io", "IngressRoute"), &routes)
             .next()

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ConnectError;
-use crate::health::{Status, evaluate};
+use crate::health::{Dates, Status, evaluate};
 use crate::store::Column;
 use crate::watch::table_request;
 
@@ -72,7 +72,7 @@ pub async fn pods(
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let meta = &row["object"]["metadata"];
-            let health = evaluate("Pod", &columns, cells);
+            let health = evaluate("Pod", &columns, cells, &Dates::of(meta));
             let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
             LogPod {
                 name: text(&meta["name"]),
