@@ -242,7 +242,7 @@ export const FieldConflict: Story = {
 const GUARD = editGuard(
   DEPLOYMENT,
   { managedBy: null, deployedBy: { kind: "Argo CD", name: "web", confidence: "med", source: "annotation argocd.argoproj.io/tracking-id" }, lastWrittenBy: null },
-  { namespace: "argocd", name: "web", automated: true, selfHeal: true },
+  { namespace: "argocd", name: "web", automated: true, selfHeal: true, source: null },
 )!;
 
 /** The confirm of a managed object, which ResourceView shows, declined: the review stays, with nothing refused. */

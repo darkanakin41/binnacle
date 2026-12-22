@@ -23,7 +23,7 @@ const DETAIL = {
   events: [],
   children: [child("web-a"), child("web-b")],
   nextRun: null,
-  argoApplication: { namespace: "argocd", name: "shop", automated: true, selfHeal: true },
+  argoApplication: { namespace: "argocd", name: "shop", automated: true, selfHeal: true, source: null },
   upstream: [],
   certificate: null,
   routes: [],
@@ -138,6 +138,30 @@ export const DeleteManaged: Story = {
     await waitFor(() => expect(dialog).toHaveTextContent("This also deletes 2 pods and 2 ReplicaSets, with the rollback history."));
     await expect(canvas.getByRole("note")).toHaveTextContent("This Deployment is deployed by Argo CD app shop");
     await expect(canvas.getByRole("note")).toHaveTextContent("Self-heal is on, so Argo CD creates it again at once. To remove it for good, delete it in Git.");
+  },
+};
+
+/** An Argo CD Application with the resources finalizer takes what it deployed with it. */
+export const DeleteApplication: Story = {
+  args: { resource: { context: "k3d", group: "argoproj.io", kind: "Application", namespace: "argocd", name: "shop" } },
+  beforeEach: () => {
+    detail = {
+      ...DETAIL,
+      object: {
+        apiVersion: "argoproj.io/v1alpha1",
+        kind: "Application",
+        metadata: { ...DEPLOYMENT.metadata, name: "shop", namespace: "argocd", uid: "shop", finalizers: ["resources-finalizer.argocd.argoproj.io"] },
+        spec: { destination: { server: "https://kubernetes.default.svc", namespace: "shop" } },
+        status: { sync: { status: "Synced" }, health: { status: "Healthy" }, resources: ["web", "api"].map((name) => ({ group: "apps", kind: "Deployment", namespace: "shop", name, status: "Synced" })) },
+      },
+      children: [],
+      argoApplication: null,
+      provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null },
+    } as unknown as typeof DETAIL;
+  },
+  play: async ({ canvas }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Delete" }));
+    await expect(canvas.getByRole("dialog", { name: "Delete application shop?" })).toHaveTextContent("Argo CD also deletes what this Application deployed: 2 objects (2 Deployment).");
   },
 };
 

@@ -1,5 +1,6 @@
 // What controls an object, evaluated in Rust: crates/binnacle-kube/src/provenance.rs.
 import type { Provenance as Row } from "./components/molecules/ManagedBy/ManagedBy";
+import { gitFolder, type GitFolder, type GitSource } from "./gitFolder";
 import { related, type KubeObject, type Ref } from "./components/organisms/ResourceDetail/summary";
 
 export type Confidence = "high" | "med" | "low";
@@ -46,13 +47,13 @@ export function guessedOwner(kind: string, { managedBy, deployedBy, lastWrittenB
 }
 
 /** As `resource_detail` returns it: crates/binnacle-kube/src/detail.rs. */
-export type ArgoApplication = { namespace: string; name: string; automated: boolean; selfHeal: boolean };
+export type ArgoApplication = { namespace: string; name: string; automated: boolean; selfHeal: boolean; source: GitSource | null };
 
 /**
  * The warning before a change to an object that something else reconciles, and the object to change instead. `deletion`
- * replaces `text` before a delete.
+ * replaces `text` before a delete, and `git` is the folder that holds the manifests.
  */
-export type Guard = { headline: string; text: string; deletion: string; link?: { label: string; ref: Ref } };
+export type Guard = { headline: string; text: string; deletion: string; link?: { label: string; ref: Ref }; git?: GitFolder };
 
 // Flux labels its objects with the name and the namespace of the HelmRelease or Kustomization that applied them.
 const FLUX: Record<string, { group: string; kind: string }> = {
@@ -98,6 +99,7 @@ export function editGuard(
       text: `${sync("reverts", "revert", "this change")} Change it in Git to keep it.`,
       deletion: `${sync("creates", "create", "it again")} To remove it for good, delete it in Git.`,
       link: argo ? { label: "Open the Application instead", ref: { group: "argoproj.io", kind: "Application", namespace: argo.namespace, name: argo.name } } : undefined,
+      git: argo?.source ? gitFolder(argo.source) : undefined,
     };
   }
   const flux = FLUX[deployedBy.kind];

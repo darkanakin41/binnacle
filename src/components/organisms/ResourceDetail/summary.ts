@@ -18,6 +18,7 @@ export type KubeObject = {
     labels?: Record<string, string>;
     annotations?: Record<string, string>;
     ownerReferences?: OwnerReference[];
+    finalizers?: string[];
   };
   spec?: { nodeName?: string; replicas?: number; unschedulable?: boolean; suspend?: boolean; scaleTargetRef?: { kind: string; name: string } };
   status?: { phase?: string; podIP?: string; conditions?: Condition[]; containerStatuses?: ContainerStatus[] };

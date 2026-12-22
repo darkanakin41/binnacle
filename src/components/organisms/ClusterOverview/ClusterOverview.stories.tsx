@@ -203,10 +203,12 @@ export const PartlyRead: Story = {
   },
 };
 
-/** A healthy cluster says so first. */
+/** A healthy cluster says so first, and leads to the problems of the others. */
 export const Healthy: Story = {
-  args: { overview: { ...OVERVIEW, concerns: [] } },
-  play: async ({ canvas }) => {
+  args: { overview: { ...OVERVIEW, concerns: [] }, onAllClusters: fn() },
+  play: async ({ canvas, args }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Problems of all clusters" }));
+    await expect(args.onAllClusters).toHaveBeenCalled();
     await expect(canvas.getByRole("heading", { name: "Nothing needs attention" })).toBeVisible();
     await expect(canvas.getByText("Everything is healthy: 103 objects checked.")).toBeVisible();
   },

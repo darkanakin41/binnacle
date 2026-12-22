@@ -45,6 +45,8 @@ let tables: Map<number, { kind: string; updates: Channel<Window | Notice> }>;
 let rows: Record<string, Row[]>;
 /** The verbs the user may not use. */
 let denied: string[];
+/** The answers of a second cluster, which only some stories have. */
+let garage: (() => unknown) | undefined;
 const windowOf = (kind: string): Window => {
   const all = rows[kind];
   return { total: all.length, offset: 0, count: all.length, all: all.length, hidden: 0, columns: COLUMNS, rows: all, counts: { statuses: { ok: all.length }, problems: 0, managers: {}, values: {} } };
@@ -55,12 +57,12 @@ const ANSWERS: Record<string, (args: any) => unknown> = {
   load_app_settings: () => ({ checkUpdates: false, lastSeenVersion: "0.7.0" }),
   load_favourites: () => [],
   load_cluster_settings: () => ({ homelab: { pinned: ["/Pod", "/Secret"] } }),
-  list_clusters: () => [{ context: "homelab", server: "https://10.0.0.1:6443", source: null, snapshot: null }],
+  list_clusters: () => ["homelab", ...(garage ? ["garage"] : [])].map((context) => ({ context, server: "https://10.0.0.1:6443", source: null, snapshot: null })),
   refused_kubeconfigs: () => [],
   connect_cluster: () => SNAPSHOT,
   cluster_status: () => ({ watches: 1, objects: 3, down: 0, latencyMs: 9 }),
   cluster_identity: () => ({ user: "admin", groups: [], impersonated: false }),
-  cluster_overview: () => new Promise(() => {}),
+  cluster_overview: ({ context }) => (context === "garage" ? garage!() : new Promise(() => {})),
   sidebar_kinds: () => KINDS,
   sidebar_problems: () => ({ problems: {}, at: 0 }),
   can_i: ({ kind, verb }) => ({ allowed: !denied.includes(verb), reason: "", plural: `${kind.toLowerCase()}s` }),
@@ -91,6 +93,7 @@ const meta = {
     localStorage.clear();
     tables = new Map();
     denied = [];
+    garage = undefined;
     rows = { Pod: [row("api-7d9f8c6b5-xkuri"), row("web-5c9f7d6b4-ejtqn")], Secret: [row("db-password")] };
     mockIPC((command, args) => ANSWERS[command]?.(args) ?? null);
     return clearMocks;
@@ -196,5 +199,49 @@ export const FocusFollowsWhatOpens: Story = {
     await waitFor(() => expect(canvas.getByRole("row", { name: /worker-0/ })).toHaveFocus());
     await userEvent.keyboard("k");
     await expect(canvas.getByRole("row", { name: /api-7d9f8c6b5-xkuri/ })).toHaveFocus();
+  },
+};
+
+const CAPACITY = { used: null, requested: 1, allocatable: 4 };
+const BROKEN = {
+  concerns: [{ status: "fail", title: "db is in a crash loop", group: "", kind: "Pod", namespace: "shop", name: "db", cause: "", scope: "", next: "", reason: null, pod: null, fromMetrics: false }],
+  healthy: 3,
+  metrics: false,
+  cpu: CAPACITY,
+  memory: CAPACITY,
+  nodes: [],
+  namespaces: [],
+  workloads: [],
+  failures: [],
+};
+
+/** The problems of every cluster in one list: a cluster that does not answer holds back no other, a failure names its cluster, and a problem opens on its own cluster. */
+export const ProblemsOfAllClusters: Story = {
+  beforeEach: () => {
+    garage = () => BROKEN;
+  },
+  play: async ({ canvas }) => {
+    await userEvent.click((await canvas.findAllByRole("button", { name: "Connect" }))[0]);
+    await waitFor(() => expect(canvas.getByRole("tab", { name: "Home" })).toHaveAttribute("aria-selected", "false"));
+    await userEvent.click(canvas.getByRole("tab", { name: "Home" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(canvas.getByRole("tab", { name: "Home" })).toHaveAttribute("aria-selected", "false"));
+    await userEvent.click(canvas.getByRole("tab", { name: "homelab" }));
+    // The Overview of homelab never answers here, so the palette opens the list.
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await userEvent.type(await canvas.findByRole("combobox"), ">problems");
+    await userEvent.keyboard("{Enter}");
+    const fleet = (await canvas.findByRole("heading", { name: "Problems of all clusters" })).closest<HTMLElement>(".fleet")!;
+    await expect(await within(fleet).findByText("db is in a crash loop")).toBeVisible();
+    await expect(within(fleet).getByRole("status")).toHaveTextContent("1 problem on 1 of 2 clusters, reading 1");
+
+    garage = () => {
+      throw { kind: "failed", message: "no route to host" };
+    };
+    await userEvent.click(within(fleet).getByRole("button", { name: "Refresh" }));
+    await expect(await within(fleet).findByRole("alert")).toHaveTextContent("Cannot read garageno route to host");
+    await userEvent.click(within(fleet).getByRole("button", { name: "Open: Pod db on garage" }));
+    await expect(await canvas.findByRole("tab", { name: "Pod db" })).toBeVisible();
+    await expect(canvas.getByRole("tab", { name: "garage" })).toHaveAttribute("aria-selected", "true");
   },
 };

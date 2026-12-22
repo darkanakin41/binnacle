@@ -37,13 +37,14 @@ test("low confidence on both layers warns of nothing", () => {
 });
 
 test("Argo CD says what its sync policy does, or what it may do when the Application is unreadable", () => {
-  const argo = (automated: boolean, selfHeal: boolean) => editGuard(secret, provenance(null, owner("Argo CD", "web")), { namespace: "argocd", name: "web", automated, selfHeal });
+  const argo = (automated: boolean, selfHeal: boolean) => editGuard(secret, provenance(null, owner("Argo CD", "web")), { namespace: "argocd", name: "web", automated, selfHeal, source: { repoUrl: "https://github.com/acme/ops", path: "web", revision: "" } });
   expect(argo(true, true)?.text).toBe("Self-heal is on, so Argo CD reverts this change at once. Change it in Git to keep it.");
   expect(argo(true, true)?.deletion).toBe("Self-heal is on, so Argo CD creates it again at once. To remove it for good, delete it in Git.");
   expect(argo(false, false)?.deletion).toBe("Auto-sync is off, so the next sync creates it again. To remove it for good, delete it in Git.");
   expect(argo(true, false)?.text).toMatch(/^Auto-sync is on without self-heal/);
   expect(argo(false, false)?.text).toMatch(/^Auto-sync is off/);
   expect(argo(true, true)?.link).toEqual({ label: "Open the Application instead", ref: { group: "argoproj.io", kind: "Application", namespace: "argocd", name: "web" } });
+  expect(argo(true, true)?.git).toEqual({ host: "GitHub", url: "https://github.com/acme/ops/tree/HEAD/web" });
 
   const unknown = editGuard(secret, provenance(null, owner("Argo CD", "web")), null);
   expect(unknown?.headline).toBe("This Secret is deployed by Argo CD app web");

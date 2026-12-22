@@ -126,6 +126,7 @@ async fn reads_the_sync_policy_of_the_application_a_tracking_id_names() {
                 name: name.into(),
                 automated,
                 self_heal,
+                source: None,
             })
         };
         assert_eq!(
