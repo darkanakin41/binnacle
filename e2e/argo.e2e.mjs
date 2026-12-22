@@ -16,10 +16,10 @@ const GRID = '[role="grid"][aria-label="Applications"]';
 
 before(async () => {
   driver = await startApp();
-  await resetLayout();
   const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 30_000);
   await connect.click();
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
+  await resetLayout();
 });
 
 after(async () => {

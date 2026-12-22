@@ -53,9 +53,9 @@ test("shows a renamed cluster on Home, after a restart too", async () => {
 });
 
 test("keeps the scrolled settings below the cluster tabs", async () => {
-  // A connected cluster shows the tabs.
+  // The layout of the cluster takes the place of a Settings tab opened before it connects.
   await (await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 10_000)).click();
-  await driver.wait(until.elementLocated(By.css(".ctabs")), 30_000);
+  await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
   await openClusterSettings(context);
   try {
     // The last control of the page, so WebDriver scrolls the page down to click it.
