@@ -55,6 +55,8 @@ const FIRST_LAYOUT: ClusterLayouts = { active: 0, layouts: [{ name: "Default", l
 
 // Requests already handled; kept outside the component, as the workspace remounts after Home with the same one when no cluster is open.
 const shown = new WeakSet<object>();
+// The same for the focus, as a layout that opens again mounts its panels again.
+const focused = new WeakSet<object>();
 
 // Panels render inside DockviewReact's tree, so they read the current views without dockview re-creating them.
 // `deleted` holds the panels whose object is gone, which their tabs show and no layout saves; `focus` names the panel to
@@ -97,7 +99,9 @@ function ViewPanel({ api, params }: IDockviewPanelProps<ViewParams>) {
 
   // After the view mounted, so one that focuses its own control, such as an editor, keeps it.
   useEffect(() => {
-    if (focus?.panel !== api.id || !opened || root.current!.contains(document.activeElement)) return;
+    if (focus?.panel !== api.id || !opened || focused.has(focus)) return;
+    focused.add(focus);
+    if (root.current!.contains(document.activeElement)) return;
     (root.current!.querySelector<HTMLElement>("[data-region][tabindex]") ?? root.current!).focus();
   }, [api, focus, opened]);
 
