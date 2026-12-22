@@ -89,7 +89,8 @@ export const KEYMAP: ShortcutGroup[] = [
     title: "Sidebar",
     shortcuts: [
       { keys: ["Ctrl", "B"], label: "Collapse or expand the sidebar" },
-      { keys: ["Enter"], label: "In Go to kind: open the first match" },
+      { keys: ["Up", "Down"], label: "In Go to kind: move through the matches" },
+      { keys: ["Enter"], label: "In Go to kind: open the match" },
     ],
   },
   {

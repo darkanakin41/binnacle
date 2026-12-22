@@ -57,6 +57,13 @@
 
 .ritem.match {
   padding-left: var(--s2);
+  cursor: pointer;
+}
+
+.ritem.match[aria-selected="true"] {
+  background: var(--soft-accent);
+  color: var(--fg);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .rnote {

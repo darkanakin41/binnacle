@@ -153,12 +153,34 @@ export const LockedKind: Story = {
 export const KindFinder: Story = {
   play: async ({ canvas, args }) => {
     await userEvent.keyboard(":");
-    const finder = canvas.getByRole("textbox", { name: "Go to kind" });
+    const finder = canvas.getByRole("combobox", { name: "Go to kind" });
     await expect(finder).toHaveFocus();
     await userEvent.type(finder, "middle");
-    await expect(within(canvas.getByRole("group", { name: "Matching kinds" })).getAllByRole("button")).toHaveLength(1);
+    await expect(within(canvas.getByRole("listbox", { name: "Matching kinds" })).getAllByRole("option")).toHaveLength(1);
     await userEvent.keyboard("{Enter}");
     await expect(args.onSelect).toHaveBeenCalledWith("traefik.io/Middleware");
-    await expect(canvas.queryByRole("textbox", { name: "Go to kind" })).toBeNull();
+    await expect(canvas.queryByRole("combobox", { name: "Go to kind" })).toBeNull();
+  },
+};
+
+/** The kind typed comes first, by its kubectl short name too, and the arrows move through the others. */
+export const KindFinderKeys: Story = {
+  play: async ({ canvas, args }) => {
+    await userEvent.keyboard(":");
+    await userEvent.keyboard("se");
+    const finder = canvas.getByRole("combobox", { name: "Go to kind" });
+    const chosen = () => canvas.getByRole("option", { selected: true });
+    await expect(canvas.getAllByRole("option").map((option) => option.textContent)).toEqual(["Secretscore", "Servicessvc", "DaemonSetsds", "Ingressesing", "StatefulSetssts"]);
+    await expect(chosen()).toHaveTextContent("Secrets");
+    await expect(finder).toHaveAttribute("aria-activedescendant", chosen().id);
+    await userEvent.keyboard("{ArrowDown}");
+    await expect(chosen()).toHaveTextContent("Services");
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+    await expect(chosen()).toHaveTextContent("StatefulSets");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await expect(args.onSelect).toHaveBeenLastCalledWith("/Service");
+
+    await userEvent.keyboard(":cm{Enter}");
+    await expect(args.onSelect).toHaveBeenLastCalledWith("/ConfigMap");
   },
 };
