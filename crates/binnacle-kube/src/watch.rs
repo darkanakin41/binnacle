@@ -6,17 +6,17 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::future::{BoxFuture, Shared};
-use futures::{FutureExt, Stream, TryStreamExt};
+use futures::{FutureExt, Stream, StreamExt, TryStreamExt};
 use kube::config::Kubeconfig;
 use kube::core::discovery::verbs;
 use kube::core::{ApiResource, DynamicObject, Resource, WatchEvent};
 use kube::discovery::{Discovery, Scope};
 use kube::{Client, Error};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::{Notify, mpsc};
 
 use crate::identity::{Identity, review};
-use crate::store::event_last_seen;
+use crate::store::{Column, Page, RowData, Table};
 use crate::{ConnectError, ConnectionOverride, Impersonation, client_as, same_target};
 
 const ACCEPT_TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1,application/json";
@@ -64,13 +64,14 @@ pub struct Kind {
     pub namespaced: bool,
 }
 
-/// What a view receives from its watch. Tables carry `columnDefinitions` in pages, and in the first event at most.
+/// What a view receives from its watch. Every view gets the same rows, which nothing copies. Pages carry the columns, and
+/// the first event at most.
 #[derive(Debug, Clone)]
 pub enum Update {
     /// A page of the list. A view that joins a running watch first gets the rows so far, in pages too.
-    Page(Value),
+    Page(Arc<Page>),
     /// An added, modified or deleted row.
-    Event(WatchEvent<Value>),
+    Event(WatchEvent<Arc<Page>>),
     /// The resourceVersion expired and the watch lists again: drop the rows, pages follow.
     Relisted,
     /// The list or watch request failed; the rows stay, and the watch retries with a growing delay.
@@ -170,20 +171,15 @@ struct Watch {
 /// The rows of a watch, kept to give a joining view what the others already have.
 #[derive(Default)]
 struct Rows {
-    columns: Option<Value>,
-    rows: HashMap<String, Value>,
+    columns: Option<Vec<Column>>,
+    rows: HashMap<Arc<str>, Arc<RowData>>,
     subscribers: Vec<mpsc::UnboundedSender<Update>>,
     followers: Vec<Follower>,
     /// Events only: the most rows kept, and the keys by when the row last happened, the oldest first.
     cap: Option<usize>,
-    by_time: BTreeSet<(String, String)>,
+    by_time: BTreeSet<(String, Arc<str>)>,
     /// Set while the watch is down, for the views that join meanwhile.
     outage: Option<Outage>,
-    /// Sets the cells the rows of a kind get from their object, such as a Certificate's expiry, or keeps the parts of
-    /// the object its rows read, such as a pod's limits.
-    cells: Option<fn(&mut Value)>,
-    /// Keeps when the object of each row changed, which its health reads.
-    changes: bool,
 }
 
 /// A detail that follows one object of a watch.
@@ -196,16 +192,13 @@ struct Follower {
 }
 
 impl Follower {
-    fn follows(&self, row: &Value) -> bool {
-        let meta = &row["object"]["metadata"];
-        meta["name"] == self.name.as_str()
-            && meta["namespace"].as_str().unwrap_or_default() == self.namespace
+    fn follows(&self, row: &RowData) -> bool {
+        row.name == self.name && row.namespace == self.namespace
     }
 
-    fn changed(&mut self, row: &Value) {
-        let version = row["object"]["metadata"]["resourceVersion"].as_str();
+    fn changed(&mut self, row: &RowData) {
         self.found = true;
-        self.tell(ObjectChange::Changed(version.unwrap_or_default().into()));
+        self.tell(ObjectChange::Changed(row.resource_version.clone()));
     }
 
     fn deleted(&mut self) {
@@ -655,27 +648,27 @@ impl WatchManager {
                 Some(crate::argo::set_columns)
             } else if crate::traefik::is_ingress_route(resource) {
                 Some(crate::traefik::add_routing)
-            } else if resource.group.is_empty() && matches!(resource.kind.as_str(), "Pod" | "Node")
-            {
-                Some(crate::list_metrics::keep_limits)
             } else {
                 None
             };
+            // Their rows read the limits and the allocatable.
+            let limited = name.is_none()
+                && resource.group.is_empty()
+                && matches!(resource.kind.as_str(), "Pod" | "Node");
             let rows = Arc::new(Mutex::new(Rows {
                 cap: events.then_some(self.inner.settings.max_events),
-                cells,
-                changes: crate::health::reads_changes(&resource.kind),
                 ..Rows::default()
             }));
             let path = DynamicObject::url_path(resource, namespace.as_deref());
             let query = Query {
                 page_size: self.inner.settings.page_size,
-                include: if events || cells.is_some() {
+                include: if events || limited || cells.is_some() {
                     "Object"
                 } else {
                     "Metadata"
                 },
                 name: name.clone(),
+                cells,
             };
             let task = tokio::spawn(run(client, path, query, rows.clone(), retry));
             Watch {
@@ -816,14 +809,12 @@ impl Rows {
         if let Some(columns) = &self.columns {
             let mut rows = self.rows.values();
             loop {
-                let page: Vec<_> = rows.by_ref().take(page_size.max(1)).collect();
+                let page = rows.by_ref().take(page_size.max(1)).cloned().collect();
                 let remaining = rows.len();
-                let _ = subscriber.send(Update::Page(json!({
-                    "kind": "Table",
-                    "apiVersion": "meta.k8s.io/v1",
-                    "metadata": { "remainingItemCount": remaining },
-                    "columnDefinitions": columns,
-                    "rows": page,
+                let _ = subscriber.send(Update::Page(Arc::new(Page {
+                    columns: columns.clone(),
+                    rows: page,
+                    remaining: Some(remaining),
                 })));
                 if remaining == 0 {
                     break;
@@ -872,29 +863,19 @@ impl Rows {
         }
     }
 
-    fn upsert(&mut self, table: &mut Value) {
-        if let Some(cells) = self.cells {
-            cells(table);
-        }
-        for row in table["rows"].as_array_mut().into_iter().flatten() {
-            // managedFields are most of the bytes of a row and no view shows them.
-            if self.changes {
-                crate::health::keep_changes(&mut row["object"]["metadata"]);
-            } else if let Some(meta) = row["object"]["metadata"].as_object_mut() {
-                meta.remove("managedFields");
-            }
-            let key = row_key(row);
-            self.remove(&key);
+    fn upsert(&mut self, page: &Page) {
+        for row in &page.rows {
+            self.remove(&row.key);
             if self.cap.is_some() {
                 self.by_time
-                    .insert((event_last_seen(&row["object"]), key.clone()));
+                    .insert((row.last_seen.clone(), row.key.clone()));
             }
             for follower in &mut self.followers {
                 if follower.follows(row) {
                     follower.changed(row);
                 }
             }
-            self.rows.insert(key, row.clone());
+            self.rows.insert(row.key.clone(), row.clone());
         }
     }
 
@@ -903,7 +884,7 @@ impl Rows {
             && self.cap.is_some()
         {
             self.by_time
-                .remove(&(event_last_seen(&row["object"]), key.to_owned()));
+                .remove(&(row.last_seen.clone(), row.key.clone()));
         }
     }
 
@@ -929,22 +910,12 @@ impl Rows {
             evicted.extend(self.rows.remove(&key));
         }
         if !evicted.is_empty() {
-            let table = json!({ "kind": "Table", "apiVersion": "meta.k8s.io/v1", "metadata": {}, "rows": evicted });
-            self.send(Update::Event(WatchEvent::Deleted(table)));
+            let page = Page {
+                rows: evicted,
+                ..Page::default()
+            };
+            self.send(Update::Event(WatchEvent::Deleted(Arc::new(page))));
         }
-    }
-}
-
-/// The uid, or namespace/name when the server sends none.
-fn row_key(row: &Value) -> String {
-    let meta = &row["object"]["metadata"];
-    match meta["uid"].as_str() {
-        Some(uid) => uid.into(),
-        None => format!(
-            "{}/{}",
-            meta["namespace"].as_str().unwrap_or_default(),
-            meta["name"].as_str().unwrap_or_default()
-        ),
     }
 }
 
@@ -966,6 +937,8 @@ struct Query {
     include: &'static str,
     /// Only the object of this name.
     name: Option<String>,
+    /// Sets the cells the rows of a kind get from their object, such as a Certificate's expiry.
+    cells: Option<fn(&mut Value)>,
 }
 
 impl Query {
@@ -978,6 +951,51 @@ impl Query {
         }
         uri
     }
+
+    async fn page(&self, client: &Client, uri: &str) -> Result<Table, Error> {
+        match self.cells {
+            None => client.request(table_request(uri)).await,
+            Some(cells) => with_cells(cells, client.request(table_request(uri)).await?),
+        }
+    }
+
+    async fn events(
+        &self,
+        client: &Client,
+        uri: &str,
+    ) -> Result<impl Stream<Item = Result<WatchEvent<Page>, Error>> + use<>, Error> {
+        let request = table_request(uri);
+        Ok(match self.cells {
+            None => client
+                .request_events::<Table>(request)
+                .await?
+                .map(|event| parsed(event?, Ok))
+                .left_stream(),
+            Some(cells) => client
+                .request_events::<Value>(request)
+                .await?
+                .map(move |event| parsed(event?, |table| with_cells(cells, table)))
+                .right_stream(),
+        })
+    }
+}
+
+fn with_cells(cells: fn(&mut Value), mut table: Value) -> Result<Table, Error> {
+    cells(&mut table);
+    serde_json::from_value(table).map_err(Error::SerdeError)
+}
+
+fn parsed<T>(
+    event: WatchEvent<T>,
+    table: impl Fn(T) -> Result<Table, Error>,
+) -> Result<WatchEvent<Page>, Error> {
+    Ok(match event {
+        WatchEvent::Added(row) => WatchEvent::Added(table(row)?.into()),
+        WatchEvent::Modified(row) => WatchEvent::Modified(table(row)?.into()),
+        WatchEvent::Deleted(row) => WatchEvent::Deleted(table(row)?.into()),
+        WatchEvent::Bookmark(bookmark) => WatchEvent::Bookmark(bookmark),
+        WatchEvent::Error(status) => WatchEvent::Error(status),
+    })
 }
 
 fn now_ms() -> u64 {
@@ -1074,7 +1092,10 @@ async fn list(
     let mut first = true;
     loop {
         let uri = query.uri(path, &format!("limit={page_size}&continue={next}"));
-        let mut page: Value = heard(client.request(table_request(&uri))).await?;
+        let mut table = heard(query.page(client, &uri)).await?;
+        next = std::mem::take(&mut table.metadata.next);
+        let version = std::mem::take(&mut table.metadata.resource_version);
+        let page = Page::from(table);
         let mut rows = rows.lock().unwrap();
         if first {
             rows.reached();
@@ -1083,21 +1104,12 @@ async fn list(
                 rows.send(Update::Relisted);
             }
         }
-        // After upsert, which may set the columns.
-        rows.upsert(&mut page);
+        rows.upsert(&page);
         if first {
-            rows.columns = Some(page["columnDefinitions"].clone());
+            rows.columns = Some(page.columns.clone());
             first = false;
         }
-        next = page["metadata"]["continue"]
-            .as_str()
-            .unwrap_or_default()
-            .into();
-        let version = page["metadata"]["resourceVersion"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        rows.send(Update::Page(page));
+        rows.send(Update::Page(Arc::new(page)));
         rows.evict();
         if next.is_empty() {
             rows.listed();
@@ -1111,18 +1123,18 @@ async fn open_watch(
     path: &str,
     query: &Query,
     version: &str,
-) -> Result<impl Stream<Item = Result<WatchEvent<Value>, Error>> + use<>, Error> {
+) -> Result<impl Stream<Item = Result<WatchEvent<Page>, Error>> + use<>, Error> {
     let uri = query.uri(
         path,
         &format!("watch=true&allowWatchBookmarks=true&timeoutSeconds={WATCH_TIMEOUT_SECONDS}&resourceVersion={version}"),
     );
-    heard(client.request_events::<Value>(table_request(&uri))).await
+    heard(query.events(client, &uri)).await
 }
 
 /// Applies the events of a watch and keeps `version` at the last event or bookmark. It returns when the stream ends:
 /// the server timeout or a closed connection, which the caller resumes from `version`.
 async fn follow(
-    events: impl Stream<Item = Result<WatchEvent<Value>, Error>>,
+    events: impl Stream<Item = Result<WatchEvent<Page>, Error>>,
     version: &mut String,
     rows: &Mutex<Rows>,
 ) -> Result<(), Error> {
@@ -1136,30 +1148,32 @@ async fn follow(
                 continue;
             }
             WatchEvent::Error(status) => return Err(Error::Api(status)),
-            WatchEvent::Added(mut table) => {
-                rows.upsert(&mut table);
-                WatchEvent::Added(table)
+            WatchEvent::Added(page) => {
+                rows.upsert(&page);
+                WatchEvent::Added(Arc::new(page))
             }
-            WatchEvent::Modified(mut table) => {
-                rows.upsert(&mut table);
-                WatchEvent::Modified(table)
+            WatchEvent::Modified(page) => {
+                rows.upsert(&page);
+                WatchEvent::Modified(Arc::new(page))
             }
-            WatchEvent::Deleted(table) => {
-                for row in table["rows"].as_array().into_iter().flatten() {
-                    rows.remove(&row_key(row));
+            WatchEvent::Deleted(page) => {
+                for row in &page.rows {
+                    rows.remove(&row.key);
                     for follower in &mut rows.followers {
                         if follower.follows(row) {
                             follower.deleted();
                         }
                     }
                 }
-                WatchEvent::Deleted(table)
+                WatchEvent::Deleted(Arc::new(page))
             }
         };
-        if let WatchEvent::Added(table) | WatchEvent::Modified(table) | WatchEvent::Deleted(table) =
+        if let WatchEvent::Added(page) | WatchEvent::Modified(page) | WatchEvent::Deleted(page) =
             &event
+            && let Some(row) = page.rows.first()
+            && !row.resource_version.is_empty()
         {
-            set_version(version, table);
+            version.clone_from(&row.resource_version);
         }
         rows.send(Update::Event(event));
         rows.evict();
@@ -1167,18 +1181,17 @@ async fn follow(
     Ok(())
 }
 
-fn set_version(version: &mut String, table: &Value) {
-    if let Some(row_version) = table
-        .pointer("/rows/0/object/metadata/resourceVersion")
-        .and_then(Value::as_str)
-    {
-        *version = row_version.into();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    /// A page of rows given as the server sends them.
+    fn page(rows: impl IntoIterator<Item = Value>) -> Page {
+        let rows: Vec<_> = rows.into_iter().collect();
+        let table: Table = serde_json::from_value(json!({ "rows": rows })).unwrap();
+        table.into()
+    }
 
     #[tokio::test]
     async fn connects_with_the_overrides_set_after_the_first_connection() {
@@ -1519,7 +1532,10 @@ users: [{ name: admin, user: { token: secret } }]
         );
         let watch = |context: &str, kind: &str, uids: &[&str], down: bool| {
             let mut rows = Rows::default();
-            rows.upsert(&mut json!({ "rows": uids.iter().map(|uid| json!({ "object": { "metadata": { "uid": uid } } })).collect::<Vec<_>>() }));
+            rows.upsert(&page(
+                uids.iter()
+                    .map(|uid| json!({ "object": { "metadata": { "uid": uid } } })),
+            ));
             rows.outage = down.then(|| Outage {
                 error: ConnectError::Failed {
                     message: "refused".into(),
@@ -1561,19 +1577,19 @@ users: [{ name: admin, user: { token: secret } }]
     fn gives_a_joining_view_the_rows_so_far_in_pages() {
         let joined = |uids: &[&str]| {
             let mut rows = Rows {
-                columns: Some(json!([])),
+                columns: Some(Vec::new()),
                 ..Rows::default()
             };
-            rows.upsert(&mut json!({ "rows": uids.iter().map(|uid| json!({ "object": { "metadata": { "uid": uid } } })).collect::<Vec<_>>() }));
+            rows.upsert(&page(
+                uids.iter()
+                    .map(|uid| json!({ "object": { "metadata": { "uid": uid } } })),
+            ));
             let (sender, mut updates) = mpsc::unbounded_channel();
             rows.join(sender, 2);
             rows.send(Update::Relisted);
             let mut pages = Vec::new();
             while let Ok(Update::Page(page)) = updates.try_recv() {
-                pages.push((
-                    page["rows"].as_array().unwrap().len(),
-                    page["metadata"]["remainingItemCount"].as_u64().unwrap(),
-                ));
+                pages.push((page.rows.len(), page.remaining.unwrap()));
             }
             pages
         };
@@ -1590,32 +1606,27 @@ users: [{ name: admin, user: { token: secret } }]
             subscribers: vec![sender],
             ..Rows::default()
         };
-        let event = |uid: &str, last: &str| json!({ "object": { "metadata": { "uid": uid }, "lastTimestamp": last } });
-        let mut page = json!({ "rows": [
+        let event = |uid: &str, last: &str| json!({ "object": { "metadata": { "uid": uid }, "involvedObject": {}, "lastTimestamp": last } });
+        rows.upsert(&page([
             event("b", "2026-01-02T00:00:00Z"),
             event("a", "2026-01-01T00:00:00Z"),
             event("c", "2026-01-03T00:00:00Z"),
-        ] });
-        rows.upsert(&mut page);
+        ]));
         rows.evict();
         // A repeat makes the oldest event the newest one.
-        rows.upsert(&mut json!({ "rows": [event("b", "2026-01-05T00:00:00Z")] }));
-        rows.upsert(&mut json!({ "rows": [event("d", "2026-01-04T00:00:00Z")] }));
+        rows.upsert(&page([event("b", "2026-01-05T00:00:00Z")]));
+        rows.upsert(&page([event("d", "2026-01-04T00:00:00Z")]));
         rows.evict();
 
-        let mut kept: Vec<_> = rows.rows.keys().cloned().collect();
+        let mut kept: Vec<_> = rows.rows.keys().map(|key| &**key).collect();
         kept.sort();
-        assert_eq!(
-            (kept, rows.by_time.len()),
-            (vec!["b".into(), "d".into()], 2)
-        );
+        assert_eq!((kept, rows.by_time.len()), (vec!["b", "d"], 2));
         let deleted: Vec<_> = std::iter::from_fn(|| updates.try_recv().ok())
             .flat_map(|update| match update {
-                Update::Event(WatchEvent::Deleted(table)) => table["rows"]
-                    .as_array()
-                    .unwrap()
+                Update::Event(WatchEvent::Deleted(page)) => page
+                    .rows
                     .iter()
-                    .map(row_key)
+                    .map(|row| row.key.to_string())
                     .collect::<Vec<_>>(),
                 other => panic!("expected deleted rows, got {other:?}"),
             })
@@ -1680,6 +1691,7 @@ users: [{ name: admin, user: { token: secret } }]
             page_size: 500,
             include: "Metadata",
             name: None,
+            cells: None,
         };
         let running = run(
             Client::new(service, "default"),
@@ -1955,6 +1967,27 @@ users: [{ name: admin, user: { token: secret } }]
     }
 
     #[tokio::test]
+    async fn sets_the_cells_of_a_kind_in_its_list_and_its_events() {
+        let cluster = FakeCluster::new(&[("web", "1")], false);
+        let manager = cluster.manager().await;
+        let certificates = crate::certmanager::resource("Certificate", "certificates");
+        let mut list = manager.subscribe("lab", &certificates, None).await.unwrap();
+        cluster.watched(1).await;
+        cluster.send("MODIFIED", ("web", "2"));
+
+        // The name, then when the Certificate expires and renews.
+        let cells = ["web".into(), Value::Null, Value::Null];
+        let Some(Update::Page(page)) = list.updates.recv().await else {
+            panic!("expected a page");
+        };
+        assert_eq!(page.rows[0].cells, cells);
+        let Some(Update::Event(WatchEvent::Modified(page))) = list.updates.recv().await else {
+            panic!("expected an event");
+        };
+        assert_eq!(page.rows[0].cells, cells);
+    }
+
+    #[tokio::test]
     async fn tells_the_follower_of_an_object_it_may_not_watch_once_and_stops_asking() {
         let cluster = FakeCluster::new(&[], true);
         let manager = cluster.manager().await;
@@ -1969,8 +2002,7 @@ users: [{ name: admin, user: { token: secret } }]
     #[test]
     fn a_list_that_ends_without_a_followed_object_says_it_was_deleted() {
         let mut rows = Rows::default();
-        let page = |pods: &[(&str, &str)]| json!({ "rows": pods.iter().map(|pod| pod_row(*pod)).collect::<Vec<_>>() });
-        rows.upsert(&mut page(&[("web", "1"), ("db", "2")]));
+        rows.upsert(&page([("web", "1"), ("db", "2")].map(pod_row)));
         let follow = |rows: &mut Rows, name: &str| {
             let (changes, received) = mpsc::unbounded_channel();
             rows.follow(Follower {
@@ -1984,7 +2016,7 @@ users: [{ name: admin, user: { token: secret } }]
         let (mut web, mut db) = (follow(&mut rows, "web"), follow(&mut rows, "db"));
 
         rows.clear();
-        rows.upsert(&mut page(&[("db", "3")]));
+        rows.upsert(&page([pod_row(("db", "3"))]));
         rows.listed();
 
         assert_eq!(web.try_recv().ok(), changed("1"));

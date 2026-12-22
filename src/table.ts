@@ -112,8 +112,8 @@ export type Grouping = { expanded: string[] };
 /** Why a watch is down; times in ms since the Unix epoch. Its rows stay as of `since`. */
 export type Outage = { error: ConnectError; attempt: number; since: number; retryAt: number };
 
-/** An outage of the watch, which retries; its end; or an update the view could not read. */
-export type Notice = { outage: Outage } | { live: true } | { error: ConnectError };
+/** An outage of the watch, which retries, or its end. */
+export type Notice = { outage: Outage } | { live: true };
 
 /** Every `group`/`kind` object of `context`, in `namespace` for a namespaced kind, else in all namespaces. Rejects with a
  * ConnectError. */

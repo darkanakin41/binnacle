@@ -234,7 +234,7 @@ impl View {
     async fn next(&mut self, flush: bool) -> anyhow::Result<()> {
         let update = tokio::time::timeout(Duration::from_secs(60), self.watch.updates.recv());
         let update = update.await?.expect("the watch is running");
-        self.store.apply_update(update).map_err(fail)?;
+        self.store.apply_update(update);
         if flush {
             let window = self.store.window(0, WINDOW, &mut self.sent);
             std::hint::black_box(serde_json::to_string(&window)?);
