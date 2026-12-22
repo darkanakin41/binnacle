@@ -67,7 +67,7 @@ pub struct Kind {
 /// What a view receives from its watch. Tables carry `columnDefinitions` in pages, and in the first event at most.
 #[derive(Debug, Clone)]
 pub enum Update {
-    /// A page of the list. A view that joins a running watch first gets one page with every row so far.
+    /// A page of the list. A view that joins a running watch first gets the rows so far, in pages too.
     Page(Value),
     /// An added, modified or deleted row.
     Event(WatchEvent<Value>),
@@ -527,27 +527,16 @@ impl WatchManager {
             }
         });
         watch.views += 1;
-        let mut rows = watch.rows.lock().unwrap();
-        if let Some(columns) = &rows.columns {
-            let snapshot = json!({
-                "kind": "Table",
-                "apiVersion": "meta.k8s.io/v1",
-                "metadata": {},
-                "columnDefinitions": columns,
-                "rows": rows.rows.values().collect::<Vec<_>>(),
-            });
-            let _ = sender.send(Update::Page(snapshot));
-        }
-        if let Some(outage) = &rows.outage {
-            let _ = sender.send(Update::Failed(outage.clone()));
-        }
-        rows.subscribers.push(sender);
-        drop(rows);
+        let rows = watch.rows.clone();
+        drop(watches);
+        rows.lock()
+            .unwrap()
+            .join(sender, self.inner.settings.page_size as usize);
         Some(Subscription {
             updates,
             manager: self.inner.clone(),
             key,
-            rows: watch.rows.clone(),
+            rows,
         })
     }
 
@@ -662,6 +651,31 @@ impl Rows {
     fn send(&mut self, update: Update) {
         self.subscribers
             .retain(|subscriber| subscriber.send(update.clone()).is_ok());
+    }
+
+    /// Sends `subscriber` the rows so far, `page_size` at a time, then every later update.
+    fn join(&mut self, subscriber: mpsc::UnboundedSender<Update>, page_size: usize) {
+        if let Some(columns) = &self.columns {
+            let mut rows = self.rows.values();
+            loop {
+                let page: Vec<_> = rows.by_ref().take(page_size.max(1)).collect();
+                let remaining = rows.len();
+                let _ = subscriber.send(Update::Page(json!({
+                    "kind": "Table",
+                    "apiVersion": "meta.k8s.io/v1",
+                    "metadata": { "remainingItemCount": remaining },
+                    "columnDefinitions": columns,
+                    "rows": page,
+                })));
+                if remaining == 0 {
+                    break;
+                }
+            }
+        }
+        if let Some(outage) = &self.outage {
+            let _ = subscriber.send(Update::Failed(outage.clone()));
+        }
+        self.subscribers.push(subscriber);
     }
 
     fn fail(&mut self, outage: Outage) {
@@ -1325,6 +1339,31 @@ users: [{ name: admin, user: { token: secret } }]
             }
         );
         assert_eq!(manager.counts("none"), WatchCounts::default());
+    }
+
+    #[test]
+    fn gives_a_joining_view_the_rows_so_far_in_pages() {
+        let joined = |uids: &[&str]| {
+            let mut rows = Rows {
+                columns: Some(json!([])),
+                ..Rows::default()
+            };
+            rows.upsert(&mut json!({ "rows": uids.iter().map(|uid| json!({ "object": { "metadata": { "uid": uid } } })).collect::<Vec<_>>() }));
+            let (sender, mut updates) = mpsc::unbounded_channel();
+            rows.join(sender, 2);
+            rows.send(Update::Relisted);
+            let mut pages = Vec::new();
+            while let Ok(Update::Page(page)) = updates.try_recv() {
+                pages.push((
+                    page["rows"].as_array().unwrap().len(),
+                    page["metadata"]["remainingItemCount"].as_u64().unwrap(),
+                ));
+            }
+            pages
+        };
+        assert_eq!(joined(&["a", "b", "c", "d", "e"]), [(2, 3), (2, 1), (1, 0)]);
+        assert_eq!(joined(&["a", "b"]), [(2, 0)]);
+        assert_eq!(joined(&[]), [(0, 0)]);
     }
 
     #[test]
