@@ -15,6 +15,8 @@ type Props = {
   overview: Overview;
   /** Why some warnings could not be read, such as the CPU throttling without a PromQL source. */
   notes?: string[];
+  /** The firing alerts, above the use; absent without a PromQL source. */
+  alerts?: ReactNode;
   refreshing?: boolean;
   onRefresh: () => void;
   /** Opens the object of a concern, or its pod, at a tab of its detail. */
@@ -24,7 +26,7 @@ type Props = {
 const CHECKED = "pods, workloads, nodes, PVCs, jobs, HPAs, certificates and Argo CD apps";
 
 /** The overview of a cluster, health first: what needs attention and why, then the use against capacity. */
-export function ClusterOverview({ cluster, strip, overview, notes = [], refreshing, onRefresh, onOpen }: Props) {
+export function ClusterOverview({ cluster, strip, overview, notes = [], alerts, refreshing, onRefresh, onOpen }: Props) {
   const { concerns, healthy, failures } = overview;
   const warnings = concerns.filter(({ fromMetrics }) => fromMetrics).length;
   const unhealthy = concerns.length - warnings;
@@ -90,6 +92,7 @@ export function ClusterOverview({ cluster, strip, overview, notes = [], refreshi
           ))}
         </section>
         <div className="ov-cols">
+          {alerts}
           <section className="ov-mini" aria-labelledby="ov-capacity">
             <h2 id="ov-capacity">
               Usage and capacity<span className="ov-more">{overview.metrics ? "metrics.k8s.io, now" : "requests only: no metrics API"}</span>

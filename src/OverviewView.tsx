@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { readFiring, type Firing } from "./alerts";
 import type { ConnectError } from "./App";
 import { displayName, type ClusterSettings } from "./clusters";
 import { agedSince, Failure } from "./components/molecules/Failure/Failure";
+import { FiringAlerts } from "./components/organisms/ClusterOverview/FiringAlerts";
 import { ClusterOverview } from "./components/organisms/ClusterOverview/ClusterOverview";
-import type { Answer, Probe } from "./metrics";
+import type { Answer, HistorySource, Probe } from "./metrics";
 import { THROTTLING_PANEL, THROTTLING_WINDOW, throttled, type Concern, type ConcernView, type Overview as Data } from "./overview";
 import type { Resource } from "./Palette";
 import type { Status } from "./theme/status";
@@ -47,6 +49,8 @@ export function Overview({ context, settings, onOpen, onRefresh, strip }: Props)
   const [error, setError] = useState<string>();
   const [reads, setReads] = useState(0);
   const [refreshing, setRefreshing] = useState(true);
+  const source = settings?.metrics?.history;
+  const [alerts, setAlerts] = useState<{ source: HistorySource; at: number; firing?: Firing; error?: string }>();
   const refresh = useCallback(() => setReads((reads) => reads + 1), []);
 
   useEffect(() => {
@@ -74,6 +78,21 @@ export function Overview({ context, settings, onOpen, onRefresh, strip }: Props)
     };
   }, [context, cluster, settings?.metrics, reads]);
 
+  // Apart from the overview, which a slow source must not hold back.
+  useEffect(() => {
+    let current = true;
+    // A refresh keeps the alerts on screen, but not those of another source.
+    setAlerts((shown) => (shown?.source === source ? shown : source && { source, at: 0 }));
+    if (!source) return;
+    readFiring(context, source).then(
+      (firing) => current && setAlerts({ source, at: Date.now(), firing }),
+      (reason: ConnectError) => current && setAlerts({ source, at: Date.now(), error: reason.message }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [context, source, reads]);
+
   if (!overview) {
     return error ? <Failure title={`Cannot check ${cluster}`} error={error} onRetry={refresh} /> : <p className="faint">Checking the cluster...</p>;
   }
@@ -85,6 +104,7 @@ export function Overview({ context, settings, onOpen, onRefresh, strip }: Props)
         strip={strip}
         overview={overview}
         notes={notes}
+        alerts={alerts && <FiringAlerts {...alerts} />}
         refreshing={refreshing}
         onRefresh={() => {
           refresh();

@@ -249,3 +249,28 @@
   display: flex;
   gap: var(--s2);
 }
+
+.alert-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: var(--s2);
+  overflow-wrap: anywhere;
+}
+
+.alert-row + .alert-row {
+  margin-top: var(--s2);
+}
+
+.alert-name,
+.alert-facts {
+  display: block;
+}
+
+.alert-facts {
+  color: var(--fg2);
+}
+
+.alert-source {
+  overflow-wrap: anywhere;
+  text-align: right;
+}
