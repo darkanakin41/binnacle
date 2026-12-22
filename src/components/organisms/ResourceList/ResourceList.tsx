@@ -127,6 +127,7 @@ export function ResourceList(props: Props) {
   useEffect(() => {
     const element = scroller.current!;
     let held = false;
+    let hidden = false;
     let [left, top] = [0, 0];
     const report = () => {
       // In a hidden tab.
@@ -150,7 +151,8 @@ export function ResourceList(props: Props) {
     element.addEventListener("scroll", scrolled, { passive: true });
     const resize = new ResizeObserver(() => {
       // The workspace takes the content of a hidden tab out of the page, which resets its scroll position.
-      if (element.clientHeight > 0) element.scrollTo(left, top);
+      if (hidden && element.clientHeight > 0) element.scrollTo(left, top);
+      hidden = element.clientHeight === 0;
       report();
     });
     resize.observe(element);
