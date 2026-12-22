@@ -22,6 +22,21 @@ export const Default: Story = {
     const input = canvas.getByRole("textbox", { name: "Resource name" });
     await userEvent.type(input, "payments-api");
     await expect(input).toHaveValue("payments-api");
+    await expect(input.offsetHeight).toBe(28);
+  },
+};
+
+/** A text area with the class of an input is as high as its rows. */
+export const TextArea: Story = {
+  render: () => (
+    <label style={{ display: "flex", flexDirection: "column", gap: 4, width: 280, fontSize: 12 }}>
+      Values
+      <textarea className="input" rows={10} defaultValue={"replicas: 2\nimage:\n  tag: 1.18.3"} />
+    </label>
+  ),
+  play: async ({ canvas }) => {
+    // Ten lines of 12px at a line height of 1.5.
+    await expect(canvas.getByRole("textbox", { name: "Values" }).clientHeight).toBeGreaterThanOrEqual(10 * 18);
   },
 };
 

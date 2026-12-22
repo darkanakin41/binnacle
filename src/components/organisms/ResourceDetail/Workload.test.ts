@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { replicas, rollout, type Workload } from "./Workload";
+import { replicas, rolledOut, rollout, type Workload } from "./Workload";
 
 const deployment = (status: Workload["status"], generation = 2, spec: Workload["spec"] = { replicas: 3 }): Workload => ({ kind: "Deployment", metadata: { generation }, spec, status });
 
@@ -27,4 +27,12 @@ test("reads how a rollout goes", () => {
   expect(rollout(deployment(done, 2, { replicas: 3, paused: true }))).toEqual({ status: "pend", label: "Paused" });
   const stuck = { ...done, updatedReplicas: 1, conditions: [{ type: "Progressing", status: "False", reason: "ProgressDeadlineExceeded", message: "timed out" }] };
   expect(rollout(deployment(stuck))).toEqual({ status: "fail", label: "Stuck", text: "timed out" });
+});
+
+test("counts the pods of a rollout that run the new revision", () => {
+  const status = { replicas: 4, updatedReplicas: 1, availableReplicas: 3 };
+  expect(rolledOut(deployment(status))).toEqual({ value: 0, max: 3 });
+  expect(rolledOut(deployment({ ...status, availableReplicas: 4 }))).toEqual({ value: 1, max: 3 });
+  expect(rolledOut(deployment({ replicas: 3, updatedReplicas: 3, availableReplicas: 3 }))).toEqual({ value: 3, max: 3 });
+  expect(rolledOut({ kind: "DaemonSet", metadata: {}, spec: {}, status: { desiredNumberScheduled: 3, updatedNumberScheduled: 2, numberAvailable: 2 } })).toEqual({ value: 1, max: 3 });
 });

@@ -9,6 +9,14 @@
   font: var(--t12) var(--mono);
 }
 
+/* The height of a text area comes from its rows. */
+textarea.input {
+  height: auto;
+  padding: var(--s2);
+  line-height: 1.5;
+  resize: vertical;
+}
+
 .input::placeholder {
   color: var(--fg3);
 }

@@ -54,6 +54,14 @@ export function rollout(workload: Workload): { status: Status; label: string; te
   return { status: "ok", label: "Complete" };
 }
 
+/** The pods a rollout wants and the ones that run the new revision: a pod that is not available counts as a new one. */
+export function rolledOut(workload: Workload): { value: number; max: number } {
+  const { kind, status = {} } = workload;
+  const [desired, , updated, available] = replicas(workload).map(([, count]) => count);
+  const total = kind === "DaemonSet" ? desired : (status.replicas ?? 0);
+  return { value: Math.max(0, Math.min(desired, updated - Math.max(0, total - available))), max: desired };
+}
+
 /** The replicas of a workload, how its rollout goes, and the pods its selector matches, each opening its detail. */
 export function WorkloadSections({ object, detail, onOpen }: { object: KubeObject; detail: Detail; onOpen: (ref: Ref) => void }) {
   const workload = object as unknown as Workload;

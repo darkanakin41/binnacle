@@ -77,16 +77,6 @@
   font-weight: 500;
 }
 
-.codehead .check {
-  margin-left: auto;
-}
-
-.yaml .check {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s1);
-}
-
 .seg .n {
   color: var(--fg3);
 }
@@ -102,17 +92,46 @@
   font-size: var(--t12);
 }
 
-.applybar .checks {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s1) var(--s4);
-}
-
 .applybar .right {
   margin-left: auto;
   display: flex;
   gap: var(--s2);
+}
+
+/* The checks of a review, side by side; a refused dry run needs the whole width. */
+.yaml-checks {
+  display: flex;
+  flex-wrap: wrap;
+  flex: none;
+  max-height: 128px;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  background: var(--bg1);
+  font-size: var(--t12);
+}
+
+.yaml-check {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 160px;
+  padding: var(--s2) var(--s4);
+  border-right: 1px solid var(--line);
+  color: var(--fg2);
+  overflow-wrap: anywhere;
+}
+
+.yaml-check.wide {
+  flex-basis: 100%;
+  order: -1;
+  border-bottom: 1px solid var(--line);
+}
+
+.yaml-check b {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--fg);
+  font-weight: 600;
 }
 
 .yaml-refused {
@@ -126,6 +145,8 @@
   padding: var(--s2) var(--s4);
   border-top: 1px solid var(--line);
   font-size: var(--t12);
+  max-height: 128px;
+  overflow: auto;
 }
 
 .yaml-changed-key {
@@ -135,6 +156,20 @@
   gap: var(--s2);
 }
 
+/* One row, so the text it warns about keeps the height. */
 .yaml > .guard {
-  margin: 0 var(--s4) var(--s2);
+  flex: none;
+  margin: var(--s2) var(--s4);
+}
+
+.yaml > .guard > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+}
+
+.yaml > .guard p {
+  flex: 1 1 240px;
+  margin: 0;
 }

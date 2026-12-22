@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor } from "storybook/test";
+import { useDeleted, useFullWidth } from "./pane";
 import { Workspace } from "./Workspace";
 
 const meta = {
@@ -240,5 +241,55 @@ export const CrashedPane: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Reload" }));
     await expect(await canvas.findByText("cpu 40%")).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Clicked 1" })).toBeVisible();
+  },
+};
+
+function Editor({ onClose }: { onClose: () => void }) {
+  useFullWidth();
+  return (
+    <button type="button" onClick={onClose}>
+      Close the editor
+    </button>
+  );
+}
+function Detail() {
+  const [editing, setEditing] = useState(false);
+  return editing ? (
+    <Editor onClose={() => setEditing(false)} />
+  ) : (
+    <button type="button" onClick={() => setEditing(true)}>
+      Edit
+    </button>
+  );
+}
+
+/** A view takes the whole workspace until it gives it back, which no saved layout keeps. */
+export const FullWidth: Story = {
+  args: { show: { view: "detail", title: "Pod web", beside: true }, render: (view) => view === "detail" && <Detail /> },
+  play: async ({ canvas, canvasElement, args }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(canvas.getByText("64 pods")).not.toBeVisible());
+    const [pane] = [...groups(canvasElement)].filter((group) => group.textContent?.includes("Close the editor"));
+    await expect(pane.clientWidth).toBeGreaterThan(canvasElement.clientWidth * 0.9);
+    // A layout saved meanwhile, as when the window resizes, has both panes at their width.
+    await waitFor(() => expect(args.onSave).toHaveBeenCalled());
+    await userEvent.click(canvas.getByRole("button", { name: "Close the editor" }));
+    await waitFor(() => expect(canvas.getByText("64 pods")).toBeVisible());
+    await expect(JSON.stringify((args.onSave as ReturnType<typeof fn>).mock.calls)).not.toContain("maximizedNode");
+  },
+};
+
+function Gone() {
+  useDeleted(true);
+  return <p>Deleted at 13:02</p>;
+}
+
+/** The tab of a deleted object says so, which no saved layout keeps. */
+export const DeletedTab: Story = {
+  args: { show: { view: "detail", title: "Pod web", beside: true }, render: (view) => view === "detail" && <Gone /> },
+  play: async ({ canvas, args }) => {
+    const tab = await canvas.findByRole("tab", { name: "Pod web Deleted" });
+    await expect(tab).toHaveTextContent("Pod web Deleted");
+    await expect(JSON.stringify((args.onSave as ReturnType<typeof fn>).mock.calls)).not.toContain("Deleted");
   },
 };
