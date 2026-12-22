@@ -20,6 +20,7 @@ import { NamespacePicker } from "./components/molecules/NamespacePicker/Namespac
 import { IdentityPicker, type Identity, type Impersonation } from "./components/molecules/IdentityPicker/IdentityPicker";
 import { ANYWHERE, editable, KEYMAP, PALETTE_HINTS, REGION_HINTS } from "./keyboard/keys";
 import { useFocusRegions } from "./keyboard/useFocusRegions";
+import { useObjectHints } from "./keyboard/useObjectHints";
 import { Palette, type Command, type Resource } from "./Palette";
 import { selectedDetailActions, type DetailActions } from "./detailActions";
 import { ResourceView, resourceView, viewResource } from "./ResourceView";
@@ -83,6 +84,7 @@ export default function App() {
   // The tab a detail was last asked to open at; `n` remounts the detail when it is asked again.
   const [starts, setStarts] = useState<Record<string, { tab?: string; n: number }>>({});
   const region = useFocusRegions();
+  const objectHints = useObjectHints();
   // Per context, the open lists whose watch is down; one is enough to make the context read-only.
   // shortcut: only a list shown since the layout opened detects an outage; track it per context in Rust if an object view alone must turn read-only.
   const [outages, setOutages] = useState<Record<string, string[]>>({});
@@ -518,7 +520,7 @@ export default function App() {
             : keys
               ? [{ keys: ["?"], label: "Close" }]
               : // The terminal takes the keys that work anywhere else.
-                [...((region && REGION_HINTS[region]) ?? []), ...(region === "terminal" ? [] : ANYWHERE)]
+                [...objectHints, ...((region && REGION_HINTS[region]) ?? []), ...(region === "terminal" ? [] : ANYWHERE)]
         }
       />
     </div>

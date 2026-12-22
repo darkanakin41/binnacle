@@ -2,7 +2,6 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor } from "storybook/test";
 import { denial } from "../../../access";
 import { Button } from "../../atoms/Button/Button";
-import { Kbd } from "../../atoms/Kbd/Kbd";
 import { MASK } from "../../../secrets";
 import { ResourceDetail, type Detail } from "./ResourceDetail";
 
@@ -925,10 +924,10 @@ export const HeaderKeys: Story = {
     actions: (views) => (
       <>
         <Button size="sm" aria-keyshortcuts="l" onClick={views.logs}>
-          Logs <Kbd>l</Kbd>
+          Logs
         </Button>
         <Button size="sm" aria-keyshortcuts="e" onClick={views.editYaml}>
-          Edit YAML <Kbd>e</Kbd>
+          Edit YAML
         </Button>
         {/* Denied: its key does nothing. */}
         <Button size="sm" variant="danger" aria-keyshortcuts="Control+D" disabled onClick={onDelete}>
@@ -938,7 +937,7 @@ export const HeaderKeys: Story = {
     ),
   },
   play: async ({ canvas }) => {
-    await expect(canvas.getByRole("button", { name: "Logs l" })).toHaveAttribute("aria-keyshortcuts", "l");
+    await expect(canvas.getByRole("button", { name: "Logs" })).toHaveAttribute("aria-keyshortcuts", "l");
     await userEvent.click(canvas.getByRole("tab", { name: "Overview" }));
     await userEvent.keyboard("l");
     await expect(canvas.getByRole("tabpanel", { name: "Logs" })).toHaveTextContent("The logs of the pod");
@@ -952,13 +951,13 @@ export const HeaderKeys: Story = {
     await userEvent.keyboard("l");
     await expect(editor).toHaveTextContent(/l/);
     // The edit shows alone, so no action of the header runs on the object meanwhile.
-    await expect(canvas.queryByRole("button", { name: "Logs l" })).toBeNull();
+    await expect(canvas.queryByRole("button", { name: "Logs" })).toBeNull();
     await expect(canvas.queryByRole("tab")).toBeNull();
     // Esc goes back to the read-only view, as the YAML edit stories end, once the typed change is discarded.
     await userEvent.keyboard("{Escape}");
     await userEvent.click(await canvas.findByRole("button", { name: "Discard" }));
     await expect(await canvas.findByRole("button", { name: "Edit" })).toBeVisible();
     await expect(canvas.getByRole("tab", { name: "YAML" })).toHaveAttribute("aria-selected", "true");
-    await expect(canvas.getByRole("button", { name: "Edit YAML e" })).toHaveFocus();
+    await expect(canvas.getByRole("button", { name: "Edit YAML" })).toHaveFocus();
   },
 };

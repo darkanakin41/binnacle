@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { shortcutOf } from "../../../keyboard/keys";
 import "./Table.css";
 
 export type Column<T> = {
@@ -28,6 +29,11 @@ type Props<T> = {
   onSelect: (key: string) => void;
   /** Right-click, the Menu key or Shift F10 on a row: opens its menu at `at`, in viewport pixels. */
   onMenu?: (key: string, row: HTMLElement, at: { x: number; y: number }) => void;
+  /** The row with the focus, as it moves. */
+  onFocus?: (key: string) => void;
+  /** The keys that act on the row of `key`, as `aria-keyshortcuts` names them, such as "l e", and what runs them. */
+  shortcuts?: { key: string; keys: string };
+  onShortcut?: (key: string, shortcut: string) => void;
   loading?: boolean;
   error?: ReactNode;
   empty: ReactNode;
@@ -48,7 +54,7 @@ const SKELETON_ROWS = 5;
 export const ROW_HEIGHT = 28;
 
 // Arrow keys, j, k, g g and G move a row cursor and Enter or Space selects, as in the prototypes' keyboard model.
-export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, onMenu, loading, error, empty, sort, onSort, expanded, offset = 0, total }: Props<T>) {
+export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, onMenu, onFocus, shortcuts, onShortcut, loading, error, empty, sort, onSort, expanded, offset = 0, total }: Props<T>) {
   const body = useRef<HTMLTableSectionElement>(null);
   const [cursor, setCursor] = useState(0);
   // A row the keyboard moved to before its window arrived; it takes the focus once rendered.
@@ -94,6 +100,9 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
       e.preventDefault();
       const { left, bottom } = e.currentTarget.getBoundingClientRect();
       onMenu(key, e.currentTarget, { x: left + 24, y: bottom });
+    } else if (onShortcut) {
+      const shortcut = shortcutOf(e.nativeEvent);
+      if (shortcut) onShortcut(key, shortcut);
     }
   }
 
@@ -186,6 +195,8 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
                         aria-rowindex={at + 2}
                         tabIndex={at === Math.min(stop, count - 1) ? 0 : -1}
                         aria-selected={key === selectedKey}
+                        aria-keyshortcuts={(shortcuts?.key === key && shortcuts.keys) || undefined}
+                        onFocus={() => onFocus?.(key)}
                         onClick={() => {
                           setCursor(at);
                           onSelect(key);

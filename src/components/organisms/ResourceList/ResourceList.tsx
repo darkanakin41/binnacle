@@ -6,7 +6,6 @@ import type { Status } from "../../../theme/status";
 import { Button } from "../../atoms/Button/Button";
 import { ExternalLink } from "../../atoms/ExternalLink/ExternalLink";
 import { Input } from "../../atoms/Input/Input";
-import { Kbd } from "../../atoms/Kbd/Kbd";
 import { FilterChips } from "../../molecules/FilterChips/FilterChips";
 import { Segmented } from "../../molecules/Segmented/Segmented";
 import { ROW_HEIGHT, Table } from "../Table/Table";
@@ -67,6 +66,10 @@ type Props = {
   onSelect: (key: string) => void;
   /** Opens the menu of the actions of a row. */
   onMenu?: (key: string, row: HTMLElement, at: { x: number; y: number }) => void;
+  /** The focused row, the keys that act on it and what runs them, as the table takes them. */
+  onFocus?: (key: string) => void;
+  shortcuts?: { key: string; keys: string };
+  onShortcut?: (key: string, shortcut: string) => void;
   /** What the chips count. */
   counts?: Counts;
   /** Holds the rows still while the user reads below the top, and tells: for events, which arrive at the top. */
@@ -202,11 +205,11 @@ export function ResourceList(props: Props) {
       </p>
       <div className="rlist-empty-actions">
         <Button size="sm" onClick={clear}>
-          Clear filter <Kbd>Esc</Kbd>
+          Clear filter
         </Button>
         {onSearch && filter.text && (
           <Button size="sm" variant="ghost" onClick={() => onSearch(filter.text!)}>
-            Search all clusters <Kbd>Ctrl K</Kbd>
+            Search all clusters
           </Button>
         )}
       </div>
@@ -432,6 +435,9 @@ export function ResourceList(props: Props) {
           selectedKey={selectedKey}
           onSelect={onSelect}
           onMenu={onMenu}
+          onFocus={props.onFocus}
+          shortcuts={props.shortcuts}
+          onShortcut={props.onShortcut}
           loading={loading}
           error={rows.length > 0 ? undefined : error}
           // Rows not sent yet, such as those of a tab that was hidden until now.

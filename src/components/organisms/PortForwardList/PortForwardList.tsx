@@ -4,7 +4,6 @@ import { shortcutOf } from "../../../keyboard/keys";
 import { STATUS, type Status } from "../../../theme/status";
 import { Button } from "../../atoms/Button/Button";
 import { ExternalLink } from "../../atoms/ExternalLink/ExternalLink";
-import { Kbd } from "../../atoms/Kbd/Kbd";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { ConfirmDialog } from "../../molecules/ConfirmDialog/ConfirmDialog";
 import { age } from "../ResourceList/columns";
@@ -106,7 +105,7 @@ export function PortForwardList({ forwards, error, settings, title, now = Date.n
   return (
     // Untitled, it sits in a section that names it, which would name a second landmark the same.
     <section className="pfw" aria-label={title} data-region="list" onKeyDown={onKeyDown}>
-      <div className="pfw-head">
+      <div className="pfw-head" data-keys>
         {title ? (
           <h1>
             {title} {all.length > 0 && <span className="pfw-count">{counts(all, settings)}</span>}
@@ -122,7 +121,7 @@ export function PortForwardList({ forwards, error, settings, title, now = Date.n
         )}
         {onNew && (
           <Button size="sm" variant="primary" aria-keyshortcuts="n" onClick={onNew}>
-            New port forward <Kbd>n</Kbd>
+            New port forward
           </Button>
         )}
       </div>

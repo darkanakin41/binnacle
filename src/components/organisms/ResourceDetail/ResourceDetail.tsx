@@ -151,7 +151,7 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
 
   if (editing && edit)
     return (
-      <section ref={root} className="detail" aria-label={`${kind} ${name}`} data-view={identity} data-region="detail">
+      <section ref={root} className="detail" aria-label={`${kind} ${name}`} data-view={identity}>
         <Suspense>
           <YamlView
             object={editing}

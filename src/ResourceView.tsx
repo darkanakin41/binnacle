@@ -8,7 +8,6 @@ import { actionCheck, deletedWith, externalSecretOf, objectActions, rollsOut, ty
 import { Button } from "./components/atoms/Button/Button";
 import { TAGS } from "./components/atoms/EnvTag/EnvTag";
 import { Input } from "./components/atoms/Input/Input";
-import { Kbd } from "./components/atoms/Kbd/Kbd";
 import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ActionResult } from "./components/molecules/ActionResult/ActionResult";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
@@ -179,6 +178,9 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
               : action === "sync"
                 ? argoSyncDenied
                 : patchDenied;
+  const isPod = group === "" && kind === "Pod";
+  const logsDenied = useDenial(isPod || logs ? "get" : undefined, { context, group: "", kind: "Pod", namespace, name: isPod ? name : "" }, "log");
+  const logsReasonId = useId();
   const reasonId = useId();
   const guard = useMemo(() => detail && editGuard(detail.object, detail.provenance, detail.argoApplication), [detail]);
   const check = running && actionCheck(running.action, kind, running.replicas, environment, settings?.safety, !!guard);
@@ -195,7 +197,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const editDenied = useDenial(readOnly ? undefined : "update", resource);
   const editReasonId = useId();
   // A shell can change anything, so read-only mode has none; Rust refuses it too.
-  const pod = !readOnly && group === "" && kind === "Pod";
+  const pod = !readOnly && isPod;
   const shellDenied = useDenial(pod ? "create" : undefined, resource, "exec");
   const shell = pod && object && shellDenied !== undefined && { context, namespace, pod: name, containers: containersOf(object) };
   const shellReasonId = useId();
@@ -354,7 +356,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         error={error}
         onOpen={(ref) => onOpen({ context, ...ref })}
         logs={
-          object && group === "" && kind === "Pod"
+          object && isPod
             ? (start) => (
                 <PodLogs
                   context={context}
@@ -417,21 +419,22 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         actions={(views) =>
           (logs || views.logs || shell || views.editYaml || scaleTarget || certificateSecret || forwardKind || actions.length > 0) && (
             <>
-              {(logs || views.logs) && (
+              {(logs || views.logs) && logsDenied !== undefined && (
                 // A workload's logs open in a tab beside the detail; a pod's in the Logs tab of the detail.
-                <Button size="sm" aria-keyshortcuts="l" onClick={logs ? () => onLogs(logs) : views.logs}>
-                  Logs <Kbd>l</Kbd>
+                <Button size="sm" aria-keyshortcuts="l" onClick={logs ? () => onLogs(logs) : views.logs} disabled={!!logsDenied} aria-describedby={logsDenied ? logsReasonId : undefined}>
+                  Logs
                 </Button>
               )}
+              {(logs || views.logs) && logsDenied && <AccessDenied denial={logsDenied} reasonId={logsReasonId} />}
               {shell && (
                 <Button size="sm" aria-keyshortcuts="s" onClick={() => onShell(shell)} disabled={!!shellDenied} aria-describedby={shellDenied ? shellReasonId : undefined}>
-                  Shell <Kbd>s</Kbd>
+                  Shell
                 </Button>
               )}
               {shell && shellDenied && <AccessDenied denial={shellDenied} reasonId={shellReasonId} />}
               {views.editYaml && editDenied !== undefined && (
                 <Button size="sm" aria-keyshortcuts="e" onClick={views.editYaml} disabled={!!editDenied} aria-describedby={editDenied ? editReasonId : undefined}>
-                  Edit YAML <Kbd>e</Kbd>
+                  Edit YAML
                 </Button>
               )}
               {views.editYaml && editDenied && <AccessDenied denial={editDenied} reasonId={editReasonId} />}
@@ -447,7 +450,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
               )}
               {forwardKind && object && forwardDenied !== undefined && (
                 <Button size="sm" aria-keyshortcuts="f" onClick={openForward} disabled={!!forwardDenied} aria-describedby={forwardDenied ? forwardReasonId : undefined}>
-                  Port forward <Kbd>f</Kbd>
+                  Port forward
                 </Button>
               )}
               {forwardKind && forwardDenied && <AccessDenied denial={forwardDenied} reasonId={forwardReasonId} />}

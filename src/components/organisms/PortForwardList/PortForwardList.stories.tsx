@@ -56,7 +56,7 @@ export const Default: Story = {
 
 export const NewWithN: Story = {
   play: async ({ canvas, args }) => {
-    await expect(canvas.getByRole("button", { name: "New port forward n" })).toHaveAttribute("aria-keyshortcuts", "n");
+    await expect(canvas.getByRole("button", { name: "New port forward" })).toHaveAttribute("aria-keyshortcuts", "n");
     // The row cursor keeps the focus in the list, where n starts a new forward.
     await userEvent.click(canvas.getByRole("row", { name: /localhost:8080/ }));
     await userEvent.keyboard("n");

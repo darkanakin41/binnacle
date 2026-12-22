@@ -94,9 +94,9 @@ async function openView() {
           await cell[0].click().catch(() => {});
         }
         await driver.sleep(1_000);
-        return (await driver.findElements(By.xpath('//section[@aria-label="Deployment e2e-soak-logger"]//button[.="Logs l"]'))).length > 0;
+        return (await driver.findElements(By.xpath('//section[@aria-label="Deployment e2e-soak-logger"]//button[.="Logs"]'))).length > 0;
       }, 90_000, "the Logs button of the deployment");
-      await driver.findElement(By.xpath('//section[@aria-label="Deployment e2e-soak-logger"]//button[.="Logs l"]')).click();
+      await driver.findElement(By.xpath('//section[@aria-label="Deployment e2e-soak-logger"]//button[.="Logs"]')).click();
       // New lines re-render the log, so it is found again before each key rather than held.
       const log = 'section.logv[aria-label="Logs of deployment/e2e-soak-logger"] [role="log"]';
       const press = async (key) => {
@@ -128,7 +128,7 @@ async function openView() {
     case "shell": {
       // A shell that prints a line ten times a second.
       await openPod("e2e-shell");
-      await (await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Pod e2e-shell"]//button[.="Shell s"]')), 30_000)).click();
+      await (await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Pod e2e-shell"]//button[.="Shell"]')), 30_000)).click();
       await driver.wait(until.elementLocated(By.xpath('//section[@aria-label="Shell in pod/e2e-shell"]//*[@role="status" and .="Connected"]')), 30_000);
       await driver.findElement(By.css(".shv-tty")).click();
       await driver.actions().sendKeys("while true; do date; sleep 0.1; done", Key.ENTER).perform();

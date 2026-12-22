@@ -10,11 +10,14 @@ import { PermissionSummary, type Summary } from "./components/molecules/Permissi
 import type { SettingsAt } from "./Settings";
 import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
 import { RowMenu } from "./RowMenu";
+import { rowKeys, useRowKeys } from "./rowActions";
+import { runDetailAction } from "./detailActions";
+import { resourceView } from "./ResourceView";
 import { NewResource, NewResourceYaml } from "./NewResource";
 import type { Named } from "./components/organisms/YamlView/YamlEdit";
 import type { ServedKind } from "./components/organisms/Sidebar/kinds";
 import type { LiveBadge } from "./ClusterSidebar";
-import { badgeOf, closeTable, entryKey, openTable, tableWindow, type Column, type Counts, type Entry, type Filter, type Grouping, type Outage, type Sort } from "./table";
+import { badgeOf, closeTable, entryKey, openTable, tableWindow, type Column, type Counts, type Entry, type Filter, type Grouping, type Outage, type Row, type Sort } from "./table";
 
 type Shown = { total: number; offset: number; count: number; all: number; hidden: number; remaining: number; columns: Column[]; rows: Entry[]; counts: Counts };
 
@@ -84,6 +87,8 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const [grouping, setGrouping] = useState<Grouping>();
   const [selected, setSelected] = useState<string>();
+  const [focused, setFocused] = useState<{ key: string; resource?: Resource }>();
+  const offered = useRowKeys(focused?.resource, readOnly);
   const [menu, setMenu] = useState<{ resource: Resource; row: HTMLElement; at: { x: number; y: number } }>();
   // undefined until the access review answers, null when the user may list the kind.
   const [locked, setLocked] = useState<{ title: string; denial: Denial; namespace?: string } | null>();
@@ -192,9 +197,16 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     );
   }, [view, range, sort, filter, grouping, held]);
 
+  const entryOf = (key: string) => shown.rows.find((entry) => entryKey(entry) === key);
+  // An event opens the object it is about.
+  const resourceOf = ({ involved: about, namespace, name }: Row): Resource =>
+    about
+      ? { context, group: about.apiVersion.includes("/") ? about.apiVersion.split("/")[0] : "", kind: about.kind, namespace: about.namespace, name: about.name }
+      : { context, group, kind, namespace, name };
+
   // Opens the detail of a row and says which object it shows; a group row of the pods by owner opens or closes instead.
   const select = (key: string): Resource | undefined => {
-    const entry = shown.rows.find((entry) => entryKey(entry) === key);
+    const entry = entryOf(key);
     if (!entry) return;
     if ("group" in entry) {
       const { expanded } = grouping!;
@@ -202,11 +214,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
       return;
     }
     setSelected(key);
-    // An event opens the object it is about.
-    const about = entry.involved;
-    const resource = about
-      ? { context, group: about.apiVersion.includes("/") ? about.apiVersion.split("/")[0] : "", kind: about.kind, namespace: about.namespace, name: about.name }
-      : { context, group, kind, namespace: entry.namespace, name: entry.name };
+    const resource = resourceOf(entry);
     onOpen(resource);
     return resource;
   };
@@ -296,6 +304,18 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
         onMenu={(key, row, at) => {
           const resource = select(key);
           if (resource) setMenu({ resource, row, at });
+        }}
+        onFocus={(key) => {
+          const entry = entryOf(key);
+          setFocused((before) => (before?.key === key ? before : { key, resource: entry && !("group" in entry) ? resourceOf(entry) : undefined }));
+        }}
+        shortcuts={focused && { key: focused.key, keys: offered.join(" ") }}
+        // Its detail runs the action, with its confirmations, and never one RBAC denies.
+        onShortcut={(key, shortcut) => {
+          const entry = entryOf(key);
+          if (!entry || "group" in entry || !rowKeys(resourceOf(entry), readOnly).includes(shortcut)) return;
+          const resource = select(key);
+          if (resource) runDetailAction(resourceView(resource), shortcut);
         }}
         onRange={(offset, limit) =>
           setRange((before) => (before?.offset === offset && before.limit === limit ? before : { offset, limit }))

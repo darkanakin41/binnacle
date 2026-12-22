@@ -1,7 +1,6 @@
 import { useState } from "react";
 import type { Outage } from "../../../table";
 import { Button } from "../../atoms/Button/Button";
-import { Kbd } from "../../atoms/Kbd/Kbd";
 import "./ClusterOutage.css";
 
 /** What signing in runs: the token command of the exec plugin, and the login command when the app knows it. */
@@ -61,7 +60,7 @@ export function ClusterOutage({ cluster, outage, now, stale, onRetry, onSignIn, 
           Sign in again runs <code>{signIn.login}</code>.
         </p>
       )}
-      <div className="outage-bar">
+      <div className="outage-bar" data-keys>
         {login && (
           <Button size="sm" variant="primary" loading={signingIn} onClick={onSignIn}>
             Sign in again
@@ -73,7 +72,7 @@ export function ClusterOutage({ cluster, outage, now, stale, onRetry, onSignIn, 
           </Button>
         )}
         <Button size="sm" aria-keyshortcuts="r" onClick={onRetry}>
-          Retry now <Kbd>r</Kbd>
+          Retry now
         </Button>
         {!login && (
           <Button size="sm" onClick={onEditConnection}>
