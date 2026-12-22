@@ -899,10 +899,17 @@ fn load_cluster_settings(app: tauri::AppHandle) -> Result<serde_json::Value, Str
     load_config(&app, CLUSTERS_FILE)
 }
 
-/// Not async, so saves land in the order the webview sends them.
+/// Saves the settings, then closes the open shells of each context they set to read-only mode. Not async, so saves land
+/// in the order the webview sends them.
 #[tauri::command]
-fn save_cluster_settings(app: tauri::AppHandle, settings: serde_json::Value) -> Result<(), String> {
-    save_config(&app, CLUSTERS_FILE, &settings)
+fn save_cluster_settings(
+    app: tauri::AppHandle,
+    shells: State<shell::ShellViews>,
+    settings: serde_json::Value,
+) -> Result<(), String> {
+    save_config(&app, CLUSTERS_FILE, &settings)?;
+    shell::close_read_only(&shells, &settings);
+    Ok(())
 }
 
 /// The global settings, such as Settings > General > Check for updates, from `settings.json` in the app config
