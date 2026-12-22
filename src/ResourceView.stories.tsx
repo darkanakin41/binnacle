@@ -94,6 +94,7 @@ const cluster = fn((cmd: string, args?: unknown): unknown => {
       return null;
     case "run_cron_job":
       return JOB;
+    case "cancel_metrics_range":
     case "suspend_cron_job":
     case "delete_resource":
     case "apply_resource":
