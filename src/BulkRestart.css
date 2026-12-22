@@ -1,0 +1,30 @@
+.bulk {
+  max-height: 240px;
+  margin: var(--s3) 0;
+  padding: var(--s1) var(--s3);
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--bg1);
+  font-size: var(--t12);
+}
+
+.bulk li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 0 var(--s1);
+  align-items: center;
+  padding: 2px 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+/* The outcome, below the name: a refusal can be long. */
+.bulk li > :nth-child(3) {
+  grid-column: 2;
+}
+
+.bulk-failed {
+  color: var(--fail);
+}

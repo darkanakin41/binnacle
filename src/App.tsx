@@ -509,6 +509,7 @@ export default function App() {
                         onSwitchCluster={goHome}
                         deleted={deleted}
                         readOnly={readOnlyWhileDown(clusterSettings?.[connected], !!outages[connected]?.length)?.safety?.readOnly}
+                        settings={clusterSettings?.[connected]}
                         onSearch={(query) => {
                           setPaletteQuery(query);
                           setSelectedActions(undefined);

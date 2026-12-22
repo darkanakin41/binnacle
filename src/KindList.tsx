@@ -14,6 +14,10 @@ import { RowMenu } from "./RowMenu";
 import { rowKeys, useRowKeys } from "./rowActions";
 import { runDetailAction } from "./detailActions";
 import { resourceView } from "./ResourceView";
+import { BulkRestart } from "./BulkRestart";
+import { rollsOut } from "./actions";
+import type { ClusterSettings } from "./clusters";
+import { Button } from "./components/atoms/Button/Button";
 import { NewResource, NewResourceYaml } from "./NewResource";
 import type { Named } from "./components/organisms/YamlView/YamlEdit";
 import type { ServedKind } from "./components/organisms/Sidebar/kinds";
@@ -47,15 +51,17 @@ type Props = {
   onSwitchCluster: () => void;
   /** The object the user just deleted: the row after it takes the focus. */
   deleted?: Resource;
-  /** Read-only mode, or the cluster is down: no Create. */
+  /** Read-only mode, or the cluster is down: no Create, and no row to select. */
   readOnly?: boolean;
+  /** How the cluster confirms an action. */
+  settings?: ClusterSettings;
 };
 
 /**
  * The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust; for a kind
  * the sidebar locks, why the user may not list it. While its watch is down, it keeps the rows and says why.
  */
-export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onBadge, onSearch, metricsApi, onSettings, onSwitchCluster, deleted, readOnly }: Props) {
+export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onBadge, onSearch, metricsApi, onSettings, onSwitchCluster, deleted, readOnly, settings }: Props) {
   const slash = id.lastIndexOf("/");
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
@@ -113,6 +119,11 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   const [signInCommands, setSignInCommands] = useState<SignIn>();
   const [hideMetrics, setHideMetrics] = useState(false);
   const [creating, setCreating] = useState<Named>();
+  // The workloads picked to restart, by row key: the list shows a window of its rows, so they are kept whole.
+  const [marked, setMarked] = useState<ReadonlyMap<string, Resource>>(new Map());
+  const [restarting, setRestarting] = useState(false);
+  const footer = useRef<HTMLDivElement>(null);
+  const markable = !readOnly && rollsOut(group, kind);
   const metrics = (pods || (group === "" && kind === "Node")) && !hideMetrics;
 
   useEffect(() => {
@@ -217,6 +228,9 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     );
   }, [view, range, sort, filter, grouping, held]);
 
+  // The user no longer sees the ones of the namespace before.
+  useEffect(() => setMarked(new Map()), [picked]);
+
   const entryOf = (key: string) => shown.rows.find((entry) => entryKey(entry) === key);
   // An event opens the object it is about.
   const resourceOf = ({ involved: about, namespace, name }: Row): Resource =>
@@ -238,6 +252,24 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     onOpen(resource);
     return resource;
   };
+
+  const mark = (key: string) => {
+    const entry = entryOf(key);
+    if (!entry || "group" in entry) return;
+    setMarked((before) => {
+      const next = new Map(before);
+      if (!next.delete(key)) next.set(key, resourceOf(entry));
+      return next;
+    });
+  };
+  const focusRows = () => footer.current?.closest(".rlist")?.querySelector<HTMLElement>(".rlist-rows")?.focus();
+  // The dialog is gone, and so is its button once no target is left.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current && !restarting) focusRows();
+    asked.current = restarting;
+  }, [restarting]);
+  const targets = [...marked.values()];
 
   const focusAfter = useMemo(() => {
     if (deleted?.context !== context || deleted.group !== group || deleted.kind !== kind) return;
@@ -329,6 +361,32 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
         grouped={pods ? grouping !== undefined : undefined}
         onGrouped={pods ? (grouped) => setGrouping(grouped ? { expanded: [] } : undefined) : undefined}
         selectedKey={selected}
+        marked={markable ? { keys: new Set(marked.keys()), onToggle: mark } : undefined}
+        footer={
+          markable && (
+            <div ref={footer} className={marked.size > 0 ? "rlist-marked some" : "rlist-marked"}>
+              <span role="status">{marked.size > 0 && `${marked.size} selected`}</span>
+              {marked.size > 0 && (
+                <>
+                  <Button size="sm" onClick={() => setRestarting(true)}>
+                    Restart {marked.size === 1 ? kind.toLowerCase() : `${marked.size} ${label.toLowerCase()}`}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      // The button leaves with the selection.
+                      focusRows();
+                      setMarked(new Map());
+                    }}
+                  >
+                    Clear selection
+                  </Button>
+                </>
+              )}
+            </div>
+          )
+        }
         onClose={() => {
           setSelected(undefined);
           onClose();
@@ -343,9 +401,10 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
           const entry = entryOf(key);
           setFocused((before) => (before?.key === key ? before : { key, resource: entry && !("group" in entry) ? resourceOf(entry) : undefined }));
         }}
-        shortcuts={focused && { key: focused.key, keys: offered.join(" ") }}
+        shortcuts={focused && { key: focused.key, keys: [...offered, ...(markable ? ["x"] : [])].join(" ") }}
         // Its detail runs the action, with its confirmations, and never one RBAC denies.
         onShortcut={(key, shortcut) => {
+          if (markable && shortcut === "x") return mark(key);
           const entry = entryOf(key);
           if (!entry || "group" in entry || !rowKeys(resourceOf(entry), readOnly).includes(shortcut)) return;
           const resource = select(key);
@@ -355,6 +414,16 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
           setRange((before) => (before?.offset === offset && before.limit === limit ? before : { offset, limit }))
         }
       />
+      {restarting && markable && targets.length > 0 && (
+        <BulkRestart
+          targets={targets}
+          settings={settings}
+          onClose={(restarted) => {
+            setRestarting(false);
+            setMarked(new Map([...marked].filter((_, at) => !restarted.includes(at))));
+          }}
+        />
+      )}
       {menu && (
         <RowMenu
           resource={menu.resource}
