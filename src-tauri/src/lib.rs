@@ -110,8 +110,8 @@ fn refused_kubeconfigs(app: tauri::AppHandle) -> Result<Vec<RefusedFile>, String
     kubeconfigs(&app).map(|all| all.refused)
 }
 
-/// Connects to a context and saves its snapshot. After a failed exec plugin login, calling it again runs the plugin
-/// again.
+/// Connects to a context with the kubeconfig files as they are now, and saves its snapshot. The views share its client.
+/// After a failed connection, calling it again runs the exec plugin again.
 #[tauri::command]
 async fn connect_cluster(
     app: tauri::AppHandle,
@@ -123,10 +123,16 @@ async fn connect_cluster(
     reviews.forget(&context);
     let overrides = connection_override(&app, &context)?;
     let kubeconfig = kubeconfig(&app).map_err(|message| ConnectError::Failed { message })?;
-    let impersonation = watches.impersonation(&context);
-    let client =
-        binnacle_kube::client_as(&kubeconfig, &context, &overrides, impersonation.as_ref()).await?;
-    let snapshot = binnacle_kube::snapshot::snapshot(&client).await?;
+    watches.set_kubeconfig(kubeconfig);
+    watches.set_override(&context, overrides);
+    let client = watches.client(&context).await?;
+    let snapshot = match binnacle_kube::snapshot::snapshot(&client).await {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            watches.forget_client(&context);
+            return Err(error);
+        }
+    };
     snapshots.update(&app, &context, |all| {
         all.insert(context.clone(), snapshot.clone());
     })?;
@@ -210,6 +216,7 @@ async fn relogin(
                 },
             });
         }
+        watches.forget_client(&context);
     }
     watches.retry(&context);
     Ok(())

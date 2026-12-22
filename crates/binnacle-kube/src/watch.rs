@@ -5,7 +5,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use futures::{Stream, TryStreamExt};
+use futures::future::{BoxFuture, Shared};
+use futures::{FutureExt, Stream, TryStreamExt};
 use kube::config::Kubeconfig;
 use kube::core::discovery::verbs;
 use kube::core::{ApiResource, DynamicObject, Resource, WatchEvent};
@@ -23,6 +24,9 @@ const ACCEPT_TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1,applica
 const WATCH_TIMEOUT_SECONDS: u32 = 290;
 /// A watch that receives nothing for this long lost its connection: a healthy one ends before.
 const SILENCE: Duration = Duration::from_secs(300);
+/// A login plugin may wait for the user to sign in in the browser; one that takes longer is stuck, and would hold up
+/// every request of its context.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 /// A watch that ends sooner is not resumed at once, so a server that closes every watch is not flooded.
@@ -112,6 +116,9 @@ pub struct WatchManager {
 /// The kinds of a context, the identity epoch discovery asked in, and when it found them.
 type Discovered = (u64, Instant, Arc<Vec<Kind>>);
 
+/// A client, or the build of one that its callers wait for together.
+type SharedClient = Shared<BoxFuture<'static, Result<Client, ConnectError>>>;
+
 struct Inner {
     kubeconfig: Mutex<Kubeconfig>,
     overrides: Mutex<HashMap<String, ConnectionOverride>>,
@@ -119,8 +126,8 @@ struct Inner {
     /// lasts until the user changes it or the app stops.
     impersonations: Mutex<HashMap<String, (u64, Option<Impersonation>)>>,
     settings: WatchSettings,
-    /// Each with the identity epoch it acts in.
-    clients: Mutex<HashMap<String, (u64, Client)>>,
+    /// Each with the identity epoch it acts in. Taken before the locks of what a client is built from.
+    clients: Mutex<HashMap<String, (u64, SharedClient)>>,
     kinds: Mutex<HashMap<String, Discovered>>,
     watches: Mutex<HashMap<Key, Watch>>,
     /// Wakes the failed watches of a context before their delay is up.
@@ -187,36 +194,57 @@ impl WatchManager {
         *current = kubeconfig;
     }
 
-    /// The client of `context`, built on first use. A failed connection is not kept, so the next call tries again.
+    /// The client of `context`, built on first use and once for the calls that wait for it. A failed connection is not
+    /// kept, so the next call tries again.
     pub async fn client(&self, context: &str) -> Result<Client, ConnectError> {
         Ok(self.epoch_client(context).await?.1)
     }
 
     /// The client of `context` with the identity epoch it acts in, to tell an answer of the identity the user left.
     pub async fn epoch_client(&self, context: &str) -> Result<(u64, Client), ConnectError> {
-        // Skips a client of the identity the user left that `impersonate` did not drop yet, so the epoch only grows.
-        if let Some(client) = self.inner.clients.lock().unwrap().get(context)
-            && client.0 == self.identity_epoch(context)
-        {
-            return Ok(client.clone());
+        let (epoch, client) = {
+            let mut clients = self.inner.clients.lock().unwrap();
+            let (epoch, impersonation) = self
+                .inner
+                .impersonations
+                .lock()
+                .unwrap()
+                .get(context)
+                .cloned()
+                .unwrap_or_default();
+            match clients.get(context) {
+                // Skips a client of the identity the user left that `impersonate` did not drop yet, so the epoch only
+                // grows.
+                Some((kept, client)) if *kept == epoch => (epoch, client.clone()),
+                _ => {
+                    let kubeconfig = self.inner.kubeconfig.lock().unwrap().clone();
+                    let overrides = self.overrides(context);
+                    let name = context.to_owned();
+                    let client = shared_client(async move {
+                        client_as(&kubeconfig, &name, &overrides, impersonation.as_ref()).await
+                    });
+                    clients.insert(context.into(), (epoch, client.clone()));
+                    (epoch, client)
+                }
+            }
+        };
+        let built = client.clone().await;
+        if built.is_err() {
+            let mut clients = self.inner.clients.lock().unwrap();
+            // Another call may have started a new build since.
+            if clients
+                .get(context)
+                .is_some_and(|(_, kept)| kept.ptr_eq(&client))
+            {
+                clients.remove(context);
+            }
         }
-        let overrides = self.overrides(context);
-        let (epoch, impersonation) = self
-            .inner
-            .impersonations
-            .lock()
-            .unwrap()
-            .get(context)
-            .cloned()
-            .unwrap_or_default();
-        let kubeconfig = self.inner.kubeconfig.lock().unwrap().clone();
-        let client = client_as(&kubeconfig, context, &overrides, impersonation.as_ref()).await?;
-        let mut clients = self.inner.clients.lock().unwrap();
-        // A client built while the identity changed acts as the old one, so only the current identity's is kept.
-        if self.identity_epoch(context) == epoch {
-            clients.insert(context.into(), (epoch, client.clone()));
-        }
-        Ok((epoch, client))
+        Ok((epoch, built?))
+    }
+
+    /// Has the next request of `context` build a client again, which runs its login plugin again.
+    pub fn forget_client(&self, context: &str) {
+        self.inner.clients.lock().unwrap().remove(context);
     }
 
     /// The client of `context` as `epoch_client` gives it, for a retry of an answer of the identity the user left: its
@@ -357,14 +385,17 @@ impl WatchManager {
     }
 
     /// Replaces the overrides of `context`: the views opened after it connect with them, the open watches keep their
-    /// connection.
+    /// connection. The same overrides keep the client.
     pub fn set_override(&self, context: &str, overrides: ConnectionOverride) {
+        if self.overrides(context) == overrides {
+            return;
+        }
         self.inner
             .overrides
             .lock()
             .unwrap()
             .insert(context.into(), overrides);
-        self.inner.clients.lock().unwrap().remove(context);
+        self.forget_client(context);
     }
 
     /// The kinds `context` serves with list and watch, at their preferred version. Kinds the cluster does not serve
@@ -556,6 +587,26 @@ impl WatchManager {
         }
         counts
     }
+}
+
+/// Runs `build` once for every caller that waits for it, and whichever of them leaves.
+fn shared_client(
+    build: impl Future<Output = Result<Client, ConnectError>> + Send + 'static,
+) -> SharedClient {
+    async move {
+        tokio::time::timeout(LOGIN_TIMEOUT, build)
+            .await
+            .unwrap_or_else(|_| {
+                Err(ConnectError::Failed {
+                    message: format!(
+                        "the login did not finish within {} minutes",
+                        LOGIN_TIMEOUT.as_secs() / 60
+                    ),
+                })
+            })
+    }
+    .boxed()
+    .shared()
 }
 
 impl Drop for Subscription {
@@ -942,6 +993,113 @@ users: [{ name: admin, user: { token: secret } }]
         )
         .unwrap();
         WatchManager::new(kubeconfig, HashMap::new(), WatchSettings::default())
+    }
+
+    /// A manager whose `lab` user logs in with a plugin that runs `script`, and the file that gets a line per run.
+    #[cfg(unix)]
+    fn with_login_plugin(name: &str, script: &str) -> (WatchManager, std::path::PathBuf) {
+        let runs =
+            std::env::temp_dir().join(format!("binnacle-login-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_file(&runs);
+        let kubeconfig = serde_json::from_value(json!({
+            "clusters": [{ "name": "lab", "cluster": { "server": "https://127.0.0.1:1" } }],
+            "contexts": [{ "name": "lab", "context": { "cluster": "lab", "user": "sso" } }],
+            "users": [{ "name": "sso", "user": { "exec": {
+                "apiVersion": "client.authentication.k8s.io/v1",
+                "command": "sh",
+                "args": ["-c", format!("echo run >> \"$RUNS\"; sleep 0.3; {script}")],
+                "env": [{ "name": "RUNS", "value": runs }],
+            } } }],
+        }))
+        .unwrap();
+        let manager = WatchManager::new(kubeconfig, HashMap::new(), WatchSettings::default());
+        (manager, runs)
+    }
+
+    #[cfg(unix)]
+    fn count_runs(runs: &std::path::Path) -> usize {
+        std::fs::read_to_string(runs).unwrap().lines().count()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn logs_in_once_for_the_requests_that_wait_for_the_same_client() {
+        let (manager, runs) = with_login_plugin(
+            "once",
+            r#"echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"t"}}'"#,
+        );
+        // The first caller leaves while the others wait for the login it started.
+        let left = tokio::time::timeout(Duration::from_millis(50), manager.client("lab")).await;
+        assert!(left.is_err());
+
+        let clients = futures::future::join_all((0..6).map(|_| manager.client("lab"))).await;
+        manager.client("lab").await.unwrap();
+        assert!(clients.iter().all(Result::is_ok));
+        let shared = count_runs(&runs);
+
+        // kube runs the plugin several times for one client.
+        manager.forget_client("lab");
+        manager.client("lab").await.unwrap();
+        assert_eq!(count_runs(&runs), 2 * shared);
+        std::fs::remove_file(&runs).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn tells_every_waiting_request_why_the_login_failed_then_logs_in_again() {
+        let (manager, runs) = with_login_plugin("fails", "echo expired >&2; exit 1");
+
+        let clients = futures::future::join_all((0..3).map(|_| manager.client("lab"))).await;
+        let expired = ConnectError::Login {
+            message: "expired".into(),
+        };
+        assert!(
+            clients
+                .iter()
+                .all(|client| client.as_ref().err() == Some(&expired))
+        );
+        assert_eq!(count_runs(&runs), 1);
+
+        assert!(manager.client("lab").await.is_err());
+        assert_eq!(count_runs(&runs), 2);
+        std::fs::remove_file(&runs).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn logs_in_again_for_the_identity_chosen_during_a_login() {
+        let (manager, runs) = with_login_plugin(
+            "identity",
+            r#"echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"t"}}'"#,
+        );
+        let (old, current) = tokio::join!(manager.epoch_client("lab"), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            // As `impersonate` changes it, without the review that needs a cluster.
+            manager
+                .inner
+                .impersonations
+                .lock()
+                .unwrap()
+                .insert("lab".into(), (1, None));
+            manager.epoch_client("lab").await
+        });
+
+        assert_eq!((old.unwrap().0, current.unwrap().0), (0, 1));
+        let both = count_runs(&runs);
+        assert_eq!(manager.epoch_client("lab").await.unwrap().0, 1);
+        assert_eq!(count_runs(&runs), both);
+
+        manager.forget_client("lab");
+        manager.client("lab").await.unwrap();
+        assert_eq!(2 * count_runs(&runs), 3 * both);
+        std::fs::remove_file(&runs).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_up_on_a_login_that_never_ends() {
+        let client = shared_client(std::future::pending());
+        let (one, other) = tokio::join!(client.clone(), client);
+        assert!(one.is_err() && other.is_err());
     }
 
     #[tokio::test]
