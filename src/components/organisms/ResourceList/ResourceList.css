@@ -83,6 +83,11 @@
 }
 
 @container rlist (max-width: 640px) {
+  /* A smaller start keeps the bar on one row with a wide system font; the field still takes the room left. */
+  .rlist-bar .rlist-text {
+    flex-basis: 64px;
+  }
+
   .rlist-count,
   .rlist-create-kind {
     position: absolute;
