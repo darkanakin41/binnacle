@@ -300,9 +300,9 @@ bench: dev-image ## Run the benchmark scenarios on the k3d cluster $(BENCH_CLUST
 bench-check: bench ## Run the benchmarks, print them against scripts/bench/baseline.json, and fail when a gating one regresses
 	$(RUN) node scripts/bench/check.mjs scripts/bench/baseline.json target/bench/results.json target/bench/summary.md
 
-# Installed apps update from the release bundles, so a release never ships them unsigned: see docs/maintainer/updates.md.
+# Installed apps verify the release bundles with this key: see docs/maintainer/updates.md. The builds never get the
+# private key, which every dependency could read: `--no-sign` skips the signatures, and the release workflow adds them.
 updater-key:
-	@test -n "$$TAURI_SIGNING_PRIVATE_KEY" || { echo 'TAURI_SIGNING_PRIVATE_KEY is not set: the release bundles need the updater signing key' >&2; exit 1; }
 	@! grep -q '"pubkey": ""' src-tauri/tauri.conf.json || { echo 'plugins.updater.pubkey in src-tauri/tauri.conf.json is empty: set the updater public key' >&2; exit 1; }
 
 # The release builds bundle the notes of every GitHub release, the one they build included, for the app to show
@@ -314,10 +314,9 @@ release-notes: ## Write the notes of every GitHub release to src/changelog/relea
 # tauri.conf.json, which sets the app version and the bundle names; Cargo keeps its own.
 release-linux: updater-key release-notes ## Build the Linux AppImage and .deb on the host, with SHA-256 checksums, into target/release-linux
 	$(INSTALL)
-	$(PNPM) tauri build --bundles appimage,deb --config '{"version":"$(VERSION)"}'
+	$(PNPM) tauri build --no-sign --bundles appimage,deb --config '{"version":"$(VERSION)"}'
 	rm -rf $(RELEASE_DIR) && mkdir -p $(RELEASE_DIR)
-	cp target/release/bundle/appimage/Binnacle_$(VERSION)_*.AppImage target/release/bundle/appimage/Binnacle_$(VERSION)_*.AppImage.sig \
-		target/release/bundle/deb/Binnacle_$(VERSION)_*.deb $(RELEASE_DIR)/
+	cp target/release/bundle/appimage/Binnacle_$(VERSION)_*.AppImage target/release/bundle/deb/Binnacle_$(VERSION)_*.deb $(RELEASE_DIR)/
 	cd $(RELEASE_DIR) && sha256sum * > SHA256SUMS-linux
 
 # Cross-compiles from Linux in Docker: cargo-xwin links against the MSVC SDK it keeps in the xwin-cache volume. Unsigned.
@@ -325,10 +324,9 @@ release-windows: updater-key release-notes ## Build the Windows NSIS installer i
 	@mkdir -p node_modules
 	$(COMPOSE) build windows
 	$(COMPOSE) run --rm windows sh -c '$(INSTALL) \
-		&& $(PNPM) tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis --config "{\"version\":\"$(VERSION)\"}" \
+		&& $(PNPM) tauri build --no-sign --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis --config "{\"version\":\"$(VERSION)\"}" \
 		&& rm -rf $(WINDOWS_RELEASE_DIR) && mkdir -p $(WINDOWS_RELEASE_DIR) \
-		&& cp /cargo-target/x86_64-pc-windows-msvc/release/bundle/nsis/Binnacle_$(VERSION)_*-setup.exe \
-			/cargo-target/x86_64-pc-windows-msvc/release/bundle/nsis/Binnacle_$(VERSION)_*-setup.exe.sig $(WINDOWS_RELEASE_DIR)/ \
+		&& cp /cargo-target/x86_64-pc-windows-msvc/release/bundle/nsis/Binnacle_$(VERSION)_*-setup.exe $(WINDOWS_RELEASE_DIR)/ \
 		&& cd $(WINDOWS_RELEASE_DIR) && sha256sum * > SHA256SUMS-windows'
 
 # Runs on a Mac host like release-linux: an unsigned universal build, for Apple Silicon and Intel.
@@ -337,9 +335,8 @@ release-windows: updater-key release-notes ## Build the Windows NSIS installer i
 release-macos: updater-key release-notes ## Build the unsigned universal macOS .dmg on a Mac host, with its SHA-256 checksum, into target/release-macos
 	rustup target add aarch64-apple-darwin x86_64-apple-darwin
 	$(INSTALL)
-	$(PNPM) tauri build --target universal-apple-darwin --bundles app,dmg --config '{"version":"$(VERSION)"}'
+	$(PNPM) tauri build --no-sign --target universal-apple-darwin --bundles app,dmg --config '{"version":"$(VERSION)"}'
 	rm -rf $(MACOS_RELEASE_DIR) && mkdir -p $(MACOS_RELEASE_DIR)
 	cp target/universal-apple-darwin/release/bundle/dmg/Binnacle_$(VERSION)_universal.dmg $(MACOS_RELEASE_DIR)/
 	cp target/universal-apple-darwin/release/bundle/macos/Binnacle.app.tar.gz $(MACOS_RELEASE_DIR)/Binnacle_$(VERSION)_universal.app.tar.gz
-	cp target/universal-apple-darwin/release/bundle/macos/Binnacle.app.tar.gz.sig $(MACOS_RELEASE_DIR)/Binnacle_$(VERSION)_universal.app.tar.gz.sig
 	cd $(MACOS_RELEASE_DIR) && shasum -a 256 * > SHA256SUMS-macos

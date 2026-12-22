@@ -8,7 +8,7 @@ on:
       tag:
         type: string
         required: true
-    # The updater signing key: see docs/maintainer/updates.md.
+    # The updater signing key, which only the sign job reads: see docs/maintainer/updates.md.
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         required: true
@@ -35,11 +35,13 @@ jobs:
     runs-on: ubuntu-latest
     # The bundles build in the job container, as `make release-linux` does on a host: it needs Node, Rust and WebKitGTK.
     container:
-      image: node:24-bookworm
+      image: node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
       # linuxdeploy is itself an AppImage, and job containers have no FUSE to mount it.
       APPIMAGE_EXTRACT_AND_RUN: 1
+      RUSTUP_VERSION: 1.29.4
+      RUSTUP_SHA256: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,12 +51,12 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential file
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          curl -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/x86_64-unknown-linux-gnu/rustup-init"
+          echo "$RUSTUP_SHA256  /tmp/rustup-init" | sha256sum -c -
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: make release-linux VERSION="${TAG#v}"
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
@@ -69,9 +71,6 @@ jobs:
           ref: ${{ env.TAG }}
           persist-credentials: false
       - run: make release-windows VERSION="${TAG#v}"
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -93,26 +92,79 @@ jobs:
         with:
           node-version: 24
       - run: make release-macos VERSION="${TAG#v}"
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos
           path: target/release-macos/
           if-no-files-found: error
 
-  # One job writes to the release, so the build jobs keep a read-only token and never race to create it.
-  upload:
+  # The only job that reads the signing key. It handles the bundles as data: it runs the signer alone, never code from
+  # the repository, its dependencies or a build.
+  sign:
     needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: assets
+          merge-multiple: true
+      # The Tauri CLI as its release publishes it: keep the version in step with @tauri-apps/cli in pnpm-lock.yaml.
+      - name: Get the signer
+        env:
+          TAURI_CLI_VERSION: 2.12.4
+          TAURI_CLI_SHA256: 820ae3c7580ca637cad15f65638960ee2a96e5a491e224691c86d6f25e6c9e8a
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/signer.tgz" "https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v$TAURI_CLI_VERSION/cargo-tauri-x86_64-unknown-linux-gnu.tgz"
+          echo "$TAURI_CLI_SHA256  $RUNNER_TEMP/signer.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/signer.tgz" -C "$RUNNER_TEMP" cargo-tauri
+      - name: Sign the bundles the updater installs
+        working-directory: assets
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          version="${TAG#v}"
+          sign() {
+            "$RUNNER_TEMP/cargo-tauri" signer sign --app-version "$version" "$2"
+            sha256sum "$2.sig" >> "SHA256SUMS-$1"
+          }
+          sign linux "Binnacle_${version}"_*.AppImage
+          sign windows "Binnacle_${version}"_*-setup.exe
+          sign macos "Binnacle_${version}_universal.app.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: assets/
+          if-no-files-found: error
+
+  # One job writes to the release, so the other jobs never get a write token and never race to create it.
+  upload:
+    needs: sign
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: signed
           path: assets
-          merge-multiple: true
+      # Installed apps refuse a bundle this step refuses, so nothing is published when a signature is missing or wrong.
+      - name: Check the signatures
+        working-directory: assets
+        env:
+          # The public key of TAURI_SIGNING_PRIVATE_KEY. It differs from tauri.conf.json only while the key is rotated.
+          UPDATER_PUBKEY: dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMzQzcyQURERjBBRjM2Q0QKUldUTk5xL3czU3JITTBjR3Q3L1ZQWmRSbzZVa0o0dFRTeDI3dGJVZU9XU0Qvd0RNQzREbk5WSlgK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+          version="${TAG#v}"
+          base64 -d <<< "$UPDATER_PUBKEY" > "$RUNNER_TEMP/updater.pub"
+          for bundle in "Binnacle_${version}"_*.AppImage "Binnacle_${version}"_*-setup.exe "Binnacle_${version}_universal.app.tar.gz"; do
+            base64 -d "$bundle.sig" > "$RUNNER_TEMP/bundle.minisig"
+            minisign -V -p "$RUNNER_TEMP/updater.pub" -x "$RUNNER_TEMP/bundle.minisig" -m "$bundle"
+          done
+          sha256sum -c SHA256SUMS-*
       # semantic-release creates the release with its notes; a tag pushed by hand has none yet.
       # latest.json is the manifest installed apps read from the latest release: each platform's bundle and signature.
       # The universal macOS archive serves both Mac architectures.
