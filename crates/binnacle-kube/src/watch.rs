@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use futures::TryStreamExt;
+use futures::{Stream, TryStreamExt};
 use kube::config::{Kubeconfig, KubeconfigError};
 use kube::core::discovery::verbs;
 use kube::core::{ApiResource, DynamicObject, Resource, WatchEvent};
@@ -21,7 +21,12 @@ use crate::{ConnectError, ConnectionOverride, Impersonation, client_as};
 const ACCEPT_TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1,application/json";
 // The server ends the watch then and the manager resumes it, like the kube-rs watcher does.
 const WATCH_TIMEOUT_SECONDS: u32 = 290;
+/// A watch that receives nothing for this long lost its connection: a healthy one ends before.
+const SILENCE: Duration = Duration::from_secs(300);
+const RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
+/// A watch that ends sooner is not resumed at once, so a server that closes every watch is not flooded.
+const SHORT_WATCH: Duration = Duration::from_secs(1);
 
 /// The Advanced settings of a cluster that drive its watches.
 #[derive(Debug, Clone)]
@@ -711,6 +716,18 @@ fn now_ms() -> u64 {
         .unwrap_or(u64::MAX)
 }
 
+/// The answer of the cluster, or an error once it has sent nothing for `SILENCE`: a connection that a sleep or a
+/// network change cut without a word stays open on this side.
+async fn heard<T>(answer: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    match tokio::time::timeout(SILENCE, answer).await {
+        Ok(answer) => answer,
+        Err(_) => Err(Error::ReadEvents(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("the cluster sent nothing for {} s", SILENCE.as_secs()),
+        ))),
+    }
+}
+
 /// Lists once, then watches from the last resourceVersion until aborted. It lists again only when that version
 /// expired. After a failure it waits a growing delay, or until `retry` wakes it.
 async fn run(
@@ -721,18 +738,32 @@ async fn run(
     retry: Arc<Notify>,
 ) {
     let mut version: Option<String> = None;
-    let mut retry_delay = Duration::from_secs(1);
+    let mut retry_delay = RETRY_DELAY;
     let mut failures: Option<(u32, u64)> = None;
     loop {
         let result = match version.as_mut() {
             None => list(&client, &path, query, &rows).await.map(|listed| {
                 version = Some(listed);
             }),
-            Some(current) => watch(&client, &path, query.include, current, &rows).await,
+            Some(current) => match open_watch(&client, &path, query.include, current).await {
+                Ok(events) => {
+                    rows.lock().unwrap().reached();
+                    let opened = tokio::time::Instant::now();
+                    let ended = follow(events, current, &rows).await;
+                    if opened.elapsed() >= SHORT_WATCH {
+                        retry_delay = RETRY_DELAY;
+                        failures = None;
+                    } else if ended.is_ok() {
+                        tokio::time::sleep(SHORT_WATCH).await;
+                    }
+                    ended
+                }
+                Err(error) => Err(error),
+            },
         };
         match result {
             Ok(()) => {
-                retry_delay = Duration::from_secs(1);
+                retry_delay = RETRY_DELAY;
                 failures = None;
             }
             Err(error) if expired(&error) => version = None,
@@ -768,7 +799,7 @@ async fn list(
     let mut first = true;
     loop {
         let uri = format!("{path}?limit={page_size}&includeObject={include}&continue={next}");
-        let mut page: Value = client.request(table_request(&uri)).await?;
+        let mut page: Value = heard(client.request(table_request(&uri))).await?;
         let mut rows = rows.lock().unwrap();
         if first {
             rows.reached();
@@ -799,22 +830,27 @@ async fn list(
     }
 }
 
-/// Watches from `version` and keeps it at the last event or bookmark. It returns when the stream ends: the server
-/// timeout or a dropped connection, which the caller resumes from `version`.
-async fn watch(
+async fn open_watch(
     client: &Client,
     path: &str,
     include: &str,
-    version: &mut String,
-    rows: &Mutex<Rows>,
-) -> Result<(), Error> {
+    version: &str,
+) -> Result<impl Stream<Item = Result<WatchEvent<Value>, Error>> + use<>, Error> {
     let uri = format!(
         "{path}?watch=true&allowWatchBookmarks=true&includeObject={include}&timeoutSeconds={WATCH_TIMEOUT_SECONDS}&resourceVersion={version}"
     );
-    let events = client.request_events::<Value>(table_request(&uri)).await?;
-    rows.lock().unwrap().reached();
+    heard(client.request_events::<Value>(table_request(&uri))).await
+}
+
+/// Applies the events of a watch and keeps `version` at the last event or bookmark. It returns when the stream ends:
+/// the server timeout or a closed connection, which the caller resumes from `version`.
+async fn follow(
+    events: impl Stream<Item = Result<WatchEvent<Value>, Error>>,
+    version: &mut String,
+    rows: &Mutex<Rows>,
+) -> Result<(), Error> {
     let mut events = std::pin::pin!(events);
-    while let Ok(Some(event)) = events.try_next().await {
+    while let Some(event) = heard(events.try_next()).await? {
         // One lock per event, so a view that joins meanwhile sees the rows either before or after it.
         let mut rows = rows.lock().unwrap();
         let event = match event {
@@ -1140,5 +1176,129 @@ users: [{ name: admin, user: { token: secret } }]
             })
             .collect();
         assert_eq!(deleted, ["a", "c"]);
+    }
+
+    /// What the fake cluster of `watched` does with a watch request.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Answer {
+        /// Never answers the request.
+        Nothing,
+        /// Opens the watch, then sends nothing and keeps it open.
+        Silence,
+        /// Opens the watch and closes it at once.
+        End,
+        /// Opens the watch and sends a line that is no event.
+        Garbage,
+    }
+
+    /// Runs a watch for `lasting` on the paused clock, and returns its outages and Live updates, and the seconds since
+    /// the start of each watch request.
+    async fn watched(answer: Answer, lasting: Duration) -> (Vec<Update>, Vec<u64>) {
+        use http_body_util::BodyExt;
+        use kube::client::Body;
+
+        let start = tokio::time::Instant::now();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let record = asked.clone();
+        let service = tower::service_fn(move |request: http::Request<Body>| {
+            let watching = request.uri().query().unwrap().contains("watch=true");
+            if watching {
+                record.lock().unwrap().push(start.elapsed().as_secs());
+            }
+            async move {
+                if watching && answer == Answer::Nothing {
+                    std::future::pending::<()>().await;
+                }
+                let body = match (watching, answer) {
+                    (false, _) => json!({
+                        "metadata": { "resourceVersion": "1" }, "columnDefinitions": [], "rows": []
+                    })
+                    .to_string(),
+                    (true, Answer::Garbage) => "no event\n".into(),
+                    (true, _) => String::new(),
+                };
+                let body = Body::from(body.into_bytes()).with_trailers(async move {
+                    if watching && answer == Answer::Silence {
+                        std::future::pending::<()>().await;
+                    }
+                    None
+                });
+                Ok::<_, Error>(http::Response::new(body))
+            }
+        });
+        let (sender, mut updates) = mpsc::unbounded_channel();
+        let rows = Arc::new(Mutex::new(Rows {
+            subscribers: vec![sender],
+            ..Rows::default()
+        }));
+        let query = Query {
+            page_size: 500,
+            include: "Metadata",
+        };
+        let running = run(
+            Client::new(service, "default"),
+            "/api/v1/pods".into(),
+            query,
+            rows,
+            Default::default(),
+        );
+        let _ = tokio::time::timeout(lasting, running).await;
+        let notices = std::iter::from_fn(|| updates.try_recv().ok())
+            .filter(|update| matches!(update, Update::Failed(_) | Update::Live))
+            .collect();
+        let asked = asked.lock().unwrap().clone();
+        (notices, asked)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reports_a_watch_that_receives_nothing_for_300_s_then_resumes_it() {
+        for answer in [Answer::Silence, Answer::Nothing] {
+            let (notices, asked) = watched(answer, Duration::from_secs(302)).await;
+
+            assert_eq!(asked, [0, 301]);
+            let Some(Update::Failed(outage)) = notices.first() else {
+                panic!("expected an outage, got {notices:?}");
+            };
+            assert_eq!(outage.attempt, 1);
+            let ConnectError::Failed { message } = &outage.error else {
+                panic!("{outage:?}");
+            };
+            assert!(message.contains("nothing for 300 s"), "{message}");
+            let live = matches!(notices.get(1), Some(Update::Live));
+            assert_eq!(live, answer == Answer::Silence, "{notices:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn counts_no_failure_from_before_a_watch_that_lasted() {
+        let (notices, _) = watched(Answer::Silence, Duration::from_secs(700)).await;
+
+        let attempts: Vec<_> = notices
+            .iter()
+            .filter_map(|update| match update {
+                Update::Failed(outage) => Some(outage.attempt),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(attempts, [1, 1]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waits_before_it_resumes_a_watch_that_ended_at_once() {
+        let (notices, asked) = watched(Answer::End, Duration::from_millis(3500)).await;
+
+        assert_eq!(asked, [0, 1, 2, 3]);
+        assert!(notices.is_empty(), "{notices:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waits_longer_each_time_a_watch_breaks_at_once() {
+        let (notices, asked) = watched(Answer::Garbage, Duration::from_millis(7500)).await;
+
+        assert_eq!(asked, [0, 1, 3, 7]);
+        assert!(
+            matches!(notices.first(), Some(Update::Failed(_))),
+            "{notices:?}"
+        );
     }
 }
