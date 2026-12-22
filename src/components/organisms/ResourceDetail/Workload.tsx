@@ -57,7 +57,9 @@ export function rollout(workload: Workload): { status: Status; label: string; te
 /** The replicas of a workload, how its rollout goes, and the pods its selector matches, each opening its detail. */
 export function WorkloadSections({ object, detail, onOpen }: { object: KubeObject; detail: Detail; onOpen: (ref: Ref) => void }) {
   const workload = object as unknown as Workload;
-  const state = workload.kind !== "ReplicaSet" && rollout(workload);
+  const counted = workload.kind !== "ReplicaSet" && rollout(workload);
+  // The counts alone do not tell a rollout from pods that stay down; the health does, from when they last changed.
+  const state = counted && counted.label === "In progress" && detail.health.problem ? { ...counted, status: detail.health.status, label: "Stalled" } : counted;
   return (
     <>
       <Section title="Replicas">

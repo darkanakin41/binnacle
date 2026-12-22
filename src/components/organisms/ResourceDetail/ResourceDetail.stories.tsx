@@ -322,6 +322,23 @@ export const RollingOut: Story = {
   },
 };
 
+/** A Deployment whose pods stay down: its rollout is not in progress. */
+export const StaysDown: Story = {
+  args: {
+    kind: "Deployment",
+    name: "forgejo",
+    detail: {
+      ...DEPLOYMENT,
+      health: { status: "fail", problem: true, label: "Failing" },
+      object: { ...DEPLOYMENT.object, status: { observedGeneration: 4, replicas: 2, updatedReplicas: 2 } } as Detail["object"],
+    },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Failing", { selector: ".pill" })).toHaveClass("fail");
+    await expect(canvas.getByRole("region", { name: "Rollout" })).toHaveTextContent("Stalled0 of 2 available.");
+  },
+};
+
 /** An object on the path of a request: its relations chain in the Overview, whose Graph link shows the Relations tab. */
 export const RelationsInOverview: Story = {
   args: {
