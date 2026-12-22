@@ -54,6 +54,8 @@ type Props = {
   onShell: (target: ShellTarget) => void;
   /** A forward started from the header; `restore` saves it to start again on launch. */
   onForwarded: (context: string, forward: SavedForward, restore: boolean) => void;
+  /** The user deleted the object. */
+  onDeleted?: () => void;
   /** Opens the settings of the object's cluster at a section. */
   onSettings: (section: SettingsAt["section"]) => void;
 };
@@ -98,7 +100,7 @@ const revisionOf = (detail?: Detail) => detail?.object.metadata.annotations?.["d
 const either = (a: Denial | null | undefined, b: Denial | null | undefined) => (a === undefined || b === undefined ? undefined : (a ?? b));
 
 /** The detail of one object, read when it opens, and the actions on it; a pod and a workload have the logs of their pods in a tab. */
-export function ResourceView({ resource, start, settings, onOpen, onLogs, onShell, onForwarded, onSettings }: Props) {
+export function ResourceView({ resource, start, settings, onOpen, onLogs, onShell, onForwarded, onDeleted, onSettings }: Props) {
   const { context, group, kind, namespace, name } = resource;
   const [detail, setDetail] = useState<Detail>();
   const relations = useRelations(resource);
@@ -336,7 +338,10 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
     call.then(
       () => {
         setRunning(undefined);
-        if (action === "delete") return setDeleted(new Date());
+        if (action === "delete") {
+          setDeleted(new Date());
+          return onDeleted?.();
+        }
         const { done } = LABELS[action];
         setResult({ title: action === "scale" ? `${done} to ${replicas}` : done, at: new Date(), before: latest.current, managed: action === "scale" });
         setReads((count) => count + 1);

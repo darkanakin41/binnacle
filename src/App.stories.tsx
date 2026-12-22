@@ -72,6 +72,11 @@ const ANSWERS: Record<string, (args: any) => unknown> = {
     updates.onmessage({ asked: true, ...windowOf(kind) });
   },
   resource_detail: detailOf,
+  // The row leaves the list as the API server answers.
+  delete_resource: ({ kind, name }) => {
+    rows[kind] = rows[kind].filter((row) => row.name !== name);
+    for (const table of tables.values()) if (table.kind === kind) table.updates.onmessage(windowOf(kind));
+  },
   resource_relations: () => [],
   resource_schema: () => ({}),
 };
@@ -161,5 +166,34 @@ export const KeysRbacRefuses: Story = {
     await userEvent.keyboard("e");
     await expect(await canvas.findByRole("button", { name: "Edit YAML" })).toBeDisabled();
     await expect(canvas.queryByRole("textbox", { name: "YAML of Pod web-5c9f7d6b4-ejtqn" })).toBeNull();
+  },
+};
+
+/** Opening a cluster or a kind leaves the focus on its rows, and a delete on the next one, so j and k go on. */
+export const FocusFollowsWhatOpens: Story = {
+  play: async ({ canvas }) => {
+    rows.Pod.push(row("worker-0"));
+    await openCluster(canvas);
+    await openKind(canvas, "Secrets");
+    await waitFor(() => expect(canvas.getByRole("row", { name: /db-password/ })).toHaveFocus());
+    await openKind(canvas, "Pods");
+    await waitFor(() => expect(canvas.getByRole("row", { name: /api-7d9f8c6b5-xkuri/ })).toHaveFocus());
+    await userEvent.keyboard("j");
+    const web = canvas.getByRole("row", { name: /web-5c9f7d6b4-ejtqn/ });
+    await expect(web).toHaveFocus();
+
+    // Home hides the workspace; opening the cluster again gives the focus back to the list.
+    await userEvent.click(canvas.getByRole("tab", { name: "Home" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Open" }));
+    await waitFor(() => expect(web).toHaveFocus());
+
+    await userEvent.keyboard("{Enter}");
+    await expect(web).toHaveFocus();
+    await userEvent.click(await canvas.findByRole("button", { name: "Delete" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Delete pod" }));
+    await canvas.findByText(/The list may still show it as Terminating/);
+    await waitFor(() => expect(canvas.getByRole("row", { name: /worker-0/ })).toHaveFocus());
+    await userEvent.keyboard("k");
+    await expect(canvas.getByRole("row", { name: /api-7d9f8c6b5-xkuri/ })).toHaveFocus();
   },
 };

@@ -85,7 +85,7 @@ export function HelmRepositories(props: Props) {
   );
 
   return (
-    <section className="hr" aria-label="Helm repositories" data-region="list">
+    <section className="hr" aria-label="Helm repositories" data-region="list" tabIndex={-1}>
       <header className="hr-head">
         <h1>
           Helm repositories <span className="faint">{cluster}</span>

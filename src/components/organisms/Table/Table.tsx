@@ -62,9 +62,12 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
   // The first g of g g.
   const g = useRef(false);
   const count = total ?? rows.length;
+  const focused = useRef<HTMLElement>(undefined);
   const rowAt = (index: number) => body.current?.querySelector<HTMLElement>(`tr[aria-rowindex="${index + 2}"]`);
 
   useEffect(() => {
+    // The focused row left the table, such as on a delete: the row in its place takes the focus.
+    if (focused.current?.isConnected === false && document.activeElement === document.body) rowAt(Math.min(cursor, count - 1))?.focus();
     if (pending.current === undefined) return;
     const row = rowAt(pending.current);
     if (row) {
@@ -196,7 +199,11 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
                         tabIndex={at === Math.min(stop, count - 1) ? 0 : -1}
                         aria-selected={key === selectedKey}
                         aria-keyshortcuts={(shortcuts?.key === key && shortcuts.keys) || undefined}
-                        onFocus={() => onFocus?.(key)}
+                        onFocus={(e) => {
+                          focused.current = e.currentTarget;
+                          setCursor(at);
+                          onFocus?.(key);
+                        }}
                         onClick={() => {
                           setCursor(at);
                           onSelect(key);

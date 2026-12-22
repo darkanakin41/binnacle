@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { denial, type Denial } from "./access";
 import type { ConnectError } from "./App";
 import type { Resource } from "./Palette";
@@ -44,6 +44,8 @@ type Props = {
   onSettings: (section: SettingsAt["section"]) => void;
   /** Shows the clusters, to work on another one while this one is down. */
   onSwitchCluster: () => void;
+  /** The object the user just deleted: the row after it takes the focus. */
+  deleted?: Resource;
   /** Read-only mode, or the cluster is down: no Create. */
   readOnly?: boolean;
 };
@@ -52,7 +54,7 @@ type Props = {
  * The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust; for a kind
  * the sidebar locks, why the user may not list it. While its watch is down, it keeps the rows and says why.
  */
-export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onBadge, onSearch, metricsApi, onSettings, onSwitchCluster, readOnly }: Props) {
+export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onBadge, onSearch, metricsApi, onSettings, onSwitchCluster, deleted, readOnly }: Props) {
   const slash = id.lastIndexOf("/");
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
@@ -219,6 +221,12 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     return resource;
   };
 
+  const focusAfter = useMemo(() => {
+    if (deleted?.context !== context || deleted.group !== group || deleted.kind !== kind) return;
+    const entry = shown.rows.find((entry) => !("group" in entry) && entry.namespace === deleted.namespace && entry.name === deleted.name);
+    return { key: entry && entryKey(entry) };
+  }, [deleted]);
+
   if (locked)
     return (
       <>
@@ -301,6 +309,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
           onClose();
         }}
         onSelect={select}
+        focusAfter={focusAfter}
         onMenu={(key, row, at) => {
           const resource = select(key);
           if (resource) setMenu({ resource, row, at });

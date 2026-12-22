@@ -437,6 +437,21 @@ export const Keyboard: Story = {
 
 const MANY = Array.from({ length: 60 }, (_, i) => pod("load", `worker-${String(i).padStart(4, "0")}`, "1/1", "Running", "0", i, { status: "ok", problem: false }));
 
+/** A deleted object stays listed while it terminates; the row after its own takes the focus, or the one before for the last. */
+export const FocusAfterADelete: Story = {
+  args: { focusAfter: { key: PODS[1].key } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("row", { name: /paperless-ngx/ })).toHaveFocus();
+  },
+};
+
+export const FocusAfterDeletingTheLast: Story = {
+  args: { focusAfter: { key: PODS[4].key } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("row", { name: /argocd-application-controller/ })).toHaveFocus();
+  },
+};
+
 /** 5,000 pods: only the window Rust sent is rendered, and spacers stand in for the rest. */
 export const ManyRows: Story = {
   args: { rows: MANY, total: 5000, count: 5000, sort: { column: "Name" } },

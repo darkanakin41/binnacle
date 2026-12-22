@@ -104,7 +104,7 @@ export function PortForwardList({ forwards, error, settings, title, now = Date.n
 
   return (
     // Untitled, it sits in a section that names it, which would name a second landmark the same.
-    <section className="pfw" aria-label={title} data-region="list" onKeyDown={onKeyDown}>
+    <section className="pfw" aria-label={title} data-region="list" tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="pfw-head" data-keys>
         {title ? (
           <h1>

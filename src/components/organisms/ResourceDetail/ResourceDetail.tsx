@@ -170,14 +170,14 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
 
   if (deleted)
     return (
-      <section ref={root} className="detail" aria-label={`${kind} ${name}`} data-view={identity} data-region="detail">
+      <section ref={root} className="detail" aria-label={`${kind} ${name}`} data-view={identity} data-region="detail" tabIndex={-1}>
         <DetailHeader kind={kind} name={name} status="term" reason="Deleted" meta={object?.metadata.namespace ? [object.metadata.namespace] : []} />
         {deleted}
       </section>
     );
 
   return (
-    <section ref={root} className="detail" aria-label={`${kind} ${name}`} data-view={identity} data-region="detail" onKeyDown={onKeyDown}>
+    <section ref={root} className="detail" aria-label={`${kind} ${name}`} data-view={identity} data-region="detail" tabIndex={-1} onKeyDown={onKeyDown}>
       <DetailHeader
         kind={kind}
         name={name}

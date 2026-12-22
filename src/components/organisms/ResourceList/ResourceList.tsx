@@ -64,6 +64,8 @@ type Props = {
   onGrouped?: (grouped: boolean) => void;
   selectedKey?: string;
   onSelect: (key: string) => void;
+  /** Moves the focus to the row after the one of this key, such as when its object is deleted; a new object asks again. */
+  focusAfter?: { key?: string };
   /** Opens the menu of the actions of a row. */
   onMenu?: (key: string, row: HTMLElement, at: { x: number; y: number }) => void;
   /** The focused row, the keys that act on it and what runs them, as the table takes them. */
@@ -162,6 +164,22 @@ export function ResourceList(props: Props) {
       resize.disconnect();
     };
   }, []);
+
+  // Opening the list focuses the rows, which may still load; the cursor row takes the focus once it is there.
+  const focusRow = () => scroller.current?.querySelector<HTMLElement>('tr[tabindex="0"]')?.focus();
+  useEffect(() => {
+    if (document.activeElement === scroller.current) focusRow();
+  }, [rows]);
+
+  const { focusAfter } = props;
+  useEffect(() => {
+    if (!focusAfter) return;
+    const at = rows.findIndex((entry) => entryKey(entry) === focusAfter.key);
+    const row = (index: number) => scroller.current?.querySelector<HTMLElement>(`tr[aria-rowindex="${index + 2}"]`);
+    // Once the deleted row left, the cursor is on the one that took its place.
+    if (at < 0) focusRow();
+    else (row(offset + at + 1) ?? row(offset + at - 1))?.focus();
+  }, [focusAfter]);
 
   const served = listColumns(
     columns,
@@ -425,7 +443,7 @@ export function ResourceList(props: Props) {
           {error}
         </p>
       )}
-      <div ref={scroller} className="rlist-rows" data-region="list">
+      <div ref={scroller} className="rlist-rows" data-region="list" tabIndex={-1} onFocus={(e) => e.target === e.currentTarget && focusRow()}>
         <Table
           label={label}
           columns={entryColumns(shown)}

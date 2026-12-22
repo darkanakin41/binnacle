@@ -9,7 +9,7 @@ import type { Outage } from "./table";
 import { useHome } from "./useHome";
 import { KindList } from "./KindList";
 import { applyTheme, followSystem, storedTheme, THEMES } from "./theme/theme";
-import { Workspace, type SavedLayouts } from "./components/organisms/Workspace/Workspace";
+import { Workspace, type SavedLayouts, type ShowRequest } from "./components/organisms/Workspace/Workspace";
 import { KeyboardMap } from "./components/organisms/KeyboardMap/KeyboardMap";
 import { StatusBar } from "./components/organisms/StatusBar/StatusBar";
 import { ClusterTabs } from "./components/organisms/ClusterTabs/ClusterTabs";
@@ -59,6 +59,7 @@ export default function App() {
     setKeys(false);
     setConnected(context);
     setAtHome(false);
+    requestShow({ focusActive: true });
   };
   // A cluster's section when a detail opened the settings at it; `n` remounts the settings when it is asked again.
   const [settingsAt, setSettingsAt] = useState<{ at?: SettingsAt; n: number }>({ n: 0 });
@@ -73,8 +74,9 @@ export default function App() {
   const [palette, setPalette] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState<string>();
   const [selectedActions, setSelectedActions] = useState<DetailActions>();
-  const [show, requestShow] = useState<{ view: string; title?: string; beside?: boolean } | { closeBeside: true }>();
-  const setShow = (request: typeof show) => {
+  const [show, requestShow] = useState<ShowRequest>();
+  const [deleted, setDeleted] = useState<Resource>();
+  const setShow = (request: ShowRequest) => {
     setKeys(false);
     setAtHome(false);
     requestShow(request);
@@ -446,6 +448,7 @@ export default function App() {
                         onLogs={openLogs}
                         onShell={openShell}
                         onForwarded={forwarded}
+                        onDeleted={() => setDeleted(resource)}
                         onSettings={(section) => openSettings({ context: resource.context, section })}
                       />,
                     );
@@ -480,6 +483,7 @@ export default function App() {
                         metricsApi={home.clusters.find((cluster) => cluster.context === connected)?.snapshot?.metricsApi}
                         onSettings={(section) => openSettings({ context: connected, section })}
                         onSwitchCluster={goHome}
+                        deleted={deleted}
                         readOnly={readOnlyWhileDown(clusterSettings?.[connected], !!outages[connected]?.length)?.safety?.readOnly}
                         onSearch={(query) => {
                           setPaletteQuery(query);
