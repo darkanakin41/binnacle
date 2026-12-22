@@ -17,6 +17,7 @@ import { EditGuard } from "./components/molecules/EditGuard/EditGuard";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
 import type { Pod } from "./components/organisms/ResourceDetail/Containers";
 import { rolledOut, rollout, type Workload } from "./components/organisms/ResourceDetail/Workload";
+import { useDeleted } from "./components/organisms/Workspace/pane";
 import { apiGroup, type KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
@@ -83,8 +84,11 @@ const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
   "force-sync": "External Secrets Operator reads the values from the provider again and rewrites the Secret.",
 };
 
-/** What an action did at `at`; `before` is the detail it was run on, so a rollout is read from a later one. */
-type Result = { title: string; at: Date; before?: Detail };
+/**
+ * What an action did at `at`, or its `failure`. `before` is the detail it was run on, so a rollout is read from a later
+ * one; `managed` when what deploys the object may undo it.
+ */
+type Result = { title: string; at: Date; before?: Detail; managed?: boolean; failure?: string };
 
 // A StatefulSet or a DaemonSet has no deadline of its own for a rollout, so the detail stops reading one that hangs.
 const FOLLOW_MS = 10 * 60_000;
@@ -101,8 +105,9 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const relations = useRelations(resource);
   const [error, setError] = useState<string>();
   const [running, setRunning] = useState<{ action: ObjectAction; replicas: number; busy?: boolean; error?: string }>();
-  const [done, setDone] = useState<{ action: ObjectAction; replicas: number }>();
   const [result, setResult] = useState<Result>();
+  const [deleted, setDeleted] = useState<Date>();
+  useDeleted(!!deleted);
   const [reads, setReads] = useState(0);
   const [replicaSets, setReplicaSets] = useState<number>();
   // The apply of a managed object waits on its confirm.
@@ -126,10 +131,10 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   // An Argo CD Application keeps its operation until the controller finishes it, so its detail follows until then.
   // The detail of a workload follows the rollout its last action started the same way.
   // shortcut: polls while an operation or a rollout is pending; watch the object when more kinds must follow their changes.
-  const rolling = result && detail && detail !== result.before && rollsOut(group, kind) ? (detail.object as unknown as Workload) : undefined;
+  const rolling = result?.before && detail && detail !== result.before && rollsOut(group, kind) ? (detail.object as unknown as Workload) : undefined;
   const state = rolling && rollout(rolling);
   const following = state?.status === "pend" && !rolling?.spec.paused && Date.now() - result!.at.getTime() < FOLLOW_MS;
-  const pending = !!detail?.object.operation || following;
+  const pending = !deleted && (!!detail?.object.operation || following);
   useEffect(() => {
     if (!pending) return;
     const timer = setTimeout(() => setReads((count) => count + 1), 2000);
@@ -146,7 +151,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const label = `${kind.toLowerCase()}/${name}`;
   const logs = object && selector && { context, namespace, label, selector, containers: containersOf(object) };
   // The safety policy hides what it refuses; RBAC disables it, with why.
-  const actions = object && done?.action !== "delete" ? objectActions(group, kind, object).filter((action) => actionCheck(action, kind, 1, environment, settings?.safety).allowed) : [];
+  const actions = object ? objectActions(group, kind, object).filter((action) => actionCheck(action, kind, 1, environment, settings?.safety).allowed) : [];
   const offers = (...some: ObjectAction[]) => some.some((action) => actions.includes(action));
   const deleteDenied = useDenial(offers("delete") ? "delete" : undefined, resource);
   const patchDenied = useDenial(offers("restart", "refresh", "cordon", "uncordon", "drain") ? "patch" : undefined, resource);
@@ -223,11 +228,10 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
     group === "cert-manager.io" && kind === "Certificate" ? (object?.spec as { secretName?: string } | undefined)?.secretName : isSecret && detail?.certificate ? name : undefined;
   const certificateDenied = useDenial(certificateSecret ? "get" : undefined, { context, group: "", kind: "Secret", namespace, name: certificateSecret ?? "" });
   const certificateReasonId = useId();
-  const [copied, setCopied] = useState<string>();
   const copyCertificate = () =>
     invoke<void>("copy_secret", { context, namespace, name: certificateSecret, key: "tls.crt", clearAfterMs: secretTimeouts().clipboardMs }).then(
-      () => setCopied("Certificate copied"),
-      (reason: ConnectError) => setCopied(reason.message),
+      () => setResult({ title: "Certificate copied", at: new Date() }),
+      (reason: ConnectError) => setResult({ title: "Certificate not copied", at: new Date(), failure: reason.message }),
     );
   // Apply always goes through the diff and the dry run of the YAML view, as production requires.
   const edit = useMemo<Edit | undefined>(
@@ -243,7 +247,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
               const apply = () =>
                 invoke<void>("apply_resource", { context, group, kind, namespace, name, object, force, dryRun }).then(() => {
                   if (dryRun) return;
-                  setResult({ title: "Applied", at: new Date(), before: latest.current });
+                  setResult({ title: "Applied", at: new Date(), before: latest.current, managed: true });
                   setReads((count) => count + 1);
                 });
               return dryRun || (!guard && !force) ? apply() : new Promise<void>((resolve, reject) => setConfirmingApply({ force, resolve, reject })).then(apply);
@@ -294,6 +298,15 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
     );
   };
 
+  // What deploys the object may have created it again under the same name.
+  const readAgain = () => {
+    setDetail(undefined);
+    setError(undefined);
+    setResult(undefined);
+    setDeleted(undefined);
+    setReads((count) => count + 1);
+  };
+
   const confirm = () => {
     if (!running) return;
     const { action, replicas } = running;
@@ -321,8 +334,10 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
     call.then(
       () => {
         setRunning(undefined);
-        setDone({ action, replicas });
-        if (action !== "delete") setReads((count) => count + 1);
+        if (action === "delete") return setDeleted(new Date());
+        const { done } = LABELS[action];
+        setResult({ title: action === "scale" ? `${done} to ${replicas}` : done, at: new Date(), before: latest.current, managed: action === "scale" });
+        setReads((count) => count + 1);
       },
       (reason: ConnectError) => setRunning({ ...running, error: reason.message }),
     );
@@ -372,14 +387,15 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         result={
           result && (
             <ActionResult
-              status={state?.status ?? "ok"}
+              status={result.failure ? "fail" : (state?.status ?? "ok")}
               title={revision && revision !== revisionOf(result.before) ? `${result.title} as revision ${revision}` : result.title}
               at={result.at}
               progress={rolling && rolledOut(rolling)}
               onDismiss={() => setResult(undefined)}
             >
+              {result.failure}
               {state && `Rollout ${state.label.toLowerCase()}${state.text ? `: ${state.text}` : "."}`}
-              {guard && (
+              {result.managed && guard && (
                 <>
                   {state && <br />}
                   {guard.headline}. {guard.text}
@@ -388,58 +404,59 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
             </ActionResult>
           )
         }
+        deleted={
+          deleted && (
+            <ActionResult status="ok" title="Deleted" at={deleted} dismiss="Read it again" onDismiss={readAgain}>
+              The list may still show it as Terminating, until its grace period and its finalizers end.
+              {guard && ` ${guard.headline}. ${guard.deletion}`}
+            </ActionResult>
+          )
+        }
         secret={secret}
         onProvenanceRule={() => onSettings("provenance")}
         actions={(views) =>
-          (done || logs || views.logs || shell || views.editYaml || scaleTarget || certificateSecret || forwardKind || actions.length > 0) && (
+          (logs || views.logs || shell || views.editYaml || scaleTarget || certificateSecret || forwardKind || actions.length > 0) && (
             <>
-              {done && (
-                <span role="status">
-                  {LABELS[done.action].done}
-                  {done.action === "scale" && ` to ${done.replicas}`}
-                </span>
-              )}
-              {(logs || views.logs) && done?.action !== "delete" && (
+              {(logs || views.logs) && (
                 // A workload's logs open in a tab beside the detail; a pod's in the Logs tab of the detail.
                 <Button size="sm" aria-keyshortcuts="l" onClick={logs ? () => onLogs(logs) : views.logs}>
                   Logs <Kbd>l</Kbd>
                 </Button>
               )}
-              {shell && done?.action !== "delete" && (
+              {shell && (
                 <Button size="sm" aria-keyshortcuts="s" onClick={() => onShell(shell)} disabled={!!shellDenied} aria-describedby={shellDenied ? shellReasonId : undefined}>
                   Shell <Kbd>s</Kbd>
                 </Button>
               )}
-              {shell && done?.action !== "delete" && shellDenied && <AccessDenied denial={shellDenied} reasonId={shellReasonId} />}
-              {views.editYaml && editDenied !== undefined && done?.action !== "delete" && (
+              {shell && shellDenied && <AccessDenied denial={shellDenied} reasonId={shellReasonId} />}
+              {views.editYaml && editDenied !== undefined && (
                 <Button size="sm" aria-keyshortcuts="e" onClick={views.editYaml} disabled={!!editDenied} aria-describedby={editDenied ? editReasonId : undefined}>
                   Edit YAML <Kbd>e</Kbd>
                 </Button>
               )}
-              {views.editYaml && done?.action !== "delete" && editDenied && <AccessDenied denial={editDenied} reasonId={editReasonId} />}
-              {scaleTarget && views.editYaml && editDenied !== undefined && done?.action !== "delete" && (
+              {views.editYaml && editDenied && <AccessDenied denial={editDenied} reasonId={editReasonId} />}
+              {scaleTarget && views.editYaml && editDenied !== undefined && (
                 <Button size="sm" onClick={views.editYaml} disabled={!!editDenied} aria-describedby={editDenied ? editReasonId : undefined}>
                   Change replica range
                 </Button>
               )}
-              {scaleTarget && done?.action !== "delete" && (
+              {scaleTarget && (
                 <Button size="sm" variant="ghost" onClick={() => onOpen({ context, group: apiGroup(scaleTarget.apiVersion), kind: scaleTarget.kind, namespace, name: scaleTarget.name })}>
                   Scale target
                 </Button>
               )}
-              {forwardKind && object && forwardDenied !== undefined && done?.action !== "delete" && (
+              {forwardKind && object && forwardDenied !== undefined && (
                 <Button size="sm" aria-keyshortcuts="f" onClick={openForward} disabled={!!forwardDenied} aria-describedby={forwardDenied ? forwardReasonId : undefined}>
                   Port forward <Kbd>f</Kbd>
                 </Button>
               )}
-              {forwardKind && done?.action !== "delete" && forwardDenied && <AccessDenied denial={forwardDenied} reasonId={forwardReasonId} />}
-              {certificateSecret && certificateDenied !== undefined && done?.action !== "delete" && (
+              {forwardKind && forwardDenied && <AccessDenied denial={forwardDenied} reasonId={forwardReasonId} />}
+              {certificateSecret && certificateDenied !== undefined && (
                 <Button size="sm" onClick={copyCertificate} disabled={!!certificateDenied} aria-describedby={certificateDenied ? certificateReasonId : undefined}>
                   Copy certificate
                 </Button>
               )}
-              {certificateSecret && done?.action !== "delete" && certificateDenied && <AccessDenied denial={certificateDenied} reasonId={certificateReasonId} />}
-              {copied && <span role="status">{copied}</span>}
+              {certificateSecret && certificateDenied && <AccessDenied denial={certificateDenied} reasonId={certificateReasonId} />}
               {actions.map((action) => {
                 const denied = denialOf(action);
                 return (

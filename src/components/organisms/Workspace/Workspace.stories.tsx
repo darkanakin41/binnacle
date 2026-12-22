@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor } from "storybook/test";
-import { useFullWidth } from "./pane";
+import { useDeleted, useFullWidth } from "./pane";
 import { Workspace } from "./Workspace";
 
 const meta = {
@@ -276,5 +276,20 @@ export const FullWidth: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Close the editor" }));
     await waitFor(() => expect(canvas.getByText("64 pods")).toBeVisible());
     await expect(JSON.stringify((args.onSave as ReturnType<typeof fn>).mock.calls)).not.toContain("maximizedNode");
+  },
+};
+
+function Gone() {
+  useDeleted(true);
+  return <p>Deleted at 13:02</p>;
+}
+
+/** The tab of a deleted object says so, which no saved layout keeps. */
+export const DeletedTab: Story = {
+  args: { show: { view: "detail", title: "Pod web", beside: true }, render: (view) => view === "detail" && <Gone /> },
+  play: async ({ canvas, args }) => {
+    const tab = await canvas.findByRole("tab", { name: "Pod web Deleted" });
+    await expect(tab).toHaveTextContent("Pod web Deleted");
+    await expect(JSON.stringify((args.onSave as ReturnType<typeof fn>).mock.calls)).not.toContain("Deleted");
   },
 };

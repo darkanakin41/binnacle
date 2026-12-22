@@ -1,7 +1,7 @@
 import { EditorView } from "@codemirror/view";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, waitFor } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { ResourceView } from "./ResourceView";
 
 // Sample data: a Deployment with two pods, deployed by Argo CD, on a mocked cluster.
@@ -41,6 +41,7 @@ const cluster = fn((cmd: string): unknown => {
       return { allowed: true, reason: "", plural: "deployments" };
     case "delete_resource":
     case "apply_resource":
+    case "scale_resource":
       return null;
     case "resource_schema":
       return {};
@@ -132,5 +133,37 @@ export const ApplyFollowsTheRollout: Story = {
     await expect(await canvas.findByText("Rollout complete.", { exact: false })).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "Dismiss" }));
     await expect(canvas.queryByRole("region", { name: "Result of the last action" })).toBeNull();
+  },
+};
+
+/** The result of an action stays below the buttons, which keep their place, until it is dismissed. */
+export const ScaleKeepsTheButtons: Story = {
+  play: async ({ canvas }) => {
+    const scale = await canvas.findByRole("button", { name: "Scale" });
+    const place = scale.getBoundingClientRect();
+    await userEvent.click(scale);
+    await userEvent.click(canvas.getByRole("button", { name: "Scale deployment" }));
+    const result = await canvas.findByRole("region", { name: "Result of the last action" });
+    await expect(within(result).getByRole("status")).toHaveTextContent(/^Scaled to 2$/);
+    await expect(canvas.getByRole("button", { name: "Scale" }).getBoundingClientRect()).toEqual(place);
+    await userEvent.click(canvas.getByRole("tab", { name: "Events" }));
+    await expect(canvas.getByRole("region", { name: "Result of the last action" })).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Dismiss" }));
+    await expect(canvas.queryByRole("region", { name: "Result of the last action" })).toBeNull();
+  },
+};
+
+/** A deleted object offers nothing but to read it again, as Argo CD may have created it again. */
+export const Deleted: Story = {
+  play: async ({ canvas }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Delete" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Delete deployment" }));
+    await expect(await canvas.findByRole("status")).toHaveTextContent(/^Deleted$/);
+    await expect(canvas.queryByRole("tab")).toBeNull();
+    await expect(canvas.getAllByRole("button")).toHaveLength(1);
+    const again = canvas.getByRole("button", { name: "Read it again" });
+    await expect(again).toHaveFocus();
+    await userEvent.click(again);
+    await expect(await canvas.findByRole("button", { name: "Delete" })).toBeVisible();
   },
 };

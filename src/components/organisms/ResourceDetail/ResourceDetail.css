@@ -56,6 +56,11 @@
   background: var(--soft-accent);
 }
 
+/* The faint text of a kind falls under 4.5:1 on that background. */
+.link.here .k {
+  color: var(--fg2);
+}
+
 .kv {
   display: grid;
   grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);

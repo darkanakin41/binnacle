@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   DockviewReact,
@@ -10,6 +10,7 @@ import {
   type SerializedDockview,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
+import { Pill } from "../../atoms/Pill/Pill";
 import { LayoutPicker, type NamedLayout } from "../../molecules/LayoutPicker/LayoutPicker";
 import { ErrorBoundary } from "../../molecules/ErrorBoundary/ErrorBoundary";
 import { editable } from "../../../keyboard/keys";
@@ -49,12 +50,14 @@ const FIRST_LAYOUT: ClusterLayouts = { active: 0, layouts: [{ name: "Default", l
 const shown = new WeakSet<object>();
 
 // Panels render inside DockviewReact's tree, so they read the current views without dockview re-creating them.
-const ViewsContext = createContext<Pick<Props, "views" | "render">>({ views: {} });
+// `deleted` holds the panels whose object is gone, which their tabs show and no layout saves.
+type Views = Pick<Props, "views" | "render"> & { deleted: ReadonlySet<string>; setDeleted: (panel: string, deleted: boolean) => void };
+const ViewsContext = createContext<Views>({ views: {}, deleted: new Set(), setDeleted: () => {} });
 
 function ViewPanel({ api, params }: IDockviewPanelProps<ViewParams>) {
-  const { views, render } = useContext(ViewsContext);
+  const { views, render, setDeleted } = useContext(ViewsContext);
   const [fullWidth, setFullWidth] = useState(false);
-  const pane = useMemo(() => ({ setFullWidth }), []);
+  const pane = useMemo(() => ({ setFullWidth, setDeleted: (deleted: boolean) => setDeleted(api.id, deleted) }), [api, setDeleted]);
 
   useEffect(() => {
     if (!fullWidth) return;
@@ -95,9 +98,19 @@ function openView(api: DockviewApi, view: string, title: string, position?: Para
 
 // Without a nested close button, which screen readers cannot reach inside a tab; Delete closes the focused tab.
 function Tab({ api }: IDockviewPanelHeaderProps) {
+  const deleted = useContext(ViewsContext).deleted.has(api.id);
+  const root = useRef<HTMLSpanElement>(null);
+  // dockview names the tab after its title alone, which hides the pill from assistive tech.
+  useEffect(() => {
+    if (!deleted) return;
+    const tab = root.current?.closest('[role="tab"]');
+    tab?.setAttribute("aria-label", `${api.title} Deleted`);
+    return () => tab?.setAttribute("aria-label", api.title ?? "");
+  }, [api, deleted]);
   return (
-    <span className="ws-tab">
+    <span ref={root} className="ws-tab">
       {api.title}
+      {deleted && <> <Pill status="term">Deleted</Pill></>}
       <span
         className="ws-tab-close"
         aria-hidden="true"
@@ -175,6 +188,11 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
   const live = useRef({ all, cluster, views, onSave });
   live.current.views = views;
   live.current.onSave = onSave;
+  const [deleted, setDeletedPanels] = useState<ReadonlySet<string>>(new Set());
+  const setDeleted = useCallback(
+    (panel: string, gone: boolean) => setDeletedPanels((panels) => new Set(gone ? [...panels, panel] : [...panels].filter((id) => id !== panel))),
+    [],
+  );
   const beside = useRef<string>(undefined);
   const current = all[cluster] ?? FIRST_LAYOUT;
 
@@ -276,7 +294,7 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
   return (
     <div className="ws">
       {pickerIn ? createPortal(picker, pickerIn) : <div className="ws-bar">{picker}</div>}
-      <ViewsContext.Provider value={{ views, render }}>
+      <ViewsContext.Provider value={{ views, render, deleted, setDeleted }}>
         <DockviewReact
           className="ws-dock"
           theme={THEME}

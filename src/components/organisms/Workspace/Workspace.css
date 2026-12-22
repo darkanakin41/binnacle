@@ -55,6 +55,11 @@
   white-space: nowrap;
 }
 
+/* A tab is 32 px high. */
+.ws-tab .pill {
+  height: 18px;
+}
+
 .ws-tab-close {
   display: grid;
   opacity: 0.55;

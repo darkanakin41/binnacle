@@ -72,6 +72,8 @@ type Props = {
   actions?: ReactNode | ((views: DetailViews) => ReactNode);
   /** What the last action did; it shows above each view, so the buttons stay in place. */
   result?: ReactNode;
+  /** Says that the object was deleted, in place of its views and actions, which would show or change what is gone. */
+  deleted?: ReactNode;
   /** The panel of a Logs tab, for a pod or a workload; `start` names the container and run the Overview asked for. */
   logs?: (start?: LogStart) => ReactNode;
   /** The panel of a Metrics tab, for a node, a pod or an HPA. */
@@ -95,7 +97,7 @@ type Props = {
  * The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its
  * events. An edit of the YAML shows alone.
  */
-export function ResourceDetail({ start = "overview", view: identity, kind, name, detail, error, onOpen, actions, result, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
+export function ResourceDetail({ start = "overview", view: identity, kind, name, detail, error, onOpen, actions, result, deleted, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
   const [view, setView] = useState(start);
   const [logStart, setLogStart] = useState<LogStart>();
   // The version in edit. A new version of the object leaves it alone: the API server refuses to apply it over that one.
@@ -123,6 +125,11 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
     if (edited.current && !editing) root.current?.querySelector<HTMLButtonElement>('.dactions button[aria-keyshortcuts="e"]')?.focus();
     edited.current = !!editing;
   }, [editing]);
+
+  // The delete leaves with the button that had the focus.
+  useEffect(() => {
+    if (deleted && document.activeElement === document.body) root.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [!!deleted]);
 
   // A disabled or hidden action takes no key; a disabled one says why beside it.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -158,6 +165,14 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
             }}
           />
         </Suspense>
+      </section>
+    );
+
+  if (deleted)
+    return (
+      <section ref={root} className="detail" aria-label={`${kind} ${name}`} data-view={identity} data-region="detail">
+        <DetailHeader kind={kind} name={name} status="term" reason="Deleted" meta={object?.metadata.namespace ? [object.metadata.namespace] : []} />
+        {deleted}
       </section>
     );
 
