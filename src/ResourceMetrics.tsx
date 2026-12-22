@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { ConnectError } from "./App";
 import { displayName, type ClusterSettings } from "./clusters";
 import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
+import type { Rollout } from "./components/molecules/TimeChart/TimeChart";
 import { Button } from "./components/atoms/Button/Button";
 import { LiveMetrics } from "./components/organisms/LiveMetrics/LiveMetrics";
 import { MetricsHistory, Pressure, ProblemCard } from "./components/organisms/MetricsHistory/MetricsHistory";
@@ -45,6 +46,10 @@ function Live({ context, object, onSetUp }: { context: string; object: KubeObjec
   return <LiveMetrics {...live} bounds={bounds(object)} boundLabel={object.kind === "Node" ? "allocatable" : "limit"} restarts={restarts} onSetUp={onSetUp} />;
 }
 
+/** The workload whose rollouts change what the charts of `object` show: the controller of a pod, the target of an HPA. */
+const workloadOf = ({ kind, metadata, spec }: KubeObject): { kind: string; name: string } | undefined =>
+  kind === "Pod" ? metadata.ownerReferences?.find(({ controller }) => controller) : kind === "HorizontalPodAutoscaler" ? spec?.scaleTargetRef : undefined;
+
 let nextQuery = 0;
 
 type HistoryProps = { context: string; cluster: string; object: KubeObject; metrics: Metrics & { history: HistorySource }; live?: ReactNode; onSettings: OnSettings };
@@ -86,6 +91,7 @@ function History({ context, cluster, object, metrics, live, onSettings }: Histor
     node,
     hpa: kind === "HorizontalPodAutoscaler" ? metadata.name : undefined,
   };
+  const workload = workloadOf(object);
   const run = (promql: string, overridden: boolean): Run => (span, signal) => {
     const id = nextQuery++;
     signal.addEventListener("abort", () => invoke("cancel_metrics_range", { id }));
@@ -106,6 +112,7 @@ function History({ context, cluster, object, metrics, live, onSettings }: Histor
       source={`${"name" in pack ? pack.name : "PromQL"} at ${source.via === "service" ? `${source.namespace}/${source.name}` : source.url}`}
       live={live}
       pods={kind === "Node" ? topPods(queryOf) : undefined}
+      rollouts={workload && (() => invoke<Rollout[]>("workload_rollouts", { context, kind: workload.kind, namespace: metadata.namespace, name: workload.name }))}
       onSettings={onSettings}
     >
       {kind === "Node" && <Pressure conditions={object.status?.conditions} />}

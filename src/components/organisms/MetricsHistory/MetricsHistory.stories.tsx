@@ -106,6 +106,23 @@ export const Pod: Story = {
   },
 };
 
+/** The rollouts of the workload are marked on every chart; the ones before the range are not. */
+export const RolloutMarks: Story = {
+  args: {
+    rollouts: async () => {
+      const now = Math.floor(Date.now() / 1000);
+      return [
+        { revision: 40, at: now - 86400 },
+        { revision: 41, at: now - 1200 },
+      ];
+    },
+  },
+  play: async ({ canvas }) => {
+    await waitFor(() => expect(canvas.getAllByText("revision 41")).toHaveLength(3));
+    await expect(canvas.queryByText("revision 40")).toBeNull();
+  },
+};
+
 /** Another range asks every panel again, for that range. */
 export const SevenDays: Story = {
   play: async ({ canvas }) => {

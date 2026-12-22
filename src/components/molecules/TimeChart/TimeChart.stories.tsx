@@ -53,6 +53,25 @@ export const PodCpu: Story = {
   },
 };
 
+/** Rollouts of the workload, to compare the lines before and after; two close ones share the room for a label. */
+export const Rollouts: Story = {
+  args: {
+    wide: true,
+    rollouts: [
+      { revision: 38, at: START - 60 },
+      { revision: 39, at: START + 120 },
+      { revision: 40, at: START + 2400 },
+      { revision: 41, at: START + 2460 },
+      { revision: 42, at: START + 2520 },
+    ],
+  },
+  play: async ({ canvas, canvasElement }) => {
+    await expect([...canvasElement.querySelectorAll(".rollout text")].map((text) => text.textContent)).toEqual(["revision 39", "revision 40", "revision 42"]);
+    await expect(canvas.getAllByText(/^Rollout of revision 4/, { selector: "title" })).toHaveLength(3);
+    await expect(canvas.getByRole("region")).toHaveTextContent(/rollout$/);
+  },
+};
+
 /** Network in and out; a scrape gap breaks the lines. */
 export const Network: Story = {
   args: {

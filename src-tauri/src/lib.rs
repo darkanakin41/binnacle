@@ -591,6 +591,19 @@ async fn deployment_revisions(
     binnacle_kube::revisions::revisions(&client, &namespace, &name).await
 }
 
+/// The rollouts of a workload, oldest first, for the marks on the charts of its pods and autoscaler.
+#[tauri::command]
+async fn workload_rollouts(
+    watches: State<'_, WatchManager>,
+    context: String,
+    kind: String,
+    namespace: String,
+    name: String,
+) -> Result<Vec<binnacle_kube::revisions::Rollout>, ConnectError> {
+    let client = watches.client(&context).await?;
+    binnacle_kube::revisions::rollouts(&client, &kind, &namespace, &name).await
+}
+
 /// The current CPU and memory use of the node `name`, or of the pod `name` in `namespace` on `node`, for its Metrics
 /// tab, which asks again for each sample.
 #[tauri::command]
@@ -1227,6 +1240,7 @@ pub fn run() {
             follow::unwatch_resource,
             resource_relations,
             deployment_revisions,
+            workload_rollouts,
             resource_metrics,
             kubelet_eviction,
             cluster_overview,

@@ -82,6 +82,16 @@ const cluster = fn((cmd: string, args?: unknown): unknown => {
       return REVISIONS;
     case "can_i":
       return { allowed: !denied(args as Asked), reason: "", plural: (args as Asked).kind === "Job" ? "jobs" : "deployments" };
+    case "probe_metrics_packs":
+      return [{ id: "k", name: "kube-prometheus-stack", found: 1, total: 1, queries: [{ panel: "pod-cpu", label: "CPU", promql: "cpu", missing: [] }] }];
+    case "metrics_range": {
+      const { span } = args as { span: { start: number; end: number } };
+      return [{ labels: { container: "app" }, points: [[span.start, 0.2], [span.end, 0.3]] }];
+    }
+    case "workload_rollouts":
+      return [{ revision: 41, at: Math.floor(Date.now() / 1000) - 1200 }];
+    case "resource_metrics":
+      return null;
     case "run_cron_job":
       return JOB;
     case "suspend_cron_job":
@@ -439,5 +449,25 @@ export const CronJobReadOnly: Story = {
   play: async ({ canvas }) => {
     await canvas.findByRole("tab", { name: "YAML" });
     for (const name of ["Run now", "Suspend"]) await expect(canvas.queryByRole("button", { name })).toBeNull();
+  },
+};
+
+/** The Metrics tab of a pod marks the rollouts of the workload that controls it. */
+export const RolloutsOnMetrics: Story = {
+  args: {
+    resource: { context: "k3d", group: "", kind: "Pod", namespace: "shop", name: "web-1" },
+    settings: { metrics: { history: { via: "url", url: "http://prometheus.test", auth: "none" } } },
+  },
+  beforeEach: () => {
+    const ownerReferences = [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: "web-5d4f", uid: "r", controller: true }];
+    detail = {
+      ...DETAIL,
+      object: { apiVersion: "v1", kind: "Pod", metadata: { name: "web-1", namespace: "shop", uid: "web-1", resourceVersion: "1", ownerReferences }, spec: { containers: [{ name: "app" }] }, status: { phase: "Running" } },
+    };
+  },
+  play: async ({ canvas }) => {
+    await userEvent.click(await canvas.findByRole("tab", { name: "Metrics" }));
+    await waitFor(() => expect(cluster).toHaveBeenCalledWith("workload_rollouts", { context: "k3d", kind: "ReplicaSet", namespace: "shop", name: "web-5d4f" }));
+    await expect((await canvas.findAllByText("revision 41")).length).toBeGreaterThan(0);
   },
 };
