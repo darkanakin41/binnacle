@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor } from "storybook/test";
-import { Workspace } from "./Workspace";
+import { Workspace, type NamedLayout } from "./Workspace";
 
 const meta = {
   title: "Organisms/Workspace",
@@ -198,6 +198,47 @@ export const ShowBeside: Story = {
     await expect(canvas.queryByText("Detail of pod-a")).toBeNull();
     await expect(groups(canvasElement)).toHaveLength(2);
     await expect(canvas.getByText("64 pods")).toBeVisible();
+  },
+};
+
+// The layout with three tabs in one pane, the first one shown, as a restart restores it.
+const RESTORED = {
+  grid: {
+    root: { type: "branch", data: [{ type: "leaf", data: { views: ["a-1", "b-1", "c-1"], activeView: "a-1", id: "1" }, size: 800 }], size: 480 },
+    width: 800,
+    height: 480,
+    orientation: "HORIZONTAL",
+  },
+  panels: Object.fromEntries(["a", "b", "c"].map((view) => [`${view}-1`, { id: `${view}-1`, contentComponent: "view", params: { view, title: `Tab ${view}` }, title: `Tab ${view}` }])),
+  activeGroup: "1",
+} as unknown as NamedLayout["layout"];
+
+const mounted = fn();
+function Session({ view }: { view: string }) {
+  const [typed, setTyped] = useState(0);
+  useEffect(() => {
+    mounted(`open ${view}`);
+    return () => mounted(`close ${view}`);
+  }, [view]);
+  return <button type="button" style={{ margin: 16 }} onClick={() => setTyped(typed + 1)}>{`Session ${view}, typed ${typed}`}</button>;
+}
+
+/** A restored layout mounts only the tab it shows; a tab opened once keeps its session while it is hidden. */
+export const MountsWhenShown: Story = {
+  args: { saved: { homelab: { active: 0, layouts: [{ name: "Default", layout: RESTORED }] } }, render: (view) => <Session view={view} /> },
+  beforeEach: () => {
+    mounted.mockClear();
+  },
+  play: async ({ canvas, canvasElement }) => {
+    const tab = (title: string) => [...canvasElement.querySelectorAll<HTMLElement>(".dv-tab")].find((tab) => tab.textContent === title)!;
+    await userEvent.click(await canvas.findByRole("button", { name: "Session a, typed 0" }));
+    await expect(mounted.mock.calls).toEqual([["open a"]]);
+
+    await userEvent.click(tab("Tab b"));
+    await expect(await canvas.findByRole("button", { name: "Session b, typed 0" })).toBeVisible();
+    await userEvent.click(tab("Tab a"));
+    await expect(await canvas.findByRole("button", { name: "Session a, typed 1" })).toBeVisible();
+    await expect(mounted.mock.calls).toEqual([["open a"], ["open b"]]);
   },
 };
 

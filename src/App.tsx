@@ -66,10 +66,18 @@ export default function App() {
   // The tab a detail was last asked to open at; `n` remounts the detail when it is asked again.
   const [starts, setStarts] = useState<Record<string, { tab?: string; n: number }>>({});
   const region = useFocusRegions();
-  // The contexts whose list watch is down, which makes them read-only.
-  // shortcut: only an open kind list detects an outage, and the last list to report wins; track it per context in Rust if an object view alone must turn read-only.
-  const [outages, setOutages] = useState<Record<string, Outage | undefined>>({});
-  const reportOutage = useCallback((context: string, outage?: Outage) => setOutages((all) => ({ ...all, [context]: outage })), []);
+  // Per context, the open lists whose watch is down; one is enough to make the context read-only.
+  // shortcut: only a list shown since the layout opened detects an outage; track it per context in Rust if an object view alone must turn read-only.
+  const [outages, setOutages] = useState<Record<string, string[]>>({});
+  const reportOutage = useCallback(
+    (context: string, list: string, outage?: Outage) =>
+      setOutages((all) => {
+        const before = all[context] ?? [];
+        if (before.includes(list) === !!outage) return all;
+        return { ...all, [context]: outage ? [...before, list] : before.filter((other) => other !== list) };
+      }),
+    [],
+  );
   // Per context and kind id, the badge of the open list; the Overview Refresh counts the snapshot's again.
   const [liveBadges, setLiveBadges] = useState<Record<string, Record<string, LiveBadge>>>({});
   const [recounts, setRecounts] = useState(0);
@@ -373,7 +381,7 @@ export default function App() {
                           key={starts[view]?.n}
                           start={starts[view]?.tab}
                           resource={resource}
-                          settings={readOnlyWhileDown(clusterSettings?.[resource.context], !!outages[resource.context])}
+                          settings={readOnlyWhileDown(clusterSettings?.[resource.context], !!outages[resource.context]?.length)}
                           onOpen={openResource}
                           onLogs={openLogs}
                           onShell={openShell}
@@ -437,7 +445,7 @@ export default function App() {
                           metricsApi={home.clusters.find((cluster) => cluster.context === connected)?.snapshot?.metricsApi}
                           onSettings={(section) => openSettings({ context: connected, section })}
                           onSwitchCluster={() => setShow({ view: "clusters", title: "Home" })}
-                          readOnly={readOnlyWhileDown(clusterSettings?.[connected], !!outages[connected])?.safety?.readOnly}
+                          readOnly={readOnlyWhileDown(clusterSettings?.[connected], !!outages[connected]?.length)?.safety?.readOnly}
                           onSearch={(query) => {
                             setPaletteQuery(query);
                             setSelectedActions(undefined);

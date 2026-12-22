@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { denial, type Denial } from "./access";
 import type { ConnectError } from "./App";
 import type { Resource } from "./Palette";
@@ -29,8 +29,8 @@ type Props = {
   onOpen: (resource: Resource) => void;
   /** Closes the detail `onOpen` opened. */
   onClose: () => void;
-  /** Tells whether the watch of the list is down, and that it no longer is when the list closes. */
-  onOutage: (context: string, outage?: Outage) => void;
+  /** Tells whether the watch of the list, which `list` tells from the others, is down, and that it no longer is when the list closes. */
+  onOutage: (context: string, list: string, outage?: Outage) => void;
   /** Tells the badge of the list's rows as they change, and that there is none when the list closes. */
   onBadge: (context: string, kind: string, badge?: LiveBadge) => void;
   /** Opens the palette on this query, which searches every cluster. */
@@ -69,7 +69,11 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   });
   const [error, setError] = useState<string>();
   const [labelError, setLabelError] = useState<string>();
-  const [range, setRange] = useState({ offset: 0, limit: 0 });
+  const [range, setRange] = useState<{ offset: number; limit: number }>();
+  const hidden = range?.limit === 0;
+  const live = useRef({ hidden, picked });
+  live.current = { hidden, picked };
+  const list = useId();
   const events = id === "/Event";
   const applications = id === "argoproj.io/Application";
   // While the user reads events below the top, the rows Rust pushes wait; scrolling or showing them fetches them.
@@ -92,13 +96,13 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   const metrics = (pods || (group === "" && kind === "Node")) && !hideMetrics;
 
   useEffect(() => {
-    onOutage(context, outage);
+    onOutage(context, list, outage);
     if (!outage) return;
     setNow(Date.now());
     const tick = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(tick);
-  }, [context, outage, onOutage]);
-  useEffect(() => () => onOutage(context, undefined), [context, onOutage]);
+  }, [context, list, outage, onOutage]);
+  useEffect(() => () => onOutage(context, list, undefined), [context, list, onOutage]);
 
   const loaded = shown.columns.length > 0;
   useEffect(() => {
@@ -154,10 +158,17 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
       if ("outage" in update) return setOutage(update.outage);
       if ("live" in update) return setOutage(undefined);
       if ("error" in update) return setError(update.error.message);
+      // Of a hidden list only the badge shows. The window asked once it is shown again brings the rest.
+      if (live.current.hidden && !update.columns) {
+        if (update.counts) onBadge(context, id, { problems: badgeOf(update.counts), namespace: live.current.picked });
+        return;
+      }
       setError(undefined);
       // Updates leave out what did not change; while the list holds, only an asked window moves its rows.
       const { asked, ...changes } = update;
-      setShown((before) => ({ ...before, ...changes, ...(holding.current && !asked && { rows: before.rows, offset: before.offset }) }));
+      // The answer for a hidden list has no rows; keeping the last ones keeps its height, and so its scroll position.
+      const none = update.rows?.length === 0 && update.offset === 0 && update.total > 0;
+      setShown((before) => ({ ...before, ...changes, ...((none || (holding.current && !asked)) && { rows: before.rows, offset: before.offset }) }));
     }).then(
       (id) => {
         if (closed) return closeTable(id);
@@ -173,7 +184,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   }, [context, group, kind, listable, picked]);
 
   useEffect(() => {
-    if (view === undefined || range.limit === 0) return;
+    if (view === undefined || !range) return;
     tableWindow(view, range.offset, range.limit, sort, filter, grouping).then(
       () => setLabelError(undefined),
       (reason) => setLabelError(String(reason)),
@@ -283,7 +294,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
           if (resource) setMenu({ resource, row, at });
         }}
         onRange={(offset, limit) =>
-          setRange((before) => (before.offset === offset && before.limit === limit ? before : { offset, limit }))
+          setRange((before) => (before?.offset === offset && before.limit === limit ? before : { offset, limit }))
         }
       />
       {menu && (

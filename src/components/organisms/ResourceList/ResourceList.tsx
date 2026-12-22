@@ -67,7 +67,7 @@ type Props = {
   onHold?: (held: boolean) => void;
   /** Esc on the rows: closes the detail of the selected row. */
   onClose?: () => void;
-  /** The rows the list shows next: the visible ones plus overscan. */
+  /** The rows the list shows next: the visible ones plus overscan, none while its tab is hidden. */
   onRange: (offset: number, limit: number) => void;
 };
 
@@ -112,6 +112,8 @@ export function ResourceList(props: Props) {
     let held = false;
     let [left, top] = [0, 0];
     const report = () => {
+      // In a hidden tab.
+      if (element.clientHeight === 0) return live.current.onRange(0, 0);
       const first = Math.floor(element.scrollTop / ROW_HEIGHT);
       const start = Math.max(0, Math.floor(first / STEP) * STEP - OVERSCAN);
       const { onRange, onHold, received } = live.current;
@@ -131,8 +133,7 @@ export function ResourceList(props: Props) {
     element.addEventListener("scroll", scrolled, { passive: true });
     const resize = new ResizeObserver(() => {
       // The workspace takes the content of a hidden tab out of the page, which resets its scroll position.
-      if (element.clientHeight === 0) return;
-      element.scrollTo(left, top);
+      if (element.clientHeight > 0) element.scrollTo(left, top);
       report();
     });
     resize.observe(element);
@@ -363,7 +364,8 @@ export function ResourceList(props: Props) {
           onMenu={onMenu}
           loading={loading}
           error={rows.length > 0 ? undefined : error}
-          empty={empty}
+          // Rows not sent yet, such as those of a tab that was hidden until now.
+          empty={total > 0 ? null : empty}
           sort={{ key: sort.column, descending: sort.descending }}
           onSort={(column) => onSort({ column, descending: column === sort.column && !sort.descending })}
           offset={offset}

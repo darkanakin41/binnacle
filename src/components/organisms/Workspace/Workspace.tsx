@@ -50,11 +50,19 @@ const shown = new WeakSet<object>();
 // Panels render inside DockviewReact's tree, so they read the current views without dockview re-creating them.
 const ViewsContext = createContext<Pick<Props, "views" | "render">>({ views: {} });
 
-function ViewPanel({ params }: IDockviewPanelProps<ViewParams>) {
+// A tab mounts its view when it is first shown, and keeps it mounted after: a shell or a log stream goes on while hidden.
+function ViewPanel({ api, params }: IDockviewPanelProps<ViewParams>) {
   const { views, render } = useContext(ViewsContext);
+  const [opened, setOpened] = useState(api.isVisible);
+  useEffect(() => {
+    if (opened) return;
+    const showing = api.onDidVisibilityChange(({ isVisible }) => isVisible && setOpened(true));
+    if (api.isVisible) setOpened(true);
+    return () => showing.dispose();
+  }, [api, opened]);
   return (
     <div className="ws-view">
-      <ErrorBoundary>{views[params.view]?.content ?? render?.(params.view, params.title ?? params.view)}</ErrorBoundary>
+      <ErrorBoundary>{opened && (views[params.view]?.content ?? render?.(params.view, params.title ?? params.view))}</ErrorBoundary>
     </div>
   );
 }

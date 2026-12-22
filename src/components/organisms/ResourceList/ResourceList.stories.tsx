@@ -422,6 +422,8 @@ export const HiddenTab: Story = {
 
     await userEvent.click(tab("Notes"));
     await waitFor(() => expect(scroller.isConnected).toBe(false));
+    // Nobody sees the rows, so none are asked for.
+    await waitFor(() => expect(args.onRange).toHaveBeenLastCalledWith(0, 0));
     await userEvent.click(tab("Pod list"));
     await waitFor(() => expect(scroller).toBeVisible());
     await waitFor(() => expect(scroller.scrollTop).toBe(2000 * 28));
