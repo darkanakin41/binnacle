@@ -1,7 +1,11 @@
 import { EditorView } from "@codemirror/view";
+import type { Channel } from "@tauri-apps/api/core";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import type { ObjectChange } from "./liveObject";
+import { PaneContext } from "./components/organisms/Workspace/pane";
 import { ResourceView } from "./ResourceView";
 
 // Sample data: a Deployment with two pods, deployed by Argo CD, on a mocked cluster.
@@ -31,8 +35,17 @@ const node = (kind: string, name: string) => ({ group: "apps", kind, name });
 
 /** The detail the mocked cluster returns, which a story changes as a controller would. */
 let detail: unknown;
-const cluster = fn((cmd: string): unknown => {
+/** Tells the open detail of a change to its object, as its watch would. */
+let tell: (change: ObjectChange) => void;
+const cluster = fn((cmd: string, args?: unknown): unknown => {
   switch (cmd) {
+    case "watch_resource": {
+      const { changes } = args as { changes: Channel<ObjectChange> };
+      tell = (change) => changes.onmessage(change);
+      return 7;
+    }
+    case "unwatch_resource":
+      return null;
     case "resource_detail":
       return detail;
     case "resource_relations":
@@ -65,7 +78,8 @@ const meta = {
   decorators: [(Story) => <div style={{ width: 640, height: 640 }}>{Story()}</div>],
   beforeEach: () => {
     detail = DETAIL;
-    mockIPC((cmd) => cluster(cmd));
+    cluster.mockClear();
+    mockIPC((cmd, args) => cluster(cmd, args));
     return clearMocks;
   },
 } satisfies Meta<typeof ResourceView>;
@@ -103,7 +117,7 @@ function change(canvasElement: HTMLElement, from: string, to: string) {
 /** After Apply the detail says what happened and follows the rollout; an edit meanwhile keeps its text. */
 export const ApplyFollowsTheRollout: Story = {
   play: async ({ canvas, canvasElement }) => {
-    await userEvent.click(await canvas.findByRole("button", { name: "Edit YAML e" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Edit YAML" }));
     await canvas.findByRole("textbox", { name: "YAML of Deployment web" }, { timeout: 10_000 });
     change(canvasElement, "nginx:1", "nginx:2");
     await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
@@ -113,18 +127,20 @@ export const ApplyFollowsTheRollout: Story = {
     await userEvent.click(canvas.getByRole("button", { name: /^Apply anyway/ }));
     detail = rolled(1, "2");
     await userEvent.click(canvas.getByRole("button", { name: "Apply anyway" }));
+    tell({ changed: "2" });
 
     const result = await canvas.findByRole("region", { name: "Result of the last action" });
     await waitFor(() => expect(result).toHaveTextContent("Applied as revision 2"));
     await expect(result).toHaveTextContent("Rollout in progress: 1 of 2 updated.");
     await expect(result).toHaveTextContent("Self-heal is on, so Argo CD reverts this change at once.");
 
-    await userEvent.click(canvas.getByRole("button", { name: "Edit YAML e" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Edit YAML" }));
     await canvas.findByRole("textbox", { name: "YAML of Deployment web" });
     change(canvasElement, "replicas: 2", "replicas: 5");
     detail = rolled(2, "3");
     const reads = () => cluster.mock.calls.filter(([cmd]) => cmd === "resource_detail").length;
     const before = reads();
+    tell({ changed: "3" });
     await waitFor(() => expect(reads()).toBeGreaterThan(before), { timeout: 5000 });
     await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web" })).toHaveTextContent("replicas: 5");
 
@@ -165,5 +181,89 @@ export const Deleted: Story = {
     await expect(again).toHaveFocus();
     await userEvent.click(again);
     await expect(await canvas.findByRole("button", { name: "Delete" })).toBeVisible();
+  },
+};
+
+const calls = (command: string) => cluster.mock.calls.filter(([cmd]) => cmd === command).length;
+
+/** The detail follows its object: a burst of changes is one read, and a version it already shows none. */
+export const FollowsItsObject: Story = {
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole("tab", { name: "YAML" });
+    await userEvent.click(canvas.getByRole("tab", { name: "YAML" }));
+    const yaml = await canvas.findByRole("textbox", { name: "YAML of Deployment web" }, { timeout: 10_000 });
+    tell({ changed: "1" });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await expect(calls("resource_detail")).toBe(1);
+
+    detail = rolled(1, "4");
+    for (const changed of ["2", "3", "4"]) tell({ changed });
+    await waitFor(() => expect(yaml).toHaveTextContent('resourceVersion: "4"'));
+    await expect(calls("resource_detail")).toBe(2);
+    // The same editor, so its scroll position and folds stay.
+    await expect(canvasElement.querySelector(".cm-content")).toBe(yaml);
+
+    // At most one read a second while the object keeps changing.
+    for (let version = 5; version < 25; version++) {
+      detail = rolled(1, String(version));
+      tell({ changed: String(version) });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    await waitFor(() => expect(yaml).toHaveTextContent('resourceVersion: "24"'), { timeout: 3000 });
+    await expect(calls("resource_detail")).toBeLessThanOrEqual(6);
+  },
+};
+
+/** An object deleted on the cluster says so, and its watch ends until it is read again. */
+export const DeletedOnTheCluster: Story = {
+  play: async ({ canvas }) => {
+    await canvas.findByRole("button", { name: "Delete" });
+    tell("deleted");
+    await expect(await canvas.findByRole("status")).toHaveTextContent(/^Deleted$/);
+    await expect(canvas.getByText(/^It is gone from the cluster/)).toBeVisible();
+    await waitFor(() => expect(calls("unwatch_resource")).toBe(1));
+    await userEvent.click(canvas.getByRole("button", { name: "Read it again" }));
+    await expect(await canvas.findByRole("button", { name: "Delete" })).toBeVisible();
+    await expect(calls("watch_resource")).toBe(2);
+  },
+};
+
+/** A user who may read but not watch the object still sees the rollout they started. */
+export const FollowsARolloutWithoutAWatch: Story = {
+  play: async ({ canvas }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Scale" }));
+    tell("unwatched");
+    detail = rolled(1, "2");
+    await userEvent.click(canvas.getByRole("button", { name: "Scale deployment" }));
+    const result = await canvas.findByRole("region", { name: "Result of the last action" });
+    await waitFor(() => expect(result).toHaveTextContent("Rollout in progress"));
+    detail = rolled(2, "3");
+    await waitFor(() => expect(result).toHaveTextContent("Rollout complete."), { timeout: 4000 });
+  },
+};
+
+/** The watch stops while the detail cannot be seen, and the version it starts with tells what was missed. */
+export const PausesWhileHidden: Story = {
+  render: (args) => {
+    const [visible, setVisible] = useState(true);
+    return (
+      <PaneContext value={{ setFullWidth: () => {}, setDeleted: () => {}, visible }}>
+        <button onClick={() => setVisible(!visible)}>Other tab</button>
+        <ResourceView {...args} />
+      </PaneContext>
+    );
+  },
+  play: async ({ canvas }) => {
+    await canvas.findByRole("button", { name: "Delete" });
+    await waitFor(() => expect(calls("watch_resource")).toBe(1));
+    const other = canvas.getByRole("button", { name: "Other tab" });
+    await userEvent.click(other);
+    await waitFor(() => expect(calls("unwatch_resource")).toBe(1));
+    detail = rolled(2, "2");
+    await userEvent.click(other);
+    await waitFor(() => expect(calls("watch_resource")).toBe(2));
+    await expect(calls("resource_detail")).toBe(1);
+    tell({ changed: "2" });
+    await waitFor(() => expect(calls("resource_detail")).toBe(2));
   },
 };

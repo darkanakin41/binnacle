@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent } from "storybook/test";
 import { Button } from "../../atoms/Button/Button";
-import { Kbd } from "../../atoms/Kbd/Kbd";
 import { ManagedBy } from "../../molecules/ManagedBy/ManagedBy";
 import { DetailHeader } from "./DetailHeader";
 
@@ -11,13 +10,13 @@ const onAction = fn();
 const actions = (canShell = true) => (
   <>
     <Button size="sm" onClick={() => onAction("logs")}>
-      Logs<Kbd>l</Kbd>
+      Logs
     </Button>
     <Button size="sm" disabled={!canShell} title={canShell ? undefined : "You cannot exec into pods in apps"}>
-      Shell<Kbd>s</Kbd>
+      Shell
     </Button>
     <Button size="sm">
-      Edit YAML<Kbd>e</Kbd>
+      Edit YAML
     </Button>
     <Button size="sm" variant="danger" aria-label="Delete pod (Ctrl D)" title="Delete pod (Ctrl D)">
       <svg className="ico sm" viewBox="0 0 16 16" aria-hidden="true">
@@ -64,7 +63,7 @@ export const Failing: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("heading", { level: 2 })).toHaveTextContent("open-webui-6c8d9b7f4-q7m2x");
     await expect(canvas.getByText("CrashLoopBackOff")).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "Logs l" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Logs" }));
     await expect(onAction).toHaveBeenCalledWith("logs");
   },
 };
@@ -82,7 +81,7 @@ export const Loading: Story = {
 export const ActionDisabled: Story = {
   args: { actions: actions(false) },
   play: async ({ canvas }) => {
-    await expect(canvas.getByRole("button", { name: "Shell s" })).toBeDisabled();
+    await expect(canvas.getByRole("button", { name: "Shell" })).toBeDisabled();
   },
 };
 

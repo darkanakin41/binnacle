@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use binnacle_kube::store::{Entry, Sent, TableStore};
+use binnacle_kube::store::{Entry, Page, Sent, TableStore};
 use binnacle_kube::{
     Kubeconfig, Outage, Subscription, Update, WatchManager, WatchSettings, client,
 };
@@ -116,7 +116,7 @@ async fn read_list(subscription: &mut Subscription, rows: usize) -> usize {
     while seen < rows {
         match next(subscription).await {
             Update::Page(table) => {
-                seen += table["rows"].as_array().unwrap().len();
+                seen += table.rows.len();
                 pages += 1;
             }
             other => panic!("expected a page, got {other:?}"),
@@ -126,10 +126,8 @@ async fn read_list(subscription: &mut Subscription, rows: usize) -> usize {
     pages
 }
 
-fn name_of(table: &serde_json::Value) -> &str {
-    table["rows"][0]["object"]["metadata"]["name"]
-        .as_str()
-        .unwrap()
+fn name_of(page: &Page) -> &str {
+    &page.rows[0].name
 }
 
 #[tokio::test]
@@ -297,7 +295,7 @@ async fn event_churn_keeps_the_rows_within_the_cap() {
     // The empty list first, so every event arrives as an added row.
     let mut store = TableStore::new("Event", Vec::new());
     match next(&mut view).await {
-        page @ Update::Page(_) => store.apply_update(page).unwrap(),
+        page @ Update::Page(_) => store.apply_update(page),
         other => panic!("expected the list, got {other:?}"),
     }
 
@@ -322,7 +320,7 @@ async fn event_churn_keeps_the_rows_within_the_cap() {
         if let Update::Event(WatchEvent::Added(_)) = update {
             seen += 1;
         }
-        store.apply_update(update).unwrap();
+        store.apply_update(update);
         assert!(store.total() <= 4, "{} rows", store.total());
     }
     let window = store.window(0, 10, &mut Sent::default());
@@ -344,7 +342,7 @@ async fn event_churn_keeps_the_rows_within_the_cap() {
         .await
         .unwrap();
     match next(&mut joined).await {
-        Update::Page(table) => assert_eq!(table["rows"].as_array().unwrap().len(), 3),
+        Update::Page(table) => assert_eq!(table.rows.len(), 3),
         other => panic!("expected the rows so far, got {other:?}"),
     }
 

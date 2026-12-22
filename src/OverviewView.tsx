@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ConnectError } from "./App";
 import { displayName, type ClusterSettings } from "./clusters";
+import { agedSince, Failure } from "./components/molecules/Failure/Failure";
 import { ClusterOverview } from "./components/organisms/ClusterOverview/ClusterOverview";
 import type { Answer, Probe } from "./metrics";
 import { THROTTLING_PANEL, THROTTLING_WINDOW, throttled, type Concern, type ConcernView, type Overview as Data } from "./overview";
@@ -41,6 +42,7 @@ async function throttling(context: string, cluster: string, metrics: ClusterSett
 export function Overview({ context, settings, onOpen, onRefresh, strip }: Props) {
   const cluster = displayName(context, settings);
   const [overview, setOverview] = useState<Data>();
+  const [readAt, setReadAt] = useState(0);
   const [notes, setNotes] = useState<string[]>([]);
   const [error, setError] = useState<string>();
   const [reads, setReads] = useState(0);
@@ -56,6 +58,7 @@ export function Overview({ context, settings, onOpen, onRefresh, strip }: Props)
         if (!current) return;
         const extra = typeof throttle === "string" ? [] : throttle;
         setOverview({ ...read, concerns: [...read.concerns, ...extra].sort(worstFirst) });
+        setReadAt(Date.now());
         setNotes([...read.failures, ...(typeof throttle === "string" ? [throttle] : [])]);
         setError(undefined);
         setRefreshing(false);
@@ -72,11 +75,11 @@ export function Overview({ context, settings, onOpen, onRefresh, strip }: Props)
   }, [context, cluster, settings?.metrics, reads]);
 
   if (!overview) {
-    return error ? <p role="alert">{error}</p> : <p className="faint">Checking the cluster...</p>;
+    return error ? <Failure title={`Cannot check ${cluster}`} error={error} onRetry={refresh} /> : <p className="faint">Checking the cluster...</p>;
   }
   return (
     <>
-      {error && <p role="alert">The last refresh failed: {error}</p>}
+      {error && <Failure title="The last refresh failed" error={error} note={`Showing the overview read at ${agedSince(readAt, Date.now())}.`} onRetry={refresh} />}
       <ClusterOverview
         cluster={cluster}
         strip={strip}

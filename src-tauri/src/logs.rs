@@ -48,7 +48,7 @@ impl LogViews {
     ) -> Result<(), String> {
         let mut views = self.views.lock().unwrap();
         let view = views.get_mut(&view).ok_or("no such log view")?;
-        let store = view.streams.store.lock().unwrap();
+        let mut store = view.streams.store.lock().unwrap();
         view.flushed_rev = store.rev();
         let json =
             serde_json::to_string(&store.window(row, limit, &query)).map_err(|e| e.to_string())?;
@@ -59,7 +59,7 @@ impl LogViews {
 
     fn flush(&self) {
         for view in self.views.lock().unwrap().values_mut() {
-            let store = view.streams.store.lock().unwrap();
+            let mut store = view.streams.store.lock().unwrap();
             if store.rev() == view.flushed_rev {
                 continue;
             }

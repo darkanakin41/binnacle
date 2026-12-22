@@ -16,6 +16,11 @@
   border-bottom: 1px solid var(--line);
 }
 
+/* Below the toolbar, whose other controls stay on its line. */
+.rlist-bar .denied-actions {
+  order: 1;
+}
+
 .rlist-new {
   display: flex;
   align-items: center;
@@ -103,6 +108,10 @@
   padding: var(--s1) var(--s4);
   color: var(--fail);
   font-size: var(--t12);
+}
+
+.rlist-failure {
+  margin: var(--s2) var(--s4);
 }
 
 .rlist-rows {

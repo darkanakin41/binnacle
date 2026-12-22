@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { MASK, secretTimeouts, useRevealed, type SecretAccess } from "../../../secrets";
 import { Button } from "../../atoms/Button/Button";
-import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
+import { DeniedActions } from "../../molecules/DeniedActions/DeniedActions";
 import { Section } from "./Section";
 
 type Props = {
@@ -74,7 +74,7 @@ export function SecretData({ data = {}, type, access }: Props) {
       <p className="faint" role="status">
         {status}
       </p>
-      {denied && <AccessDenied denial={denied} reasonId={reasonId} />}
+      {denied && <DeniedActions denied={[{ label: "Reveal and Copy", denial: denied, reasonId }]} />}
     </Section>
   );
 }

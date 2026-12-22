@@ -47,6 +47,24 @@ export const ShowView: Story = {
   },
 };
 
+/** A view takes the focus as it opens, not again when a layout puts it back: the layout button keeps it. */
+export const ResetKeepsTheFocus: Story = {
+  args: { show: { view: "pods" } },
+  play: async ({ canvas, canvasElement }) => {
+    const view = () => canvas.getByText("64 pods").closest(".ws-view");
+    await waitFor(() => expect(view()).toHaveFocus());
+    const before = view();
+    const layout = canvas.getByRole("button", { name: "Layout Default" });
+    layout.focus();
+    await userEvent.keyboard("{Enter}");
+    canvas.getByRole("button", { name: "Reset to default" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(view()).not.toBe(before));
+    await waitFor(() => expect(groups(canvasElement)).toHaveLength(1));
+    await expect(layout).toHaveFocus();
+  },
+};
+
 /** Ctrl \ splits right, Ctrl - splits down, Ctrl Shift arrows move between the panes and Ctrl Shift W closes the tab. */
 export const PaneKeys: Story = {
   args: { views: { pods: { title: "Pods", content: <button type="button">Pods pane</button> } } },

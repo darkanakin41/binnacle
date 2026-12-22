@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use kube::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use crate::store::nullable;
 
@@ -244,30 +243,10 @@ pub(crate) fn quantity(text: &str) -> Option<f64> {
     Some(number.parse::<f64>().ok()? * factor)
 }
 
-/// Keeps of each row's object what the lists read: the metadata, a pod's container limits and a node's allocatable.
-/// The watch reads pods and nodes with their object for these, and drops the rest of it.
-pub(crate) fn keep_limits(table: &mut Value) {
-    for row in table["rows"].as_array_mut().into_iter().flatten() {
-        let mut object = row["object"].take();
-        let containers: Vec<Value> = object["spec"]["containers"]
-            .as_array_mut()
-            .into_iter()
-            .flatten()
-            .map(|container| json!({ "resources": { "limits": container["resources"]["limits"].take() } }))
-            .collect();
-        row["object"] = json!({
-            "kind": object["kind"].take(),
-            "apiVersion": object["apiVersion"].take(),
-            "metadata": object["metadata"].take(),
-            "spec": { "containers": containers },
-            "status": { "allocatable": object["status"]["allocatable"].take() },
-        });
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::sync::Mutex;
 
     /// Lists as `pods` asks, as a user who may list the pod metrics of `allowed` only, and records the requests.
@@ -384,26 +363,6 @@ mod tests {
             Some(Limits {
                 cpu: Some(4.0),
                 memory: Some(8.0 * 1024f64.powi(3))
-            })
-        );
-    }
-
-    #[test]
-    fn keeps_the_metadata_and_the_limits_of_a_row_object() {
-        let mut table = json!({ "rows": [{ "cells": ["web"], "object": {
-            "kind": "Pod", "apiVersion": "v1",
-            "metadata": { "name": "web", "namespace": "apps" },
-            "spec": { "nodeName": "n", "containers": [{ "name": "web", "image": "x", "resources": { "limits": { "cpu": "1" } } }] },
-            "status": { "phase": "Running" },
-        } }] });
-        keep_limits(&mut table);
-        assert_eq!(
-            table["rows"][0]["object"],
-            json!({
-                "kind": "Pod", "apiVersion": "v1",
-                "metadata": { "name": "web", "namespace": "apps" },
-                "spec": { "containers": [{ "resources": { "limits": { "cpu": "1" } } }] },
-                "status": { "allocatable": null },
             })
         );
     }

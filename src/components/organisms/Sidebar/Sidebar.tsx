@@ -1,7 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { addProblems } from "../../../theme/status";
 import { Input } from "../../atoms/Input/Input";
-import { Kbd } from "../../atoms/Kbd/Kbd";
 import { editable } from "../../../keyboard/keys";
 import { SidebarEntry, SidebarGroup, type Badge, type Problems, type SidebarItem } from "../SidebarGroup/SidebarGroup";
 import { findKinds, groupKinds, GROUPS, kindId, OVERVIEW, shortName, type KindGroup, type ServedKind, type SidebarKind } from "./kinds";
@@ -203,10 +202,9 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
     <nav className="sidebar" aria-label="Resources" data-region="sidebar">
       <div className="rtop">
         {query === null ? (
-          <button type="button" className="find" onClick={() => search("")}>
+          <button type="button" className="find" aria-keyshortcuts=":" onClick={() => search("")}>
             {SEARCH}
             <span>Go to kind</span>
-            <Kbd>:</Kbd>
           </button>
         ) : (
           <Input

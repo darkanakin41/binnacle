@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Outage } from "../../../table";
 import { Button } from "../../atoms/Button/Button";
-import { Kbd } from "../../atoms/Kbd/Kbd";
+import { agedSince, Failure } from "../Failure/Failure";
 import "./ClusterOutage.css";
 
 /** What signing in runs: the token command of the exec plugin, and the login command when the app knows it. */
@@ -27,8 +27,6 @@ type Props = {
   onSwitchCluster: () => void;
 };
 
-const time = (ms: number) => new Date(ms).toLocaleTimeString("en-GB");
-
 /** Why a cluster's watch is down: the error as the cluster or the exec plugin gave it, and when the next try is. */
 export function ClusterOutage({ cluster, outage, now, stale, onRetry, onSignIn, signingIn, signInError, signIn, onEditConnection, onSwitchCluster }: Props) {
   const [copied, setCopied] = useState<string>();
@@ -41,40 +39,47 @@ export function ClusterOutage({ cluster, outage, now, stale, onRetry, onSignIn, 
       () => setCopied("Copy failed"),
     );
   return (
-    <div className={login ? "outage signin" : "outage"}>
-      <p className="outage-title" role="alert">
-        {login ? `Sign-in expired for ${cluster}` : `Cannot reach ${cluster}`}
-      </p>
-      {login && signIn?.exec && (
-        <p>
-          Binnacle gets a token through your kubeconfig with <code>{signIn.exec}</code>. It answered:
-        </p>
-      )}
-      <code>{outage.error.message}</code>
-      <p>
-        {wait > 0 ? `Next try in ${wait} s (try ${outage.attempt + 1}).` : `Trying again (try ${outage.attempt + 1}).`}
-        {stale && ` You are seeing data from ${time(outage.since)}, read-only until the cluster is back.`}
-        {login && " Other clusters keep working."}
-      </p>
-      {login && signIn?.login && (
-        <p>
-          Sign in again runs <code>{signIn.login}</code>.
-        </p>
-      )}
-      <div className="outage-bar">
-        {login && (
-          <Button size="sm" variant="primary" loading={signingIn} onClick={onSignIn}>
-            Sign in again
-          </Button>
-        )}
+    <div className="outage">
+      <Failure
+        title={login ? `Sign-in expired for ${cluster}` : `Cannot reach ${cluster}`}
+        error={outage.error.message}
+        status={login ? "pend" : "fail"}
+        lead={
+          login &&
+          signIn?.exec && (
+            <p>
+              Binnacle gets a token through your kubeconfig with <code>{signIn.exec}</code>. It answered:
+            </p>
+          )
+        }
+        note={
+          <>
+            {wait > 0 ? `Next try in ${wait} s (try ${outage.attempt + 1}).` : `Trying again (try ${outage.attempt + 1}).`}
+            {stale && ` You are seeing data from ${agedSince(outage.since, now)}, read-only until the cluster is back.`}
+            {login && " Other clusters keep working."}
+            {login && signIn?.login && (
+              <>
+                {" "}
+                Sign in again runs <code>{signIn.login}</code>.
+              </>
+            )}
+          </>
+        }
+        primary={
+          login && (
+            <Button size="sm" variant="primary" loading={signingIn} onClick={onSignIn}>
+              Sign in again
+            </Button>
+          )
+        }
+        onRetry={onRetry}
+        retryLabel="Retry now"
+      >
         {login && command && (
           <Button size="sm" onClick={() => copy(command)}>
             Copy command
           </Button>
         )}
-        <Button size="sm" aria-keyshortcuts="r" onClick={onRetry}>
-          Retry now <Kbd>r</Kbd>
-        </Button>
         {!login && (
           <Button size="sm" onClick={onEditConnection}>
             Edit connection
@@ -88,7 +93,7 @@ export function ClusterOutage({ cluster, outage, now, stale, onRetry, onSignIn, 
             {copied}
           </span>
         )}
-      </div>
+      </Failure>
       {signInError && <code role="alert">{signInError}</code>}
     </div>
   );

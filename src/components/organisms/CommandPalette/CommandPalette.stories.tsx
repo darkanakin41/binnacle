@@ -134,10 +134,17 @@ export const Empty: Story = {
   },
 };
 
+/** The search says what it covered, and offers the rest. */
 export const NoMatch: Story = {
-  args: { value: "nothing-here", groups: [] },
-  play: async ({ canvas }) => {
+  args: { value: "nothing-here", groups: [], covered: "Searched Pods, Deployments and Services.", widen: { label: "Search all 64 kinds", run: fn() } },
+  play: async ({ canvas, args }) => {
     await expect(canvas.getByText("Nothing matches.")).toBeVisible();
+    await expect(canvas.getByRole("status")).toHaveTextContent("Searched Pods, Deployments and Services.");
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Search all 64 kinds" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect(args.widen!.run).toHaveBeenCalledOnce();
+    await expect(canvas.getByRole("combobox")).toHaveFocus();
   },
 };
 

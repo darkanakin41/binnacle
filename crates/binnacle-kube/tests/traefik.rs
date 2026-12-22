@@ -131,14 +131,13 @@ async fn detail_and_list(client: Client, kubeconfig: Kubeconfig, context: String
             other => panic!("expected a page, got {other:?}"),
         }
     };
-    let columns: Vec<_> = page["columnDefinitions"]
-        .as_array()
-        .unwrap()
+    let columns: Vec<_> = page
+        .columns
         .iter()
-        .map(|column| column["name"].as_str().unwrap())
+        .map(|column| column.name.as_str())
         .collect();
     let at = |name: &str| columns.iter().position(|column| *column == name).unwrap();
-    let cells = &page["rows"][0]["cells"];
+    let cells = &page.rows[0].cells;
     assert_eq!(cells[at(HOSTS)], "web.binnacle.dev");
     assert_eq!(cells[at(PATHS)], "/api*");
     assert_eq!(cells[at(TLS)], "web-tls");

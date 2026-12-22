@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { ConnectError } from "./App";
+import { Failure } from "./components/molecules/Failure/Failure";
 import type { Resource } from "./Palette";
 import { Section } from "./components/organisms/ResourceDetail/Section";
 import type { ArgoApplication } from "./provenance";
@@ -18,10 +19,12 @@ export function useRelations({ context, group, kind, namespace, name }: Resource
   const [asked, setAsked] = useState(false);
   const [path, setPath] = useState<Node[][]>();
   const [error, setError] = useState<string>();
+  const [reads, setReads] = useState(0);
 
   useEffect(() => {
     if (!asked) return;
     let current = true;
+    setError(undefined);
     invoke<Node[][]>("resource_relations", { context, group, kind, namespace, name }).then(
       (read) => current && setPath(read),
       (reason: ConnectError) => current && setError(reason.message),
@@ -29,9 +32,9 @@ export function useRelations({ context, group, kind, namespace, name }: Resource
     return () => {
       current = false;
     };
-  }, [asked, context, group, kind, namespace, name]);
+  }, [asked, context, group, kind, namespace, name, reads]);
 
-  return { asked, path, error, ask: () => setAsked(true) };
+  return { asked, path, error, ask: () => setAsked(true), retry: () => setReads((count) => count + 1) };
 }
 
 type Props = {
@@ -50,7 +53,7 @@ type Props = {
  */
 export function Relations({ resource, relations, onOpen, app, onGraph }: Props) {
   const { context, kind, namespace, name } = resource;
-  const { asked, path, error, ask } = relations;
+  const { asked, path, error, ask, retry } = relations;
   const placeholder = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
@@ -75,9 +78,7 @@ export function Relations({ resource, relations, onOpen, app, onGraph }: Props) 
       }
     >
       {error ? (
-        <p className="detail-error" role="alert">
-          {error}
-        </p>
+        <Failure title="Cannot read the relations" error={error} onRetry={retry} />
       ) : !asked ? (
         <p ref={placeholder} className="faint">
           <button type="button" className="more" onClick={ask}>

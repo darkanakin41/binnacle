@@ -4,6 +4,8 @@ use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::ops::Deref;
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use kube::core::WatchEvent;
@@ -11,10 +13,43 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::Update;
 use crate::health::{Dates, Health, Status, Write, evaluate, needs_dates};
 use crate::list_metrics::{Amount, Limits, Quantities, Scope, Usage};
 use crate::provenance::{self, Facts, OwnerRef, Rule};
-use crate::{ConnectError, Update};
+
+/// A list page or a watch event with the parsed rows, which the watch and all of its views share.
+#[derive(Debug, Default)]
+pub struct Page {
+    /// Empty in the watch events after the first one.
+    pub columns: Vec<Column>,
+    pub rows: Vec<Arc<RowData>>,
+    /// The rows of the list still to come, as the server estimates them.
+    pub(crate) remaining: Option<usize>,
+}
+
+impl From<Table> for Page {
+    fn from(table: Table) -> Self {
+        Self {
+            columns: table.column_definitions,
+            rows: table
+                .rows
+                .into_iter()
+                .map(|row| Arc::new(row.into()))
+                .collect(),
+            remaining: table
+                .metadata
+                .remaining_item_count
+                .map(|rows| rows as usize),
+        }
+    }
+}
+
+impl From<Table> for Arc<Page> {
+    fn from(table: Table) -> Self {
+        Arc::new(table.into())
+    }
+}
 
 /// A list page or a watch event as the API server sends it. Deserializing into it skips the fields managedFields list
 /// and the rest of the metadata without allocating them.
@@ -125,23 +160,16 @@ impl RowObject {
     }
 }
 
-/// When the event `object` of a watch row last happened, RFC 3339.
-pub(crate) fn event_last_seen(object: &Value) -> String {
-    RowObject::deserialize(object)
-        .map(|object| object.last_seen().to_owned())
-        .unwrap_or_default()
-}
-
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct RowMeta {
     name: String,
     namespace: String,
     uid: String,
+    resource_version: String,
     creation_timestamp: String,
     #[serde(deserialize_with = "pairs")]
     labels: Vec<(String, String)>,
-    /// Read for provenance, then dropped.
     #[serde(deserialize_with = "pairs")]
     annotations: Vec<(String, String)>,
     #[serde(deserialize_with = "nullable")]
@@ -169,39 +197,60 @@ pub struct Column {
     pub priority: i64,
 }
 
+/// What the API server sent of a row, the same for every view.
 #[derive(Debug, PartialEq, Serialize)]
-pub struct Row {
+pub struct RowData {
     /// The uid, or namespace/name when the server sends none.
-    pub key: String,
+    pub key: Arc<str>,
     pub namespace: String,
     pub name: String,
     /// creationTimestamp; the server renders the Age cell when it sends the row, so the cell goes stale.
     pub created: String,
     pub cells: Vec<Value>,
-    pub health: Health,
-    /// The kind of what manages or deployed the object, see `provenance::Provenance::kind`; empty for none.
-    #[serde(rename = "managedBy")]
-    pub managed_by: String,
     /// Events only: the object the event is about, and when it last happened (RFC 3339).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub involved: Option<Involved>,
     #[serde(rename = "lastSeen", skip_serializing_if = "String::is_empty")]
     pub last_seen: String,
-    /// Pods and nodes: the CPU and memory use, None without metrics.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub usage: Option<Amount>,
     /// Pods and nodes: what the use compares to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limits: Option<Limits>,
     #[serde(skip)]
+    pub(crate) resource_version: String,
+    #[serde(skip)]
     dates: Dates,
     #[serde(skip)]
     labels: Vec<(String, String)>,
+    /// Read for the provenance, which each view evaluates with its own rules.
+    #[serde(skip)]
+    annotations: Vec<(String, String)>,
     /// The controller among the owner references, which a grouped list groups by.
     #[serde(skip)]
     owner: Option<OwnerRef>,
+}
+
+/// A row of one view.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Row {
+    #[serde(flatten)]
+    data: Arc<RowData>,
+    pub health: Health,
+    /// The kind of what manages or deployed the object, see `provenance::Provenance::kind`; empty for none.
+    #[serde(rename = "managedBy")]
+    pub managed_by: String,
+    /// Pods and nodes: the CPU and memory use, None without metrics.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Amount>,
     #[serde(skip)]
     rev: u64,
+}
+
+impl Deref for Row {
+    type Target = RowData;
+
+    fn deref(&self) -> &RowData {
+        &self.data
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -401,7 +450,7 @@ pub struct TableStore {
     /// Slots; `ids` maps a key to its slot, and freed slots are reused.
     rows: Vec<Option<Row>>,
     free: Vec<u32>,
-    ids: HashMap<String, u32>,
+    ids: HashMap<Arc<str>, u32>,
     /// The slots that pass the filter, in sort order. The order is total, so a row is found by binary search.
     view: Vec<u32>,
     sort: Sort,
@@ -456,28 +505,6 @@ impl Table {
     }
 }
 
-/// An `Update` parsed for a store, which takes most of the time of a large page: parse it before locking the store.
-pub enum Change {
-    Page(Table),
-    Event(WatchEvent<Table>),
-    Relisted,
-    /// A failed list or watch, or its end: the rows stay as they are.
-    None,
-}
-
-impl Change {
-    pub fn parse(update: Update) -> Result<Self, ConnectError> {
-        Ok(match update {
-            Update::Page(page) => Self::Page(serde_json::from_value(page)?),
-            Update::Event(event) => {
-                Self::Event(serde_json::from_value(serde_json::to_value(event)?)?)
-            }
-            Update::Relisted => Self::Relisted,
-            Update::Failed(_) | Update::Live => Self::None,
-        })
-    }
-}
-
 impl TableStore {
     /// A store of `kind` rows, whose provenance runs the custom `rules` before the built-in ones.
     pub fn new(kind: &str, rules: Vec<Rule>) -> Self {
@@ -498,42 +525,38 @@ impl TableStore {
     }
 
     /// Adds the rows of one page of a list; each page carries the column definitions.
-    pub fn apply_page(&mut self, table: Table) {
+    pub fn apply_page(&mut self, page: impl Into<Arc<Page>>) {
+        let page = page.into();
         // Sizing the store from the first page avoids regrowing it on every later one.
-        if let Some(remaining) = table.metadata.remaining_item_count {
-            let rows = table.rows.len() + remaining as usize;
+        if let Some(remaining) = page.remaining {
+            let rows = page.rows.len() + remaining;
             self.rows.reserve(rows);
             self.ids.reserve(rows);
         }
-        self.remaining = table.metadata.remaining_item_count.unwrap_or(0) as usize;
-        self.apply_rows(table);
+        self.remaining = page.remaining.unwrap_or(0);
+        self.apply_rows(&page);
     }
 
     /// Applies one watch event; each event is a Table of one row, with column definitions only in the first one.
-    pub fn apply_event(&mut self, event: WatchEvent<Table>) {
+    pub fn apply_event(&mut self, event: WatchEvent<impl Into<Arc<Page>>>) {
         match event {
-            WatchEvent::Added(table) | WatchEvent::Modified(table) => self.apply_rows(table),
-            WatchEvent::Deleted(table) => {
-                for row in table.rows {
-                    self.remove(&Row::new(row, &[]).key);
+            WatchEvent::Added(page) | WatchEvent::Modified(page) => self.apply_rows(&page.into()),
+            WatchEvent::Deleted(page) => {
+                for row in &page.into().rows {
+                    self.remove(&row.key);
                 }
             }
             WatchEvent::Bookmark(_) | WatchEvent::Error(_) => {}
         }
     }
 
-    /// Applies what a watch sends.
-    pub fn apply_update(&mut self, update: Update) -> Result<(), ConnectError> {
-        self.apply_change(Change::parse(update)?);
-        Ok(())
-    }
-
-    pub fn apply_change(&mut self, change: Change) {
-        match change {
-            Change::Page(page) => self.apply_page(page),
-            Change::Event(event) => self.apply_event(event),
-            Change::Relisted => self.clear(),
-            Change::None => {}
+    /// Applies what a watch sends. After a failed list or watch, or its end, the rows stay as they are.
+    pub fn apply_update(&mut self, update: Update) {
+        match update {
+            Update::Page(page) => self.apply_page(page),
+            Update::Event(event) => self.apply_event(event),
+            Update::Relisted => self.clear(),
+            Update::Failed(_) | Update::Live => {}
         }
     }
 
@@ -553,10 +576,10 @@ impl TableStore {
         self.rev += 1;
     }
 
-    fn apply_rows(&mut self, table: Table) {
-        self.set_columns(table.column_definitions);
-        for row in table.rows {
-            self.upsert(Row::new(row, &self.rules));
+    fn apply_rows(&mut self, page: &Page) {
+        self.set_columns(page.columns.clone());
+        for row in &page.rows {
+            self.upsert(Row::new(row.clone(), &self.rules));
         }
     }
 
@@ -1193,9 +1216,8 @@ fn parse_selector(selector: &str) -> Result<Vec<Label>, String> {
         .collect()
 }
 
-impl Row {
-    /// The row of a list, with its provenance; the custom `rules` run before the built-in ones.
-    fn new(row: TableRow, rules: &[Rule]) -> Self {
+impl From<TableRow> for RowData {
+    fn from(row: TableRow) -> Self {
         let containers: Vec<&Quantities> = row
             .object
             .spec
@@ -1214,42 +1236,58 @@ impl Row {
             name,
             namespace,
             uid,
+            resource_version,
             creation_timestamp,
-            labels,
-            annotations,
+            mut labels,
+            mut annotations,
             owner_references,
             ..
         } = row.object.metadata;
-        let owner = owner_references.into_iter().find(|owner| owner.controller);
+        let mut cells = row.cells;
+        // The rows live as long as the watch, and parsing leaves room for more.
+        cells.shrink_to_fit();
+        labels.shrink_to_fit();
+        annotations.shrink_to_fit();
+        RowData {
+            key: if uid.is_empty() {
+                format!("{namespace}/{name}").into()
+            } else {
+                uid.into()
+            },
+            namespace,
+            name,
+            created: creation_timestamp,
+            cells,
+            involved: row.object.involved_object,
+            last_seen,
+            limits,
+            resource_version,
+            dates,
+            labels,
+            annotations,
+            owner: owner_references.into_iter().find(|owner| owner.controller),
+        }
+    }
+}
+
+impl Row {
+    /// The row of a view, with its provenance; the custom `rules` run before the built-in ones.
+    fn new(data: Arc<RowData>, rules: &[Rule]) -> Self {
         let provenance = provenance::evaluate(
             &Facts {
-                labels: &labels,
-                annotations: &annotations,
-                controller: owner.as_ref(),
+                labels: &data.labels,
+                annotations: &data.annotations,
+                controller: data.owner.as_ref(),
                 managers: &[],
             },
             rules,
         );
         Row {
-            key: if uid.is_empty() {
-                format!("{namespace}/{name}")
-            } else {
-                uid
-            },
-            namespace,
-            name,
-            created: creation_timestamp,
-            cells: row.cells,
             health: Health::default(),
             managed_by: provenance.kind().into(),
-            involved: row.object.involved_object,
-            last_seen,
             usage: None,
-            limits,
-            dates,
-            labels,
-            owner,
             rev: 0,
+            data,
         }
     }
 }
@@ -1429,11 +1467,7 @@ mod tests {
         assert_eq!(window.columns.unwrap().len(), 5);
         let row = row(&window.rows.unwrap()[0]);
         assert_eq!(
-            (
-                row.key.as_str(),
-                row.created.as_str(),
-                row.cells[1].as_str()
-            ),
+            (&*row.key, row.created.as_str(), row.cells[1].as_str()),
             ("uid-a-web", "2026-01-01T00:00:00Z", Some("Running"))
         );
         assert_eq!(
@@ -1792,13 +1826,80 @@ mod tests {
             "columnDefinitions": [{ "name": "Name", "type": "string" }],
             "rows": [pod("a", "web", "Running", 0, "")],
         });
-        store.apply_update(Update::Page(page)).unwrap();
-        let added = WatchEvent::Added(json!({ "rows": [pod("a", "db", "Running", 0, "")] }));
-        store.apply_update(Update::Event(added)).unwrap();
+        store.apply_update(Update::Page(table(page).into()));
+        let added = WatchEvent::Added(event(pod("a", "db", "Running", 0, "")).into());
+        store.apply_update(Update::Event(added));
         assert_eq!(names(&store), ["a/db", "a/web"]);
 
-        store.apply_update(Update::Relisted).unwrap();
+        store.apply_update(Update::Relisted);
         assert_eq!((names(&store).len(), store.columns.len()), (0, 1));
+    }
+
+    #[test]
+    fn serializes_a_row_as_the_webview_reads_it() {
+        let mut web = owned("a", "web", "Running", "ReplicaSet/web");
+        web["object"]["spec"] = json!({ "containers": [{ "resources": { "limits": { "cpu": "1", "memory": "2k" } } }] });
+        let mut store = TableStore::new("Pod", Vec::new());
+        store.apply_page(page(vec![web]));
+        let amount = Amount {
+            cpu: 0.5,
+            memory: 1024.0,
+        };
+        store.set_usage(Usage::from([("a/web".into(), amount)]));
+
+        let window = store.window(0, 1, &mut Sent::default());
+        assert_eq!(
+            serde_json::to_value(window.rows.unwrap()).unwrap(),
+            json!([{
+                "key": "uid-a-web", "namespace": "a", "name": "web", "created": "",
+                "cells": ["web", "Running", 0, "5m", "10.0.0.0"],
+                "health": { "status": "ok", "problem": false },
+                "managedBy": "ReplicaSet",
+                "usage": { "cpu": 0.5, "memory": 1024.0 },
+                "limits": { "cpu": 1.0, "memory": 2000.0 },
+            }])
+        );
+    }
+
+    #[test]
+    fn views_with_rules_of_their_own_share_the_rows_of_a_page() {
+        let rules: Vec<Rule> = serde_json::from_value(json!([
+            { "layer": "managed", "field": "label", "key": "tier", "shows": "Tier" },
+        ]))
+        .unwrap();
+        let shared: Arc<Page> = page(vec![pod("a", "web", "Running", 0, "")]).into();
+        let mut views = [
+            TableStore::new("Pod", rules),
+            TableStore::new("Pod", Vec::new()),
+        ];
+        for view in &mut views {
+            view.apply_update(Update::Page(shared.clone()));
+        }
+        views[0].set_usage(Usage::from([("a/web".into(), Amount::default())]));
+
+        let [one, other] = &views;
+        assert_eq!(
+            (&*one.row(0).managed_by, &*other.row(0).managed_by),
+            ("Tier", "")
+        );
+        assert!(one.row(0).usage.is_some() && other.row(0).usage.is_none());
+        assert!(Arc::ptr_eq(&one.row(0).data, &other.row(0).data));
+    }
+
+    #[test]
+    fn filters_by_the_labels_a_watch_event_changes() {
+        let mut store = sample();
+        let filter = Filter {
+            text: "tier=api".into(),
+            ..Filter::default()
+        };
+        store.set_query(Sort::default(), filter).unwrap();
+        assert!(names(&store).is_empty());
+
+        let mut moved = pod("a", "db", "Running", 0, "");
+        moved["object"]["metadata"]["labels"] = json!({ "tier": "api" });
+        store.apply_event(WatchEvent::Modified(event(moved)));
+        assert_eq!(names(&store), ["a/db"]);
     }
 
     #[test]

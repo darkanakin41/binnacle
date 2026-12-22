@@ -29,7 +29,8 @@ export function useFocusRegions(): Region | undefined {
 
     const onFocus = (event: FocusEvent) => {
       const region = regionOf(event.target);
-      if (region && event.target instanceof HTMLElement) last.set(region, event.target);
+      // The region itself takes the focus only until its content arrives.
+      if (region && event.target instanceof HTMLElement && !event.target.matches("[data-region]")) last.set(region, event.target);
       setFocused(region);
     };
 

@@ -36,7 +36,9 @@ use kube::config::{Cluster, Context};
 
 pub use kube::Client;
 pub use kube::config::{AuthInfo, Kubeconfig, KubeconfigError};
-pub use watch::{Kind, Outage, Subscription, Update, WatchCounts, WatchManager, WatchSettings};
+pub use watch::{
+    Kind, ObjectChange, Outage, Subscription, Update, WatchCounts, WatchManager, WatchSettings,
+};
 
 /// A kubeconfig context, as listed on Home.
 #[derive(Debug, PartialEq, serde::Serialize)]
