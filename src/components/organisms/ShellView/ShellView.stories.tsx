@@ -49,3 +49,20 @@ export const Ended: Story = {
     await expect(canvas.getByRole("combobox", { name: "Container" })).toHaveValue("web");
   },
 };
+
+const BURST = 200;
+
+/** A shell that prints a burst, each chunk only once the terminal drew the one before it. */
+export const Burst: Story = {
+  args: {
+    open: async (_container, _columns, _rows, output) => {
+      const print = (chunk: number) =>
+        output(encode(`${`${chunk} `.repeat(4000)}\r\n${chunk} of ${BURST} drawn\r\n`), () => chunk < BURST && print(chunk + 1));
+      print(1);
+      return { keys: fn(), resize: fn(), close: fn() };
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await waitFor(() => expect(canvasElement.querySelector(".xterm-rows")?.textContent).toContain(`${BURST} of ${BURST} drawn`), { timeout: 10_000 });
+  },
+};

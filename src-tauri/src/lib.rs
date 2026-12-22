@@ -1253,6 +1253,7 @@ pub fn run() {
             logs::close_logs,
             shell::open_shell,
             shell::shell_input,
+            shell::shell_drawn,
             shell::resize_shell,
             shell::close_shell,
             forward::start_forward,

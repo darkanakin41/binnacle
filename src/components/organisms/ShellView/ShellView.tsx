@@ -8,12 +8,15 @@ import "./ShellView.css";
 /** An open shell: the keys typed, the terminal size, and closing it. */
 export type Session = { keys: (keys: string) => void; resize: (columns: number, rows: number) => void; close: () => void };
 
-/** Opens a shell sized `columns` x `rows`; its output goes to `output`, and `ended` tells why it ended, null after an exit. */
+/**
+ * Opens a shell sized `columns` x `rows`; its output goes to `output`, which calls `drawn` once the terminal drew it, and
+ * `ended` tells why it ended, null after an exit.
+ */
 export type OpenShell = (
   container: string | undefined,
   columns: number,
   rows: number,
-  output: (data: Uint8Array) => void,
+  output: (data: Uint8Array, drawn?: () => void) => void,
   ended: (message: string | null) => void,
 ) => Promise<Session>;
 
@@ -78,7 +81,7 @@ export function ShellView({ label, containers, open }: Props) {
       container,
       terminal.cols,
       terminal.rows,
-      (data) => terminal.write(data),
+      (data, drawn) => terminal.write(data, drawn),
       (message) => !closed && setState({ kind: "ended", message }),
     ).then(
       (opened) => {

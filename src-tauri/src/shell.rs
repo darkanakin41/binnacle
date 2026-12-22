@@ -96,6 +96,14 @@ pub fn shell_input(views: State<ShellViews>, session: u32, keys: String) {
     }
 }
 
+/// Tells the session that its terminal drew `bytes` more of the output, so a shell that waited goes on.
+#[tauri::command]
+pub fn shell_drawn(views: State<ShellViews>, session: u32, bytes: usize) {
+    if let Some(open) = views.sessions.lock().unwrap().get(&session) {
+        open.session.drawn(bytes);
+    }
+}
+
 #[tauri::command]
 pub fn resize_shell(views: State<ShellViews>, session: u32, columns: u16, rows: u16) {
     if let Some(open) = views.sessions.lock().unwrap().get(&session) {

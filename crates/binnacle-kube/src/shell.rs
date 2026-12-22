@@ -3,11 +3,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use futures::{SinkExt, StreamExt};
 use k8s_openapi::api::core::v1::Pod;
-use kube::Client;
-use kube::api::{Api, AttachParams, TerminalSize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::mpsc;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
+use kube::api::{Api, AttachParams, Request, TerminalSize};
+use kube::{Client, Resource};
+use tokio::sync::{mpsc, watch};
 
 use crate::ConnectError;
 
@@ -19,7 +20,15 @@ const SHELL: [&str; 3] = [
     r"printf '\033]7770;%s\007' $$; command -v bash >/dev/null && exec bash || exec sh",
 ];
 const PID_MARK: &[u8] = b"\x1b]7770;";
-const OUTPUT_BUFFER: usize = 64 * 1024;
+/// The bytes of output the terminal may have left to draw before the shell waits for it.
+const OUTPUT_WINDOW: usize = 512 * 1024;
+/// The channels of the exec protocol: the first byte of each message.
+const STDIN: u8 = 0;
+const STDOUT: u8 = 1;
+const STATUS: u8 = 3;
+const RESIZE: u8 = 4;
+/// Keeps an idle connection open, as kube does for its own exec.
+const PING_INTERVAL: Duration = Duration::from_secs(60);
 /// How long a dropped session waits for the shell to hang up before it closes the connection anyway.
 const HANG_UP_WAIT: Duration = Duration::from_secs(5);
 
@@ -38,13 +47,15 @@ enum Input {
 /// One shell. Dropping it hangs up the shell in the container, then closes the connection.
 pub struct ShellSession {
     input: mpsc::UnboundedSender<Input>,
+    /// The bytes of output the terminal drew since the session opened.
+    drawn: watch::Sender<usize>,
     /// The session tasks still running: 1 while the connection is open.
     pub live: Arc<AtomicUsize>,
 }
 
 impl ShellSession {
     /// Opens a shell in `container` (the only one when None) of `pod`, sized `columns` x `rows`. Call it inside the
-    /// Tokio runtime.
+    /// Tokio runtime. The output waits while the terminal has much left to draw, so tell `drawn` what it drew.
     pub async fn open(
         client: &Client,
         namespace: &str,
@@ -53,15 +64,18 @@ impl ShellSession {
         (columns, rows): (u16, u16),
         mut on_event: impl FnMut(ShellEvent) + Send + 'static,
     ) -> Result<Self, ConnectError> {
-        let mut params = AttachParams::interactive_tty().max_stdout_buf_size(OUTPUT_BUFFER);
+        let mut params = AttachParams::interactive_tty();
         if let Some(container) = container {
             params = params.container(container);
         }
         let pods = Api::<Pod>::namespaced(client.clone(), namespace);
-        let mut process = pods.exec(pod, SHELL, &params).await?;
-        let (mut stdin, mut stdout) = (process.stdin().unwrap(), process.stdout().unwrap());
-        let mut sizes = process.terminal_size().unwrap();
-        let status = process.take_status().unwrap();
+        // Not `Api::exec`: it reads the output and sends the keys in one loop, so while the output waits for the
+        // terminal, Ctrl+C would wait too.
+        let request = Request::new(Pod::url_path(&(), Some(namespace)));
+        let request = request
+            .exec(pod, SHELL, &params)
+            .map_err(kube::Error::BuildRequest)?;
+        let (mut sink, mut messages) = client.connect(request).await?.into_stream().split();
         let (input, mut inputs) = mpsc::unbounded_channel();
         input
             .send(Input::Resize(TerminalSize {
@@ -69,31 +83,65 @@ impl ShellSession {
                 height: rows,
             }))
             .expect("the receiver is alive");
+        let (drawn, mut drawings) = watch::channel(0);
         let live = Arc::new(AtomicUsize::new(1));
         let running = Running(live.clone());
         let (pod, container) = (pod.to_owned(), container.map(str::to_owned));
         tokio::spawn(async move {
             let _running = running;
-            let _process = process;
             // Output is sent as it arrives, not in 100 ms batches like the other streams: the echo of a key must not
             // wait.
             let mut pid = None;
+            let mut status = None;
             let output = async {
-                let mut buffer = vec![0; OUTPUT_BUFFER];
-                while let Ok(read @ 1..) = stdout.read(&mut buffer).await {
-                    pid = pid.or_else(|| shell_pid(&buffer[..read]));
-                    on_event(ShellEvent::Output(buffer[..read].to_vec()));
+                let mut sent = 0;
+                while let Some(Ok(message)) = messages.next().await {
+                    if !message.is_binary() {
+                        continue;
+                    }
+                    let message = message.into_data();
+                    match message.split_first() {
+                        Some((&STDOUT, bytes)) if !bytes.is_empty() => {
+                            pid = pid.or_else(|| shell_pid(bytes));
+                            sent += bytes.len();
+                            on_event(ShellEvent::Output(bytes.to_vec()));
+                        }
+                        Some((&STATUS, json)) if !json.is_empty() => {
+                            status = serde_json::from_slice::<Status>(json).ok();
+                            return;
+                        }
+                        _ => {}
+                    }
+                    // Not reading makes the container wait: its terminal fills up, and the program that writes blocks.
+                    let room =
+                        drawings.wait_for(|drawn| sent.saturating_sub(*drawn) < OUTPUT_WINDOW);
+                    if room.await.is_err() {
+                        // The session was dropped: `keys` ends.
+                        return std::future::pending().await;
+                    }
                 }
             };
-            // In the same task but apart from the output, so a long paste never waits for the output to drain.
+            // In the same task but apart from the output, so the keys never wait for the output to drain.
             let keys = async {
-                use futures::SinkExt;
-                while let Some(input) = inputs.recv().await {
-                    let sent = match input {
-                        Input::Keys(keys) => stdin.write_all(&keys).await.is_ok(),
-                        Input::Resize(size) => sizes.send(size).await.is_ok(),
+                let mut ping = tokio::time::interval(PING_INTERVAL);
+                ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                ping.reset();
+                let mut resize = Vec::new();
+                loop {
+                    let message = tokio::select! {
+                        input = inputs.recv() => match input {
+                            Some(Input::Keys(keys)) => [&[STDIN], &keys[..]].concat(),
+                            Some(Input::Resize(size)) => {
+                                let size = serde_json::to_vec(&size).expect("a size is JSON");
+                                resize = [&[RESIZE], &size[..]].concat();
+                                resize.clone()
+                            }
+                            None => return,
+                        },
+                        // The size it already has changes nothing.
+                        _ = ping.tick() => resize.clone(),
                     };
-                    if !sent {
+                    if sink.send(message.into()).await.is_err() {
                         return std::future::pending().await;
                     }
                 }
@@ -124,7 +172,6 @@ impl ShellSession {
                 }
                 return;
             }
-            let status = status.await;
             let message = match status {
                 Some(status) if status.status.as_deref() == Some("Success") => None,
                 Some(status) => status.message.or(status.reason),
@@ -132,13 +179,18 @@ impl ShellSession {
             };
             on_event(ShellEvent::Ended { message });
         });
-        Ok(Self { input, live })
+        Ok(Self { input, drawn, live })
     }
 
     /// Sends keys, as the terminal encodes them, to the shell.
     pub fn write(&self, keys: Vec<u8>) {
         // A send fails only after the session ended, which the view already learned.
         let _ = self.input.send(Input::Keys(keys));
+    }
+
+    /// Tells that the terminal drew `bytes` more of the output.
+    pub fn drawn(&self, bytes: usize) {
+        self.drawn.send_modify(|drawn| *drawn += bytes);
     }
 
     pub fn resize(&self, columns: u16, rows: u16) {
@@ -176,11 +228,120 @@ impl Drop for Running {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
+    use crate::exec_fake::{self, Exec};
+
+    const PROMPT: &[u8] = b"\x1b]7770;4012\x07bash-5.2# ";
 
     #[test]
     fn reads_the_process_id_the_shell_prints_first() {
-        assert_eq!(shell_pid(b"\x1b]7770;4012\x07bash-5.2# "), Some(4012));
+        assert_eq!(shell_pid(PROMPT), Some(4012));
         assert_eq!(shell_pid(b"bash-5.2# "), None);
+    }
+
+    /// Chunks of 32 KB that each repeat their own number, so a lost or moved one shows.
+    fn burst(chunks: u32) -> Vec<u8> {
+        (0..chunks)
+            .flat_map(|chunk| chunk.to_be_bytes().repeat(8 * 1024))
+            .collect()
+    }
+
+    type Printed = Arc<Mutex<Vec<u8>>>;
+
+    async fn open(client: &Client) -> (ShellSession, Printed) {
+        let printed = Printed::default();
+        let sink = printed.clone();
+        let session =
+            ShellSession::open(client, "lab", "web", Some("app"), (80, 24), move |event| {
+                if let ShellEvent::Output(bytes) = event {
+                    sink.lock().unwrap().extend(bytes);
+                }
+            });
+        (session.await.unwrap(), printed)
+    }
+
+    /// Waits until what is printed stops growing, and returns its length.
+    async fn settled(printed: &Printed) -> usize {
+        let mut before = 0;
+        loop {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let now = printed.lock().unwrap().len();
+            if now > 0 && now == before {
+                return now;
+            }
+            before = now;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_burst_waits_for_the_terminal_and_loses_nothing_while_ctrl_c_still_goes_through() {
+        // More than the 50 MB an xterm.js terminal holds before it throws output away.
+        let sent = burst(1700);
+        let (client, mut execs) = exec_fake::server().await;
+        let (session, printed) = open(&client).await;
+        let Exec {
+            mut input,
+            mut output,
+            ..
+        } = execs.recv().await.unwrap();
+        let writer = tokio::spawn({
+            let sent = sent.clone();
+            async move {
+                for chunk in sent.chunks(32 * 1024) {
+                    assert!(output.send(STDOUT, chunk).await);
+                }
+                output.succeed().await;
+            }
+        });
+
+        let held = settled(&printed).await;
+        assert!(held < OUTPUT_WINDOW + 32 * 1024, "{held} bytes unread");
+        session.write(vec![3]);
+        let ctrl_c = async { while input.next().await.unwrap() != (STDIN, vec![3]) {} };
+        tokio::time::timeout(Duration::from_secs(5), ctrl_c)
+            .await
+            .expect("Ctrl+C reaches the shell while its output waits");
+
+        let mut drawn = 0;
+        while session.live.load(Ordering::SeqCst) != 0 {
+            let now = printed.lock().unwrap().len();
+            session.drawn(now - drawn);
+            drawn = now;
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        writer.await.unwrap();
+        assert!(*printed.lock().unwrap() == sent, "every byte, in order");
+    }
+
+    #[tokio::test]
+    async fn closing_a_shell_whose_output_waits_hangs_it_up() {
+        let (client, mut execs) = exec_fake::server().await;
+        let (session, printed) = open(&client).await;
+        let mut shell = execs.recv().await.unwrap();
+        tokio::spawn(async move {
+            shell.output.send(STDOUT, PROMPT).await;
+            while shell.output.send(STDOUT, &[b'x'; 32 * 1024]).await {}
+        });
+        settled(&printed).await;
+
+        let live = session.live.clone();
+        drop(session);
+        let mut hang_up = execs.recv().await.unwrap();
+        assert!(
+            hang_up.uri.contains("command=kill+-HUP+4012") && hang_up.uri.contains("container=app"),
+            "{}",
+            hang_up.uri
+        );
+        hang_up.output.succeed().await;
+        let stopped = async {
+            while live.load(Ordering::SeqCst) != 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(2), stopped)
+            .await
+            .expect("the session stops at once");
     }
 }
