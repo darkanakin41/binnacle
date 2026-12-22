@@ -87,7 +87,7 @@ pub async fn argocd_test(app: tauri::AppHandle, context: String) -> Result<Strin
 }
 
 /// Whether the OS keychain holds an Argo CD token for `context`, for the summary of Settings > Clusters.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn argocd_token_saved(context: String) -> Result<bool, ConnectError> {
     match keychain(&context)?.get_password() {
         Err(keyring::Error::NoEntry) => Ok(false),
@@ -96,7 +96,7 @@ pub fn argocd_token_saved(context: String) -> Result<bool, ConnectError> {
 }
 
 /// Keeps the Argo CD token of `context` in the OS keychain; an empty one removes it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_argocd_token(context: String, token: String) -> Result<(), ConnectError> {
     promql::store(keychain(&context)?, &token)
 }
