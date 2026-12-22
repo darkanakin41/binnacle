@@ -108,7 +108,7 @@ export function Revisions({ resource: { context, namespace, name }, now, limit =
                   Revision {selected.revision} compared with {current.revision}, running now <span className="faint">{differs || "No change"}</span>
                 </h3>
                 {onRollback && guard}
-                <Suspense fallback={<p className="faint">Opening the diff...</p>}>
+                <Suspense fallback={<p className="faint revs-opening">Opening the diff...</p>}>
                   <YamlDiff
                     label={`Pod template of ${name}`}
                     a={{ name: `Revision ${current.revision}`, text: stringify(current.template, { lineWidth: 0 }) }}

@@ -40,7 +40,9 @@
   border-top: 1px solid var(--line);
 }
 
-.revs-diff > .yaml {
+/* The same room while the diff loads, so the roll back button does not move under the pointer. */
+.revs-diff > .yaml,
+.revs-diff > .revs-opening {
   flex: 1 0 240px;
 }
 

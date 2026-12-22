@@ -79,6 +79,7 @@ test("rolls a Deployment back to its first revision through the review", async (
     await open(name, "Deployment");
     const detail = `//section[@aria-label="Deployment ${name}"]`;
     await click(`${detail}//*[@role="tab" and .="Revisions"]`);
+    await driver.wait(until.elementLocated(By.css(`[role="textbox"][aria-label="Pod template of ${name}, Revision 1"]`)), 30_000);
     await click(`${detail}//button[.="Roll back to revision 1"]`);
     await driver.wait(until.elementLocated(By.xpath('//*[@role="status" and .="Accepted by the API server"]')), 30_000);
     assert.equal((await live()).spec.template.spec.containers[0].image, "e2e/web:2", "the dry run stores nothing");
