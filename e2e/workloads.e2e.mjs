@@ -93,3 +93,27 @@ test("rolls a Deployment back to its first revision through the review", async (
     await invoke("delete_resource", target);
   }
 });
+
+test("runs a CronJob now, and opens the logs of its Job", async () => {
+  await resetLayout();
+  const name = `e2e-run-${Date.now()}`;
+  const target = { group: "batch", kind: "CronJob", namespace: "default", name };
+  const template = { spec: { restartPolicy: "Never", containers: [{ name: "main", image: "busybox:1.37", command: ["sh", "-c", "echo ran by hand"] }] } };
+  const spec = { schedule: "0 0 1 1 *", jobTemplate: { spec: { template } } };
+  await invoke("create_resource", { group: "batch", kind: "CronJob", object: { apiVersion: "batch/v1", kind: "CronJob", metadata: { name, namespace: "default" }, spec }, dryRun: false });
+  try {
+    await open(name, "CronJob");
+    const detail = `//section[@aria-label="CronJob ${name}"]`;
+    await click(`${detail}//button[.="Suspend"]`);
+    await click('//dialog[@open]//button[.="Suspend cronjob"]');
+    await driver.wait(until.elementLocated(By.xpath(`${detail}//button[.="Resume"]`)), 30_000);
+    // A suspended CronJob runs by hand all the same.
+    await click(`${detail}//button[.="Run now"]`);
+    await click('//dialog[@open]//button[.="Run cronjob"]');
+    await driver.wait(until.elementLocated(By.xpath(`//*[@role="log" and starts-with(@aria-label, "Lines of job/${name}-manual-")]//*[contains(., "ran by hand")]`)), 90_000);
+    const { children } = await invoke("resource_detail", target);
+    assert.equal(children.length, 1, "the CronJob owns the Job");
+  } finally {
+    await invoke("delete_resource", target);
+  }
+});

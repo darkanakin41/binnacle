@@ -38,10 +38,31 @@ const REVISIONS = [
   { revision: 3, created: "2026-11-20T00:00:00Z", reused: false, current: false, template: template("nginx:3", [{ name: "LOG", value: "debug" }]) },
   { revision: 2, created: "2026-11-10T00:00:00Z", reused: false, current: false, template: template("nginx:2") },
 ];
+const CRONJOB = (suspend: boolean) => ({
+  ...DETAIL,
+  object: {
+    apiVersion: "batch/v1",
+    kind: "CronJob",
+    metadata: { name: "backup", namespace: "shop", uid: "backup", resourceVersion: suspend ? "2" : "1", creationTimestamp: "2026-11-01T00:00:00Z" },
+    spec: { schedule: "0 3 * * *", suspend, jobTemplate: { spec: { template: { spec: { containers: [{ name: "dump" }] } } } } },
+    status: {},
+  },
+  children: [],
+});
+/** As the API server returns the Job it created: with the selector it made. */
+const JOB = {
+  apiVersion: "batch/v1",
+  kind: "Job",
+  metadata: { name: "backup-manual-1", namespace: "shop" },
+  spec: { selector: { matchLabels: { "batch.kubernetes.io/controller-uid": "j" } }, template: { spec: { containers: [{ name: "dump" }] } } },
+};
 const node = (kind: string, name: string) => ({ group: "apps", kind, name });
 
 /** The detail the mocked cluster returns, which a story changes as a controller would. */
 let detail: unknown;
+type Asked = { verb: string; kind: string };
+/** The access reviews the mocked cluster denies. */
+let denied: (asked: Asked) => boolean;
 /** Tells the open detail of a change to its object, as its watch would. */
 let tell: (change: ObjectChange) => void;
 const cluster = fn((cmd: string, args?: unknown): unknown => {
@@ -60,7 +81,10 @@ const cluster = fn((cmd: string, args?: unknown): unknown => {
     case "deployment_revisions":
       return REVISIONS;
     case "can_i":
-      return { allowed: true, reason: "", plural: "deployments" };
+      return { allowed: !denied(args as Asked), reason: "", plural: (args as Asked).kind === "Job" ? "jobs" : "deployments" };
+    case "run_cron_job":
+      return JOB;
+    case "suspend_cron_job":
     case "delete_resource":
     case "apply_resource":
     case "scale_resource":
@@ -87,6 +111,7 @@ const meta = {
   decorators: [(Story) => <div style={{ width: 640, height: 640 }}>{Story()}</div>],
   beforeEach: () => {
     detail = DETAIL;
+    denied = () => false;
     cluster.mockClear();
     mockIPC((cmd, args) => cluster(cmd, args));
     return clearMocks;
@@ -350,5 +375,69 @@ export const RevisionsReadOnly: Story = {
     await userEvent.click(await canvas.findByRole("tab", { name: "Revisions" }));
     await expect(await canvas.findByRole("region", { name: "Comparison" })).toHaveTextContent("Revision 3 compared with 4");
     await expect(canvas.queryByRole("button", { name: /^Roll back/ })).toBeNull();
+  },
+};
+
+const CRON = { context: "k3d", group: "batch", kind: "CronJob", namespace: "shop", name: "backup" };
+
+/** Run now makes a Job of the CronJob and opens the logs of its pods. */
+export const RunCronJob: Story = {
+  args: { resource: CRON },
+  beforeEach: () => {
+    detail = CRONJOB(false);
+  },
+  play: async ({ canvas, args }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Run now" }));
+    const dialog = canvas.getByRole("dialog", { name: "Run cronjob backup?" });
+    await expect(args.onLogs).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Run cronjob" }));
+    await waitFor(() =>
+      expect(args.onLogs).toHaveBeenCalledWith({ context: "k3d", namespace: "shop", label: "job/backup-manual-1", selector: "batch.kubernetes.io/controller-uid=j", containers: ["dump"] }),
+    );
+    await expect(await canvas.findByRole("region", { name: "Result of the last action" })).toHaveTextContent("Run started");
+  },
+};
+
+/** Suspend says what may resume the schedule again, and gives way to Resume. */
+export const SuspendCronJob: Story = {
+  args: { resource: CRON },
+  beforeEach: () => {
+    detail = CRONJOB(false);
+  },
+  play: async ({ canvas }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Suspend" }));
+    const dialog = canvas.getByRole("dialog", { name: "Suspend cronjob backup?" });
+    await expect(within(dialog).getByRole("note")).toHaveTextContent("This CronJob is deployed by Argo CD app shop");
+    detail = CRONJOB(true);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Suspend cronjob" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Resume" }));
+    await expect(canvas.queryByRole("button", { name: "Suspend" })).toBeNull();
+    await userEvent.click(canvas.getByRole("button", { name: "Resume cronjob" }));
+    await waitFor(() => expect(cluster.mock.calls.filter(([cmd]) => cmd === "suspend_cron_job").map(([, args]) => (args as { suspended: boolean }).suspended)).toEqual([true, false]));
+  },
+};
+
+/** A user who may not create Jobs still suspends; read-only mode offers neither. */
+export const RunCronJobDenied: Story = {
+  args: { resource: CRON },
+  beforeEach: () => {
+    detail = CRONJOB(false);
+    denied = ({ verb, kind }) => verb === "create" && kind === "Job";
+  },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole("button", { name: "Run now" })).toBeDisabled();
+    await expect(canvas.getByRole("button", { name: "Run now" })).toHaveAccessibleDescription(/may not create jobs.batch in shop/);
+    await expect(canvas.getByRole("button", { name: "Suspend" })).toBeEnabled();
+  },
+};
+
+export const CronJobReadOnly: Story = {
+  args: { resource: CRON, settings: { safety: { readOnly: true } } },
+  beforeEach: () => {
+    detail = CRONJOB(false);
+  },
+  play: async ({ canvas }) => {
+    await canvas.findByRole("tab", { name: "YAML" });
+    for (const name of ["Run now", "Suspend"]) await expect(canvas.queryByRole("button", { name })).toBeNull();
   },
 };

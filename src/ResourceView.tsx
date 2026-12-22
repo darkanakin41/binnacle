@@ -68,6 +68,9 @@ type Props = {
 const LABELS: Record<ObjectAction, { verb: string; done: string; button?: string }> = {
   scale: { verb: "Scale", done: "Scaled" },
   restart: { verb: "Restart", done: "Restarted" },
+  run: { verb: "Run", done: "Run started", button: "Run now" },
+  suspend: { verb: "Suspend", done: "Suspended" },
+  resume: { verb: "Resume", done: "Resumed" },
   renew: { verb: "Renew", done: "Renewal requested", button: "Renew now" },
   refresh: { verb: "Refresh", done: "Refresh requested" },
   sync: { verb: "Sync", done: "Sync requested" },
@@ -80,6 +83,9 @@ const LABELS: Record<ObjectAction, { verb: string; done: string; button?: string
 
 const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
   restart: "Its rollout replaces the pods, one by one for a rolling update.",
+  run: "Creates a Job from its template now, beside its schedule, and opens the logs of the Job.",
+  suspend: "It starts no Job on its schedule until it is resumed. A Job in progress goes on.",
+  resume: "It starts its Jobs on its schedule again.",
   renew: "cert-manager issues it again now, through a new CertificateRequest. Its Secret gets the new certificate once issued.",
   refresh: "Argo CD compares it with Git again now, rather than at its next poll. Nothing on the cluster changes.",
   sync: "Argo CD applies what Git holds to the cluster now. Your Kubernetes RBAC on Applications allows this; Argo CD projects and roles do not apply.",
@@ -171,8 +177,9 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const actions = object ? objectActions(group, kind, object).filter((action) => actionCheck(action, kind, 1, environment, settings?.safety).allowed) : [];
   const offers = (...some: ObjectAction[]) => some.some((action) => actions.includes(action));
   const deleteDenied = useDenial(offers("delete") ? "delete" : undefined, resource);
-  const patchDenied = useDenial(offers("restart", "refresh", "cordon", "uncordon", "drain") ? "patch" : undefined, resource);
+  const patchDenied = useDenial(offers("restart", "suspend", "resume", "refresh", "cordon", "uncordon", "drain") ? "patch" : undefined, resource);
   const scaleDenied = useDenial(offers("scale") ? "patch" : undefined, resource, "scale");
+  const runDenied = useDenial(offers("run") ? "create" : undefined, { context, group: "batch", kind: "Job", namespace, name: "" });
   // Force sync annotates the ExternalSecret, which is the Secret's controller when the detail shows a Secret.
   const externalSecret = object && externalSecretOf(group, kind, object);
   const syncDenied = useDenial(offers("force-sync") ? "patch" : undefined, { context, group: "external-secrets.io", kind: "ExternalSecret", namespace, name: externalSecret ?? "" });
@@ -185,6 +192,8 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const denialOf = (action: ObjectAction) =>
     action === "delete"
       ? deleteDenied
+      : action === "run"
+        ? runDenied
       : action === "scale"
         ? scaleDenied
         : action === "drain"
@@ -333,6 +342,13 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         ? invoke<void>("scale_resource", { ...target, replicas })
         : action === "restart"
           ? invoke<void>("restart_resource", target)
+          : action === "run"
+            ? invoke<KubeObject>("run_cron_job", { context, namespace, name }).then((job) => {
+                const selector = selectorOf(job);
+                if (selector) onLogs({ context, namespace, label: `job/${job.metadata.name}`, selector, containers: containersOf(job) });
+              })
+          : action === "suspend" || action === "resume"
+            ? invoke<void>("suspend_cron_job", { context, namespace, name, suspended: action === "suspend" })
           : action === "renew"
             ? invoke<void>("renew_certificate", { context, namespace, name })
           : action === "refresh"
@@ -354,7 +370,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
           return onDeleted?.();
         }
         const { done } = LABELS[action];
-        setResult({ title: action === "scale" ? `${done} to ${replicas}` : done, at: new Date(), before: latest.current, managed: action === "scale" });
+        setResult({ title: action === "scale" ? `${done} to ${replicas}` : done, at: new Date(), before: latest.current, managed: ["scale", "suspend", "resume"].includes(action) });
         setReads((count) => count + 1);
       },
       (reason: ConnectError) => setRunning({ ...running, error: reason.message }),
@@ -597,7 +613,10 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
               {guard && <EditGuard guard={{ ...guard, text: guard.deletion }} />}
             </>
           ) : (
-            EFFECTS[running.action]
+            <>
+              {EFFECTS[running.action]}
+              {(running.action === "suspend" || running.action === "resume") && guard && <EditGuard guard={guard} />}
+            </>
           )}
         </ConfirmDialog>
       )}
