@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { formatCpu, formatMemory } from "../../../metrics";
-import { concernActions, type Capacity, type Concern, type ConcernView, type Heavy, type Overview } from "../../../overview";
+import { concernActions, type Capacity, type ConcernAction, type ConcernView, type Heavy, type Overview } from "../../../overview";
 import { STATUS } from "../../../theme/status";
 import { Button } from "../../atoms/Button/Button";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
@@ -17,8 +17,8 @@ type Props = {
   notes?: string[];
   refreshing?: boolean;
   onRefresh: () => void;
-  /** Opens the object of a concern at a tab of its detail. */
-  onOpen: (concern: Concern, view: ConcernView) => void;
+  /** Opens the object of a concern, or its pod, at a tab of its detail. */
+  onOpen: (resource: ConcernAction["resource"], view: ConcernView) => void;
 };
 
 const CHECKED = "pods, workloads, nodes, PVCs, jobs, HPAs, certificates and Argo CD apps";
@@ -47,26 +47,26 @@ export function ClusterOverview({ cluster, strip, overview, notes = [], refreshi
             <h2 id="ov-attn-title">{concerns.length === 0 ? (failures.length > 0 ? "Nothing found, but some checks failed" : "Nothing needs attention") : `${concerns.length} ${concerns.length === 1 ? "thing needs" : "things need"} attention`}</h2>
             {concerns.length > 0 && (
               <span className="faint">
-                {unhealthy} unhealthy {unhealthy === 1 ? "object" : "objects"} and {warnings} metric {warnings === 1 ? "warning" : "warnings"} &middot; worst first
+                {unhealthy} unhealthy and {warnings} metric {warnings === 1 ? "warning" : "warnings"} &middot; worst first
               </span>
             )}
           </div>
           <ul aria-label="Needs attention">
             {concerns.map((concern) => (
-              <li key={`${concern.title} ${concern.kind} ${concern.namespace} ${concern.name}`} className="ov-row">
+              <li key={`${concern.title} ${concern.group} ${concern.kind} ${concern.namespace} ${concern.name}`} className="ov-row">
                 <StatusIcon status={concern.status} label={STATUS[concern.status].label} />
                 <div className="ov-what">
-                  <b>
-                    {concern.title}
+                  <span>
+                    <b>{concern.title}</b> <span className="ov-obj">{concern.namespace}</span>
                     {concern.fromMetrics && <span className="ov-tag">from metrics</span>}
-                  </b>
-                  <span className="ov-obj">{concern.namespace ? `${concern.namespace} / ${concern.name}` : concern.name}</span>
+                  </span>
                   {concern.cause && <span className="ov-cause">{concern.cause}</span>}
-                  <span className="ov-next">{concern.next}</span>
+                  {concern.next && <span className="ov-next">{concern.next}</span>}
+                  {concern.scope && <span className="ov-scope">{concern.scope}</span>}
                 </div>
                 <div className="ov-acts">
-                  {concernActions(concern).map(({ label, view }) => (
-                    <Button key={view} size="sm" aria-label={`${label}: ${concern.kind} ${concern.name}`} onClick={() => onOpen(concern, view)}>
+                  {concernActions(concern).map(({ label, view, resource }) => (
+                    <Button key={view} size="sm" aria-label={`${label}: ${resource.kind} ${resource.name}`} onClick={() => onOpen(resource, view)}>
                       {label}
                     </Button>
                   ))}

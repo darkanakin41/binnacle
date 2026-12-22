@@ -87,7 +87,7 @@ export function Overview({ context, settings, onOpen, onRefresh, strip }: Props)
           refresh();
           onRefresh?.();
         }}
-        onOpen={({ group, kind, namespace, name }, view) => onOpen({ context, group, kind, namespace, name }, view)}
+        onOpen={(resource, view) => onOpen({ context, ...resource }, view)}
       />
     </>
   );
