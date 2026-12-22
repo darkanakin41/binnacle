@@ -46,7 +46,8 @@ test("connects the cluster and resets the layout", async () => {
 
   // Start from one pane whatever an earlier run saved.
   for (let i = 0; i < 6 && (await region()) !== "context"; i++) await press(Key.F6);
-  await pressUntil(() => press(Key.TAB), /^Layout Default/);
+  // The bar was entered on Home, where it holds the settings alone, and F6 goes back to where a region was left.
+  await pressUntil(() => pressShift(Key.TAB), /^Layout Default/);
   await press(Key.ENTER);
   await pressUntil(() => press(Key.TAB), "Reset to default");
   await press(Key.ENTER);

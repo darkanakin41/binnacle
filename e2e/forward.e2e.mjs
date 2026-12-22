@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
-import { closeSettings, startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, goHome, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 const context = process.env.E2E_CONTEXT;
@@ -143,6 +143,9 @@ test("lists several forwards, saves one from its toggle, shows them in the clust
   assert.ok(first.localPort && second.localPort, `started: ${JSON.stringify([first, second])}`);
   const row = (localPort, list = '//section[@aria-label="Port forwards"]') => `${list}//tr[td[.="localhost:${localPort}"]]`;
 
+  // The app has started again since the first test, and only a connected cluster has a layout of its own to reset.
+  await goHome(driver);
+  await connect();
   await resetLayout();
   await palette("> show port forwards");
   await driver.actions().sendKeys(Key.ENTER).perform();
