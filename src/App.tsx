@@ -33,6 +33,7 @@ import { UpdateNotice } from "./components/molecules/UpdateNotice/UpdateNotice";
 import { checksOnStart, type AppSettings, type Available, type UpdateState } from "./updates";
 import { CHANGELOG_VIEW, compareVersions, newerThan, RELEASES, viewWhatsNew, whatsNewView } from "./changelog";
 import { ReleaseNotes } from "./components/organisms/ReleaseNotes/ReleaseNotes";
+import { poll } from "./polling";
 import "./App.css";
 
 export type ClusterEntry = { context: string; server: string | null; auth?: string | null };
@@ -130,15 +131,14 @@ export default function App() {
         (error: ConnectError) => current && setStatus({ error: error.message }),
       );
     setStatus(undefined);
-    ask();
-    const every = setInterval(ask, 3000);
+    const stop = poll(ask, 3000);
     invoke<Identity>("cluster_identity", { context: connected }).then(
       (identity) => current && setIdentities((all) => (all[connected] ? all : { ...all, [connected]: identity })),
       () => {},
     );
     return () => {
       current = false;
-      clearInterval(every);
+      stop();
     };
   }, [connected]);
 

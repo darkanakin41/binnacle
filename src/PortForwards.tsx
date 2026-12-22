@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import { sameForward, type AllClusterSettings, type SavedForward } from "./clusters";
 import { PortForwardList, type RunningForward } from "./components/organisms/PortForwardList/PortForwardList";
+import { poll } from "./polling";
 
 export const FORWARDS_VIEW = "forwards";
 
@@ -33,12 +34,8 @@ export function PortForwards({ settings, context, title, onSaved, onNew }: Props
     [context],
   );
 
-  useEffect(() => {
-    refresh();
-    // shortcut: polled while the view is open, for the pod each forward goes through; push it on a Channel if it lags.
-    const timer = setInterval(refresh, 2000);
-    return () => clearInterval(timer);
-  }, [refresh]);
+  // shortcut: polled while the view is open, for the pod each forward goes through; push it on a Channel if it lags.
+  useEffect(() => poll(refresh, 2000), [refresh]);
 
   const savedOf = (of: string) => settings[of]?.forwards ?? [];
 
