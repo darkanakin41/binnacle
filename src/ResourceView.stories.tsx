@@ -23,7 +23,7 @@ const DETAIL = {
   events: [],
   children: [child("web-a"), child("web-b")],
   nextRun: null,
-  argoApplication: { namespace: "argocd", name: "shop", automated: true, selfHeal: true },
+  argoApplication: { namespace: "argocd", name: "shop", automated: true, selfHeal: true, source: null },
   upstream: [],
   certificate: null,
   routes: [],

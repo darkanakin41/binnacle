@@ -76,6 +76,41 @@ pub fn sync_policy(application: &Value) -> (bool, bool) {
     (on, on && automated["selfHeal"] == true)
 }
 
+/// Where the manifests of an Application live, as its spec writes it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    pub repo_url: String,
+    /// The folder in the repository, empty for its root.
+    pub path: String,
+    /// A branch, a tag, a commit or a range of versions; empty for the default branch.
+    pub revision: String,
+}
+
+/// The one Git source of the Application; None with several, a Helm repository, or manifests that Argo CD hydrates from
+/// another folder.
+pub fn git_source(application: &Value) -> Option<Source> {
+    let spec = &application["spec"];
+    if !spec["sourceHydrator"].is_null() {
+        return None;
+    }
+    // Argo CD reads `sources` rather than `source` when it holds any.
+    let source = match spec["sources"].as_array().map(Vec::as_slice) {
+        None | Some([]) => &spec["source"],
+        Some([one]) => one,
+        Some(_) => return None,
+    };
+    let text = |field: &str| source[field].as_str().unwrap_or_default().to_owned();
+    if !text("chart").is_empty() {
+        return None;
+    }
+    Some(Source {
+        repo_url: source["repoURL"].as_str()?.to_owned(),
+        path: text("path"),
+        revision: text("targetRevision"),
+    })
+}
+
 /// Replaces the columns of a Table of Applications read with their object (`includeObject=Object`): the CRD prints
 /// neither the destination, the last sync nor the sync policy, and hides the project and revision. The health goes
 /// in a Status column, which `health::evaluate` reads and the lists sort problems first by. Each row keeps only the
@@ -159,6 +194,28 @@ fn cells(application: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_application_has_a_git_source_only_when_it_is_the_one() {
+        let git = json!({ "repoURL": "https://github.com/acme/ops", "path": "apps/web", "targetRevision": "main" });
+        let chart = json!({ "repoURL": "https://charts.example.com", "chart": "web", "targetRevision": "1.2.3" });
+        let source = |spec: Value| git_source(&json!({ "spec": spec }));
+        let found = Some(Source {
+            repo_url: "https://github.com/acme/ops".into(),
+            path: "apps/web".into(),
+            revision: "main".into(),
+        });
+        assert_eq!(source(json!({ "source": git })), found);
+        assert_eq!(source(json!({ "sources": [git] })), found);
+        assert_eq!(source(json!({ "source": git, "sources": [] })), found);
+        assert_eq!(
+            source(json!({ "source": git, "sources": [git, chart] })),
+            None
+        );
+        assert_eq!(source(json!({ "source": chart })), None);
+        assert_eq!(source(json!({ "source": git, "sourceHydrator": {} })), None);
+        assert_eq!(source(json!({})), None);
+    }
 
     #[test]
     fn lists_an_application_by_its_health_sync_destination_revision_and_policy() {

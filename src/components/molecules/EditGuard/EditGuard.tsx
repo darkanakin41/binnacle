@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Ref } from "../../organisms/ResourceDetail/summary";
 import type { Guard } from "../../../provenance";
 import { Button } from "../../atoms/Button/Button";
+import { ExternalLink } from "../../atoms/ExternalLink/ExternalLink";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import "./EditGuard.css";
 
@@ -13,9 +14,9 @@ type Props = {
   onCopyPatch?: () => Promise<void>;
 };
 
-/** Warns that a change to a managed object gets overwritten, and opens the object to change instead. */
+/** Warns that a change to a managed object gets overwritten, and opens the object or the Git folder to change instead. */
 export function EditGuard({ guard, onOpen, onCopyPatch }: Props) {
-  const { headline, text, link } = guard;
+  const { headline, text, link, git } = guard;
   const [copied, setCopied] = useState<string>();
   const copy = () =>
     onCopyPatch!().then(
@@ -28,12 +29,17 @@ export function EditGuard({ guard, onOpen, onCopyPatch }: Props) {
       <div>
         <strong>{headline}</strong>
         <p>{text}</p>
-        {((link && onOpen) || onCopyPatch) && (
+        {(((link || git) && onOpen) || onCopyPatch) && (
           <div className="acts">
             {link && onOpen && (
               <Button size="sm" variant="primary" onClick={() => onOpen(link.ref)}>
                 {link.label}
               </Button>
+            )}
+            {git && onOpen && (
+              <ExternalLink className="btn sm" href={git.url} title={git.url}>
+                Open the folder on {git.host}
+              </ExternalLink>
             )}
             {onCopyPatch && (
               <Button size="sm" onClick={copy}>
