@@ -13,7 +13,7 @@ const REPOSITORIES_FILE: &str = "helmrepositories.json";
 fn helm(app: &tauri::AppHandle, context: &str) -> Result<Helm, ConnectError> {
     let failed = |message| ConnectError::Failed { message };
     let settings = crate::load_config(app, crate::CLUSTERS_FILE).map_err(failed)?;
-    let added: Vec<String> = crate::read_json(app, crate::KUBECONFIGS_FILE).map_err(failed)?;
+    let added = crate::kubeconfigs(app).map_err(failed)?.added;
     Ok(Helm {
         binary: binary(&settings, context),
         kubeconfig: binnacle_kube::helm::kubeconfig_env(&added),

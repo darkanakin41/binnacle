@@ -5,8 +5,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use futures::TryStreamExt;
-use kube::config::{Kubeconfig, KubeconfigError};
+use futures::future::{BoxFuture, Shared};
+use futures::{FutureExt, Stream, TryStreamExt};
+use kube::config::Kubeconfig;
 use kube::core::discovery::verbs;
 use kube::core::{ApiResource, DynamicObject, Resource, WatchEvent};
 use kube::discovery::{Discovery, Scope};
@@ -16,12 +17,20 @@ use tokio::sync::{Notify, mpsc};
 
 use crate::identity::{Identity, review};
 use crate::store::event_last_seen;
-use crate::{ConnectError, ConnectionOverride, Impersonation, client_as};
+use crate::{ConnectError, ConnectionOverride, Impersonation, client_as, same_target};
 
 const ACCEPT_TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1,application/json";
 // The server ends the watch then and the manager resumes it, like the kube-rs watcher does.
 const WATCH_TIMEOUT_SECONDS: u32 = 290;
+/// A watch that receives nothing for this long lost its connection: a healthy one ends before.
+const SILENCE: Duration = Duration::from_secs(300);
+/// A login plugin may wait for the user to sign in in the browser; one that takes longer is stuck, and would hold up
+/// every request of its context.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
+const RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
+/// A watch that ends sooner is not resumed at once, so a server that closes every watch is not flooded.
+const SHORT_WATCH: Duration = Duration::from_secs(1);
 
 /// The Advanced settings of a cluster that drive its watches.
 #[derive(Debug, Clone)]
@@ -58,7 +67,7 @@ pub struct Kind {
 /// What a view receives from its watch. Tables carry `columnDefinitions` in pages, and in the first event at most.
 #[derive(Debug, Clone)]
 pub enum Update {
-    /// A page of the list. A view that joins a running watch first gets one page with every row so far.
+    /// A page of the list. A view that joins a running watch first gets the rows so far, in pages too.
     Page(Value),
     /// An added, modified or deleted row.
     Event(WatchEvent<Value>),
@@ -107,6 +116,9 @@ pub struct WatchManager {
 /// The kinds of a context, the identity epoch discovery asked in, and when it found them.
 type Discovered = (u64, Instant, Arc<Vec<Kind>>);
 
+/// A client, or the build of one that its callers wait for together.
+type SharedClient = Shared<BoxFuture<'static, Result<Client, ConnectError>>>;
+
 struct Inner {
     kubeconfig: Mutex<Kubeconfig>,
     overrides: Mutex<HashMap<String, ConnectionOverride>>,
@@ -114,8 +126,8 @@ struct Inner {
     /// lasts until the user changes it or the app stops.
     impersonations: Mutex<HashMap<String, (u64, Option<Impersonation>)>>,
     settings: WatchSettings,
-    /// Each with the identity epoch it acts in.
-    clients: Mutex<HashMap<String, (u64, Client)>>,
+    /// Each with the identity epoch it acts in. Taken before the locks of what a client is built from.
+    clients: Mutex<HashMap<String, (u64, SharedClient)>>,
     kinds: Mutex<HashMap<String, Discovered>>,
     watches: Mutex<HashMap<Key, Watch>>,
     /// Wakes the failed watches of a context before their delay is up.
@@ -175,43 +187,66 @@ impl WatchManager {
         }
     }
 
-    /// Adds the contexts of `more` that the kubeconfig does not name yet.
-    pub fn add_kubeconfig(&self, more: Kubeconfig) -> Result<(), KubeconfigError> {
-        let mut kubeconfig = self.inner.kubeconfig.lock().unwrap();
-        *kubeconfig = std::mem::take(&mut *kubeconfig).merge(more)?;
-        Ok(())
+    /// Replaces the kubeconfig. A context that now connects to another server or with another login gets a new client;
+    /// its open watches keep their connection.
+    pub fn set_kubeconfig(&self, kubeconfig: Kubeconfig) {
+        let mut clients = self.inner.clients.lock().unwrap();
+        let mut current = self.inner.kubeconfig.lock().unwrap();
+        clients.retain(|context, _| same_target(&current, &kubeconfig, context));
+        *current = kubeconfig;
     }
 
-    /// The client of `context`, built on first use. A failed connection is not kept, so the next call tries again.
+    /// The client of `context`, built on first use and once for the calls that wait for it. A failed connection is not
+    /// kept, so the next call tries again.
     pub async fn client(&self, context: &str) -> Result<Client, ConnectError> {
         Ok(self.epoch_client(context).await?.1)
     }
 
     /// The client of `context` with the identity epoch it acts in, to tell an answer of the identity the user left.
     pub async fn epoch_client(&self, context: &str) -> Result<(u64, Client), ConnectError> {
-        // Skips a client of the identity the user left that `impersonate` did not drop yet, so the epoch only grows.
-        if let Some(client) = self.inner.clients.lock().unwrap().get(context)
-            && client.0 == self.identity_epoch(context)
-        {
-            return Ok(client.clone());
+        let (epoch, client) = {
+            let mut clients = self.inner.clients.lock().unwrap();
+            let (epoch, impersonation) = self
+                .inner
+                .impersonations
+                .lock()
+                .unwrap()
+                .get(context)
+                .cloned()
+                .unwrap_or_default();
+            match clients.get(context) {
+                // Skips a client of the identity the user left that `impersonate` did not drop yet, so the epoch only
+                // grows.
+                Some((kept, client)) if *kept == epoch => (epoch, client.clone()),
+                _ => {
+                    let kubeconfig = self.inner.kubeconfig.lock().unwrap().clone();
+                    let overrides = self.overrides(context);
+                    let name = context.to_owned();
+                    let client = shared_client(async move {
+                        client_as(&kubeconfig, &name, &overrides, impersonation.as_ref()).await
+                    });
+                    clients.insert(context.into(), (epoch, client.clone()));
+                    (epoch, client)
+                }
+            }
+        };
+        let built = client.clone().await;
+        if built.is_err() {
+            let mut clients = self.inner.clients.lock().unwrap();
+            // Another call may have started a new build since.
+            if clients
+                .get(context)
+                .is_some_and(|(_, kept)| kept.ptr_eq(&client))
+            {
+                clients.remove(context);
+            }
         }
-        let overrides = self.overrides(context);
-        let (epoch, impersonation) = self
-            .inner
-            .impersonations
-            .lock()
-            .unwrap()
-            .get(context)
-            .cloned()
-            .unwrap_or_default();
-        let kubeconfig = self.inner.kubeconfig.lock().unwrap().clone();
-        let client = client_as(&kubeconfig, context, &overrides, impersonation.as_ref()).await?;
-        let mut clients = self.inner.clients.lock().unwrap();
-        // A client built while the identity changed acts as the old one, so only the current identity's is kept.
-        if self.identity_epoch(context) == epoch {
-            clients.insert(context.into(), (epoch, client.clone()));
-        }
-        Ok((epoch, client))
+        Ok((epoch, built?))
+    }
+
+    /// Has the next request of `context` build a client again, which runs its login plugin again.
+    pub fn forget_client(&self, context: &str) {
+        self.inner.clients.lock().unwrap().remove(context);
     }
 
     /// The client of `context` as `epoch_client` gives it, for a retry of an answer of the identity the user left: its
@@ -352,14 +387,17 @@ impl WatchManager {
     }
 
     /// Replaces the overrides of `context`: the views opened after it connect with them, the open watches keep their
-    /// connection.
+    /// connection. The same overrides keep the client.
     pub fn set_override(&self, context: &str, overrides: ConnectionOverride) {
+        if self.overrides(context) == overrides {
+            return;
+        }
         self.inner
             .overrides
             .lock()
             .unwrap()
             .insert(context.into(), overrides);
-        self.inner.clients.lock().unwrap().remove(context);
+        self.forget_client(context);
     }
 
     /// The kinds `context` serves with list and watch, at their preferred version. Kinds the cluster does not serve
@@ -492,27 +530,16 @@ impl WatchManager {
             }
         });
         watch.views += 1;
-        let mut rows = watch.rows.lock().unwrap();
-        if let Some(columns) = &rows.columns {
-            let snapshot = json!({
-                "kind": "Table",
-                "apiVersion": "meta.k8s.io/v1",
-                "metadata": {},
-                "columnDefinitions": columns,
-                "rows": rows.rows.values().collect::<Vec<_>>(),
-            });
-            let _ = sender.send(Update::Page(snapshot));
-        }
-        if let Some(outage) = &rows.outage {
-            let _ = sender.send(Update::Failed(outage.clone()));
-        }
-        rows.subscribers.push(sender);
-        drop(rows);
+        let rows = watch.rows.clone();
+        drop(watches);
+        rows.lock()
+            .unwrap()
+            .join(sender, self.inner.settings.page_size as usize);
         Some(Subscription {
             updates,
             manager: self.inner.clone(),
             key,
-            rows: watch.rows.clone(),
+            rows,
         })
     }
 
@@ -552,6 +579,26 @@ impl WatchManager {
         }
         counts
     }
+}
+
+/// Runs `build` once for every caller that waits for it, and whichever of them leaves.
+fn shared_client(
+    build: impl Future<Output = Result<Client, ConnectError>> + Send + 'static,
+) -> SharedClient {
+    async move {
+        tokio::time::timeout(LOGIN_TIMEOUT, build)
+            .await
+            .unwrap_or_else(|_| {
+                Err(ConnectError::Failed {
+                    message: format!(
+                        "the login did not finish within {} minutes",
+                        LOGIN_TIMEOUT.as_secs() / 60
+                    ),
+                })
+            })
+    }
+    .boxed()
+    .shared()
 }
 
 impl Drop for Subscription {
@@ -607,6 +654,31 @@ impl Rows {
     fn send(&mut self, update: Update) {
         self.subscribers
             .retain(|subscriber| subscriber.send(update.clone()).is_ok());
+    }
+
+    /// Sends `subscriber` the rows so far, `page_size` at a time, then every later update.
+    fn join(&mut self, subscriber: mpsc::UnboundedSender<Update>, page_size: usize) {
+        if let Some(columns) = &self.columns {
+            let mut rows = self.rows.values();
+            loop {
+                let page: Vec<_> = rows.by_ref().take(page_size.max(1)).collect();
+                let remaining = rows.len();
+                let _ = subscriber.send(Update::Page(json!({
+                    "kind": "Table",
+                    "apiVersion": "meta.k8s.io/v1",
+                    "metadata": { "remainingItemCount": remaining },
+                    "columnDefinitions": columns,
+                    "rows": page,
+                })));
+                if remaining == 0 {
+                    break;
+                }
+            }
+        }
+        if let Some(outage) = &self.outage {
+            let _ = subscriber.send(Update::Failed(outage.clone()));
+        }
+        self.subscribers.push(subscriber);
     }
 
     fn fail(&mut self, outage: Outage) {
@@ -716,6 +788,18 @@ fn now_ms() -> u64 {
         .unwrap_or(u64::MAX)
 }
 
+/// The answer of the cluster, or an error once it has sent nothing for `SILENCE`: a connection that a sleep or a
+/// network change cut without a word stays open on this side.
+async fn heard<T>(answer: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    match tokio::time::timeout(SILENCE, answer).await {
+        Ok(answer) => answer,
+        Err(_) => Err(Error::ReadEvents(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("the cluster sent nothing for {} s", SILENCE.as_secs()),
+        ))),
+    }
+}
+
 /// Lists once, then watches from the last resourceVersion until aborted. It lists again only when that version
 /// expired. After a failure it waits a growing delay, or until `retry` wakes it.
 async fn run(
@@ -726,18 +810,32 @@ async fn run(
     retry: Arc<Notify>,
 ) {
     let mut version: Option<String> = None;
-    let mut retry_delay = Duration::from_secs(1);
+    let mut retry_delay = RETRY_DELAY;
     let mut failures: Option<(u32, u64)> = None;
     loop {
         let result = match version.as_mut() {
             None => list(&client, &path, query, &rows).await.map(|listed| {
                 version = Some(listed);
             }),
-            Some(current) => watch(&client, &path, query.include, current, &rows).await,
+            Some(current) => match open_watch(&client, &path, query.include, current).await {
+                Ok(events) => {
+                    rows.lock().unwrap().reached();
+                    let opened = tokio::time::Instant::now();
+                    let ended = follow(events, current, &rows).await;
+                    if opened.elapsed() >= SHORT_WATCH {
+                        retry_delay = RETRY_DELAY;
+                        failures = None;
+                    } else if ended.is_ok() {
+                        tokio::time::sleep(SHORT_WATCH).await;
+                    }
+                    ended
+                }
+                Err(error) => Err(error),
+            },
         };
         match result {
             Ok(()) => {
-                retry_delay = Duration::from_secs(1);
+                retry_delay = RETRY_DELAY;
                 failures = None;
             }
             Err(error) if expired(&error) => version = None,
@@ -773,7 +871,7 @@ async fn list(
     let mut first = true;
     loop {
         let uri = format!("{path}?limit={page_size}&includeObject={include}&continue={next}");
-        let mut page: Value = client.request(table_request(&uri)).await?;
+        let mut page: Value = heard(client.request(table_request(&uri))).await?;
         let mut rows = rows.lock().unwrap();
         if first {
             rows.reached();
@@ -804,22 +902,27 @@ async fn list(
     }
 }
 
-/// Watches from `version` and keeps it at the last event or bookmark. It returns when the stream ends: the server
-/// timeout or a dropped connection, which the caller resumes from `version`.
-async fn watch(
+async fn open_watch(
     client: &Client,
     path: &str,
     include: &str,
-    version: &mut String,
-    rows: &Mutex<Rows>,
-) -> Result<(), Error> {
+    version: &str,
+) -> Result<impl Stream<Item = Result<WatchEvent<Value>, Error>> + use<>, Error> {
     let uri = format!(
         "{path}?watch=true&allowWatchBookmarks=true&includeObject={include}&timeoutSeconds={WATCH_TIMEOUT_SECONDS}&resourceVersion={version}"
     );
-    let events = client.request_events::<Value>(table_request(&uri)).await?;
-    rows.lock().unwrap().reached();
+    heard(client.request_events::<Value>(table_request(&uri))).await
+}
+
+/// Applies the events of a watch and keeps `version` at the last event or bookmark. It returns when the stream ends:
+/// the server timeout or a closed connection, which the caller resumes from `version`.
+async fn follow(
+    events: impl Stream<Item = Result<WatchEvent<Value>, Error>>,
+    version: &mut String,
+    rows: &Mutex<Rows>,
+) -> Result<(), Error> {
     let mut events = std::pin::pin!(events);
-    while let Ok(Some(event)) = events.try_next().await {
+    while let Some(event) = heard(events.try_next()).await? {
         // One lock per event, so a view that joins meanwhile sees the rows either before or after it.
         let mut rows = rows.lock().unwrap();
         let event = match event {
@@ -909,6 +1012,143 @@ users: [{ name: admin, user: { token: secret } }]
         )
         .unwrap();
         WatchManager::new(kubeconfig, HashMap::new(), WatchSettings::default())
+    }
+
+    /// A manager whose `lab` user logs in with a plugin that runs `script`, and the file that gets a line per run.
+    #[cfg(unix)]
+    fn with_login_plugin(name: &str, script: &str) -> (WatchManager, std::path::PathBuf) {
+        let runs =
+            std::env::temp_dir().join(format!("binnacle-login-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_file(&runs);
+        let kubeconfig = serde_json::from_value(json!({
+            "clusters": [{ "name": "lab", "cluster": { "server": "https://127.0.0.1:1" } }],
+            "contexts": [{ "name": "lab", "context": { "cluster": "lab", "user": "sso" } }],
+            "users": [{ "name": "sso", "user": { "exec": {
+                "apiVersion": "client.authentication.k8s.io/v1",
+                "command": "sh",
+                "args": ["-c", format!("echo run >> \"$RUNS\"; sleep 0.3; {script}")],
+                "env": [{ "name": "RUNS", "value": runs }],
+            } } }],
+        }))
+        .unwrap();
+        let manager = WatchManager::new(kubeconfig, HashMap::new(), WatchSettings::default());
+        (manager, runs)
+    }
+
+    #[cfg(unix)]
+    fn count_runs(runs: &std::path::Path) -> usize {
+        std::fs::read_to_string(runs).unwrap().lines().count()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn logs_in_once_for_the_requests_that_wait_for_the_same_client() {
+        let (manager, runs) = with_login_plugin(
+            "once",
+            r#"echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"t"}}'"#,
+        );
+        // The first caller leaves while the others wait for the login it started.
+        let left = tokio::time::timeout(Duration::from_millis(50), manager.client("lab")).await;
+        assert!(left.is_err());
+
+        let clients = futures::future::join_all((0..6).map(|_| manager.client("lab"))).await;
+        manager.client("lab").await.unwrap();
+        assert!(clients.iter().all(Result::is_ok));
+        let shared = count_runs(&runs);
+
+        // kube runs the plugin several times for one client.
+        manager.forget_client("lab");
+        manager.client("lab").await.unwrap();
+        assert_eq!(count_runs(&runs), 2 * shared);
+        std::fs::remove_file(&runs).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn tells_every_waiting_request_why_the_login_failed_then_logs_in_again() {
+        let (manager, runs) = with_login_plugin("fails", "echo expired >&2; exit 1");
+
+        let clients = futures::future::join_all((0..3).map(|_| manager.client("lab"))).await;
+        let expired = ConnectError::Login {
+            message: "expired".into(),
+        };
+        assert!(
+            clients
+                .iter()
+                .all(|client| client.as_ref().err() == Some(&expired))
+        );
+        assert_eq!(count_runs(&runs), 1);
+
+        assert!(manager.client("lab").await.is_err());
+        assert_eq!(count_runs(&runs), 2);
+        std::fs::remove_file(&runs).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn logs_in_again_for_the_identity_chosen_during_a_login() {
+        let (manager, runs) = with_login_plugin(
+            "identity",
+            r#"echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"t"}}'"#,
+        );
+        let (old, current) = tokio::join!(manager.epoch_client("lab"), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            // As `impersonate` changes it, without the review that needs a cluster.
+            manager
+                .inner
+                .impersonations
+                .lock()
+                .unwrap()
+                .insert("lab".into(), (1, None));
+            manager.epoch_client("lab").await
+        });
+
+        assert_eq!((old.unwrap().0, current.unwrap().0), (0, 1));
+        let both = count_runs(&runs);
+        assert_eq!(manager.epoch_client("lab").await.unwrap().0, 1);
+        assert_eq!(count_runs(&runs), both);
+
+        manager.forget_client("lab");
+        manager.client("lab").await.unwrap();
+        assert_eq!(2 * count_runs(&runs), 3 * both);
+        std::fs::remove_file(&runs).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_up_on_a_login_that_never_ends() {
+        let client = shared_client(std::future::pending());
+        let (one, other) = tokio::join!(client.clone(), client);
+        assert!(one.is_err() && other.is_err());
+    }
+
+    #[tokio::test]
+    async fn drops_the_client_of_a_context_whose_target_changed_in_the_kubeconfig() {
+        let kubeconfig = |lab: &str| {
+            Kubeconfig::from_yaml(&format!(
+                r#"
+clusters:
+  - {{ name: lab, cluster: {{ server: "{lab}" }} }}
+  - {{ name: prod, cluster: {{ server: "https://127.0.0.1:2" }} }}
+contexts:
+  - {{ name: lab, context: {{ cluster: lab, user: admin }} }}
+  - {{ name: prod, context: {{ cluster: prod, user: admin }} }}
+users: [{{ name: admin, user: {{ token: secret }} }}]
+"#
+            ))
+            .unwrap()
+        };
+        let manager = WatchManager::new(
+            kubeconfig("https://127.0.0.1:1"),
+            HashMap::new(),
+            WatchSettings::default(),
+        );
+        manager.client("lab").await.unwrap();
+        manager.client("prod").await.unwrap();
+
+        manager.set_kubeconfig(kubeconfig("https://127.0.0.1:3"));
+
+        let clients = manager.inner.clients.lock().unwrap();
+        assert_eq!(clients.keys().collect::<Vec<_>>(), ["prod"]);
     }
 
     #[tokio::test]
@@ -1107,6 +1347,31 @@ users: [{ name: admin, user: { token: secret } }]
     }
 
     #[test]
+    fn gives_a_joining_view_the_rows_so_far_in_pages() {
+        let joined = |uids: &[&str]| {
+            let mut rows = Rows {
+                columns: Some(json!([])),
+                ..Rows::default()
+            };
+            rows.upsert(&mut json!({ "rows": uids.iter().map(|uid| json!({ "object": { "metadata": { "uid": uid } } })).collect::<Vec<_>>() }));
+            let (sender, mut updates) = mpsc::unbounded_channel();
+            rows.join(sender, 2);
+            rows.send(Update::Relisted);
+            let mut pages = Vec::new();
+            while let Ok(Update::Page(page)) = updates.try_recv() {
+                pages.push((
+                    page["rows"].as_array().unwrap().len(),
+                    page["metadata"]["remainingItemCount"].as_u64().unwrap(),
+                ));
+            }
+            pages
+        };
+        assert_eq!(joined(&["a", "b", "c", "d", "e"]), [(2, 3), (2, 1), (1, 0)]);
+        assert_eq!(joined(&["a", "b"]), [(2, 0)]);
+        assert_eq!(joined(&[]), [(0, 0)]);
+    }
+
+    #[test]
     fn keeps_the_events_that_happened_last_and_deletes_the_others_from_the_views() {
         let (sender, mut updates) = mpsc::unbounded_channel();
         let mut rows = Rows {
@@ -1145,5 +1410,129 @@ users: [{ name: admin, user: { token: secret } }]
             })
             .collect();
         assert_eq!(deleted, ["a", "c"]);
+    }
+
+    /// What the fake cluster of `watched` does with a watch request.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Answer {
+        /// Never answers the request.
+        Nothing,
+        /// Opens the watch, then sends nothing and keeps it open.
+        Silence,
+        /// Opens the watch and closes it at once.
+        End,
+        /// Opens the watch and sends a line that is no event.
+        Garbage,
+    }
+
+    /// Runs a watch for `lasting` on the paused clock, and returns its outages and Live updates, and the seconds since
+    /// the start of each watch request.
+    async fn watched(answer: Answer, lasting: Duration) -> (Vec<Update>, Vec<u64>) {
+        use http_body_util::BodyExt;
+        use kube::client::Body;
+
+        let start = tokio::time::Instant::now();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let record = asked.clone();
+        let service = tower::service_fn(move |request: http::Request<Body>| {
+            let watching = request.uri().query().unwrap().contains("watch=true");
+            if watching {
+                record.lock().unwrap().push(start.elapsed().as_secs());
+            }
+            async move {
+                if watching && answer == Answer::Nothing {
+                    std::future::pending::<()>().await;
+                }
+                let body = match (watching, answer) {
+                    (false, _) => json!({
+                        "metadata": { "resourceVersion": "1" }, "columnDefinitions": [], "rows": []
+                    })
+                    .to_string(),
+                    (true, Answer::Garbage) => "no event\n".into(),
+                    (true, _) => String::new(),
+                };
+                let body = Body::from(body.into_bytes()).with_trailers(async move {
+                    if watching && answer == Answer::Silence {
+                        std::future::pending::<()>().await;
+                    }
+                    None
+                });
+                Ok::<_, Error>(http::Response::new(body))
+            }
+        });
+        let (sender, mut updates) = mpsc::unbounded_channel();
+        let rows = Arc::new(Mutex::new(Rows {
+            subscribers: vec![sender],
+            ..Rows::default()
+        }));
+        let query = Query {
+            page_size: 500,
+            include: "Metadata",
+        };
+        let running = run(
+            Client::new(service, "default"),
+            "/api/v1/pods".into(),
+            query,
+            rows,
+            Default::default(),
+        );
+        let _ = tokio::time::timeout(lasting, running).await;
+        let notices = std::iter::from_fn(|| updates.try_recv().ok())
+            .filter(|update| matches!(update, Update::Failed(_) | Update::Live))
+            .collect();
+        let asked = asked.lock().unwrap().clone();
+        (notices, asked)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reports_a_watch_that_receives_nothing_for_300_s_then_resumes_it() {
+        for answer in [Answer::Silence, Answer::Nothing] {
+            let (notices, asked) = watched(answer, Duration::from_secs(302)).await;
+
+            assert_eq!(asked, [0, 301]);
+            let Some(Update::Failed(outage)) = notices.first() else {
+                panic!("expected an outage, got {notices:?}");
+            };
+            assert_eq!(outage.attempt, 1);
+            let ConnectError::Failed { message } = &outage.error else {
+                panic!("{outage:?}");
+            };
+            assert!(message.contains("nothing for 300 s"), "{message}");
+            let live = matches!(notices.get(1), Some(Update::Live));
+            assert_eq!(live, answer == Answer::Silence, "{notices:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn counts_no_failure_from_before_a_watch_that_lasted() {
+        let (notices, _) = watched(Answer::Silence, Duration::from_secs(700)).await;
+
+        let attempts: Vec<_> = notices
+            .iter()
+            .filter_map(|update| match update {
+                Update::Failed(outage) => Some(outage.attempt),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(attempts, [1, 1]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waits_before_it_resumes_a_watch_that_ended_at_once() {
+        let (notices, asked) = watched(Answer::End, Duration::from_millis(3500)).await;
+
+        assert_eq!(asked, [0, 1, 2, 3]);
+        assert!(notices.is_empty(), "{notices:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waits_longer_each_time_a_watch_breaks_at_once() {
+        let (notices, asked) = watched(Answer::Garbage, Duration::from_millis(7500)).await;
+
+        assert_eq!(asked, [0, 1, 3, 7]);
+        assert!(
+            matches!(notices.first(), Some(Update::Failed(_))),
+            "{notices:?}"
+        );
     }
 }

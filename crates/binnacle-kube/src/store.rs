@@ -456,6 +456,28 @@ impl Table {
     }
 }
 
+/// An `Update` parsed for a store, which takes most of the time of a large page: parse it before locking the store.
+pub enum Change {
+    Page(Table),
+    Event(WatchEvent<Table>),
+    Relisted,
+    /// A failed list or watch, or its end: the rows stay as they are.
+    None,
+}
+
+impl Change {
+    pub fn parse(update: Update) -> Result<Self, ConnectError> {
+        Ok(match update {
+            Update::Page(page) => Self::Page(serde_json::from_value(page)?),
+            Update::Event(event) => {
+                Self::Event(serde_json::from_value(serde_json::to_value(event)?)?)
+            }
+            Update::Relisted => Self::Relisted,
+            Update::Failed(_) | Update::Live => Self::None,
+        })
+    }
+}
+
 impl TableStore {
     /// A store of `kind` rows, whose provenance runs the custom `rules` before the built-in ones.
     pub fn new(kind: &str, rules: Vec<Rule>) -> Self {
@@ -500,18 +522,19 @@ impl TableStore {
         }
     }
 
-    /// Applies what a watch sends. A failed list or watch leaves the rows as they are and returns its error.
+    /// Applies what a watch sends.
     pub fn apply_update(&mut self, update: Update) -> Result<(), ConnectError> {
-        match update {
-            Update::Page(page) => self.apply_page(serde_json::from_value(page)?),
-            Update::Event(event) => {
-                self.apply_event(serde_json::from_value(serde_json::to_value(event)?)?)
-            }
-            Update::Relisted => self.clear(),
-            // The view tells the webview itself; the rows stay as they are.
-            Update::Failed(_) | Update::Live => {}
-        }
+        self.apply_change(Change::parse(update)?);
         Ok(())
+    }
+
+    pub fn apply_change(&mut self, change: Change) {
+        match change {
+            Change::Page(page) => self.apply_page(page),
+            Change::Event(event) => self.apply_event(event),
+            Change::Relisted => self.clear(),
+            Change::None => {}
+        }
     }
 
     /// Drops every row and keeps the columns and the query, for a watch that lists again.
