@@ -128,8 +128,10 @@ export const HiddenTab: Story = {
 
 /** A list that cannot open says why; Retry opens it again. */
 export const RetryAFailure: Story = {
-  play: async ({ canvas, canvasElement }) => {
+  beforeEach: () => {
     refusal = { kind: "failed", message: "the API server did not answer in 10 s" };
+  },
+  play: async ({ canvas, canvasElement }) => {
     const tab = [...canvasElement.querySelectorAll<HTMLElement>(".dv-tab")].find((tab) => tab.textContent === "Pod list")!;
     await userEvent.click(tab);
     await expect(await canvas.findByText("Cannot list Pods")).toBeVisible();
