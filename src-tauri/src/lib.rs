@@ -5,8 +5,8 @@ use binnacle_kube::identity::Identity;
 use binnacle_kube::provenance::Rule;
 use binnacle_kube::snapshot::{Probe, Snapshot};
 use binnacle_kube::{
-    ClusterEntry, ConnectError, ConnectionOverride, Impersonation, Kubeconfig, WatchCounts,
-    WatchManager, cluster_entries, kubeconfig_sources, merged,
+    ClusterEntry, ConnectError, ConnectionOverride, Impersonation, Kubeconfig, Kubeconfigs,
+    RefusedFile, WatchCounts, WatchManager,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -74,28 +74,40 @@ fn write_json(app: &tauri::AppHandle, name: &str, value: &impl Serialize) -> Res
 }
 
 /// The kubeconfig kubectl reads, then the files the user added on Home. The app never writes any of them.
-fn kubeconfig(app: &tauri::AppHandle) -> Result<Kubeconfig, String> {
+fn kubeconfigs(app: &tauri::AppHandle) -> Result<Kubeconfigs, String> {
     let added: Vec<String> = read_json(app, KUBECONFIGS_FILE)?;
-    let sources = kubeconfig_sources(&added).map_err(|e| e.to_string())?;
-    merged(sources).map_err(|e| e.to_string())
+    Kubeconfigs::read(&added).map_err(|e| e.to_string())
+}
+
+fn kubeconfig(app: &tauri::AppHandle) -> Result<Kubeconfig, String> {
+    kubeconfigs(app).map(|all| all.merged)
 }
 
 /// The contexts of the kubeconfig kubectl reads (honouring KUBECONFIG) and of the added files, each with its snapshot.
+/// The clients connect with the kubeconfig listed here from then on.
 #[tauri::command]
 fn list_clusters(
     app: tauri::AppHandle,
+    watches: State<WatchManager>,
     snapshots: State<Snapshots>,
 ) -> Result<Vec<HomeCluster>, String> {
-    let added: Vec<String> = read_json(&app, KUBECONFIGS_FILE)?;
-    let sources = kubeconfig_sources(&added).map_err(|e| e.to_string())?;
+    let all = kubeconfigs(&app)?;
+    let entries = all.entries();
+    watches.set_kubeconfig(all.merged);
     let snapshots = snapshots.0.lock().unwrap();
-    Ok(cluster_entries(&sources)
+    Ok(entries
         .into_iter()
         .map(|entry| HomeCluster {
             snapshot: snapshots.get(&entry.context).cloned(),
             entry,
         })
         .collect())
+}
+
+/// The added files whose contexts Home does not list, and why.
+#[tauri::command]
+fn refused_kubeconfigs(app: tauri::AppHandle) -> Result<Vec<RefusedFile>, String> {
+    kubeconfigs(&app).map(|all| all.refused)
 }
 
 /// Connects to a context and saves its snapshot. After a failed exec plugin login, calling it again runs the plugin
@@ -222,11 +234,15 @@ async fn add_kubeconfig(
     let config = Kubeconfig::read_from(&path).map_err(|e| e.to_string())?;
     let path = path.to_string_lossy().into_owned();
     let mut added: Vec<String> = read_json(&app, KUBECONFIGS_FILE)?;
+    let mut all = kubeconfigs(&app)?;
     if !added.contains(&path) {
+        all.add(&path, config)?;
         added.push(path);
         write_json(&app, KUBECONFIGS_FILE, &added)?;
-        watches.add_kubeconfig(config).map_err(|e| e.to_string())?;
+    } else if let Some(refused) = all.refused.iter().find(|refused| refused.path == path) {
+        return Err(refused.reason.clone());
     }
+    watches.set_kubeconfig(all.merged);
     Ok(true)
 }
 
@@ -246,8 +262,10 @@ fn pasted_kubeconfig(text: &str) -> Result<(Kubeconfig, Vec<String>), String> {
 
 /// The contexts a pasted kubeconfig would add, so the user confirms before anything is written.
 #[tauri::command]
-fn check_kubeconfig(text: String) -> Result<Vec<String>, String> {
-    pasted_kubeconfig(&text).map(|(_, contexts)| contexts)
+fn check_kubeconfig(app: tauri::AppHandle, text: String) -> Result<Vec<String>, String> {
+    let (config, contexts) = pasted_kubeconfig(&text)?;
+    kubeconfigs(&app)?.add("", config)?;
+    Ok(contexts)
 }
 
 /// Writes a pasted kubeconfig to a new file in the app config directory, readable by the user only, then adds it as a
@@ -259,6 +277,7 @@ fn add_pasted_kubeconfig(
     text: String,
 ) -> Result<String, String> {
     let (config, _) = pasted_kubeconfig(&text)?;
+    let mut all = kubeconfigs(&app)?;
     let dir = app
         .path()
         .app_config_dir()
@@ -270,6 +289,7 @@ fn add_pasted_kubeconfig(
         .map_err(|e| e.to_string())?
         .as_millis();
     let path = dir.join(format!("pasted-{millis}.yaml"));
+    all.add(&path.to_string_lossy(), config)?;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -283,7 +303,7 @@ fn add_pasted_kubeconfig(
     let mut added: Vec<String> = read_json(&app, KUBECONFIGS_FILE)?;
     added.push(path.clone());
     write_json(&app, KUBECONFIGS_FILE, &added)?;
-    watches.add_kubeconfig(config).map_err(|e| e.to_string())?;
+    watches.set_kubeconfig(all.merged);
     Ok(path)
 }
 
@@ -1019,6 +1039,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_clusters,
+            refused_kubeconfigs,
             connect_cluster,
             probe_cluster,
             retry_cluster,

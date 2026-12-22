@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::{Stream, TryStreamExt};
-use kube::config::{Kubeconfig, KubeconfigError};
+use kube::config::Kubeconfig;
 use kube::core::discovery::verbs;
 use kube::core::{ApiResource, DynamicObject, Resource, WatchEvent};
 use kube::discovery::{Discovery, Scope};
@@ -16,7 +16,7 @@ use tokio::sync::{Notify, mpsc};
 
 use crate::identity::{Identity, review};
 use crate::store::event_last_seen;
-use crate::{ConnectError, ConnectionOverride, Impersonation, client_as};
+use crate::{ConnectError, ConnectionOverride, Impersonation, client_as, same_target};
 
 const ACCEPT_TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1,application/json";
 // The server ends the watch then and the manager resumes it, like the kube-rs watcher does.
@@ -178,11 +178,13 @@ impl WatchManager {
         }
     }
 
-    /// Adds the contexts of `more` that the kubeconfig does not name yet.
-    pub fn add_kubeconfig(&self, more: Kubeconfig) -> Result<(), KubeconfigError> {
-        let mut kubeconfig = self.inner.kubeconfig.lock().unwrap();
-        *kubeconfig = std::mem::take(&mut *kubeconfig).merge(more)?;
-        Ok(())
+    /// Replaces the kubeconfig. A context that now connects to another server or with another login gets a new client;
+    /// its open watches keep their connection.
+    pub fn set_kubeconfig(&self, kubeconfig: Kubeconfig) {
+        let mut clients = self.inner.clients.lock().unwrap();
+        let mut current = self.inner.kubeconfig.lock().unwrap();
+        clients.retain(|context, _| same_target(&current, &kubeconfig, context));
+        *current = kubeconfig;
     }
 
     /// The client of `context`, built on first use. A failed connection is not kept, so the next call tries again.
@@ -940,6 +942,36 @@ users: [{ name: admin, user: { token: secret } }]
         )
         .unwrap();
         WatchManager::new(kubeconfig, HashMap::new(), WatchSettings::default())
+    }
+
+    #[tokio::test]
+    async fn drops_the_client_of_a_context_whose_target_changed_in_the_kubeconfig() {
+        let kubeconfig = |lab: &str| {
+            Kubeconfig::from_yaml(&format!(
+                r#"
+clusters:
+  - {{ name: lab, cluster: {{ server: "{lab}" }} }}
+  - {{ name: prod, cluster: {{ server: "https://127.0.0.1:2" }} }}
+contexts:
+  - {{ name: lab, context: {{ cluster: lab, user: admin }} }}
+  - {{ name: prod, context: {{ cluster: prod, user: admin }} }}
+users: [{{ name: admin, user: {{ token: secret }} }}]
+"#
+            ))
+            .unwrap()
+        };
+        let manager = WatchManager::new(
+            kubeconfig("https://127.0.0.1:1"),
+            HashMap::new(),
+            WatchSettings::default(),
+        );
+        manager.client("lab").await.unwrap();
+        manager.client("prod").await.unwrap();
+
+        manager.set_kubeconfig(kubeconfig("https://127.0.0.1:3"));
+
+        let clients = manager.inner.clients.lock().unwrap();
+        assert_eq!(clients.keys().collect::<Vec<_>>(), ["prod"]);
     }
 
     #[tokio::test]

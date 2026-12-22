@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import { Home } from "./components/organisms/Home/Home";
+import { RefusedKubeconfigs, type RefusedFile } from "./components/molecules/RefusedKubeconfigs/RefusedKubeconfigs";
 import type { HomeCluster, Probe, Reach, Snapshot } from "./components/molecules/ClusterCard/ClusterCard";
 import type { Connection, ConnectError } from "./App";
 import type { AllClusterSettings } from "./clusters";
@@ -26,6 +27,7 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
   const [opening, setOpening] = useState<string>();
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string>();
+  const [refused, setRefused] = useState<RefusedFile[]>([]);
 
   const setOne = (context: string, one: Reach) => setReach((all) => ({ ...all, [context]: one }));
 
@@ -38,12 +40,14 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
   }, []);
 
   const load = useCallback(
-    () =>
-      invoke<HomeCluster[]>("list_clusters").then((all) => {
+    () => {
+      invoke<RefusedFile[]>("refused_kubeconfigs").then(setRefused, (reason) => setError(String(reason)));
+      return invoke<HomeCluster[]>("list_clusters").then((all) => {
         setClusters(all);
         // Only clusters opened before: a probe of a new one would run its exec plugin before the user asked.
         all.filter(({ snapshot }) => snapshot).forEach(({ context }) => probe(context));
-      }, (reason) => setError(String(reason))),
+      }, (reason) => setError(String(reason)));
+    },
     [probe],
   );
 
@@ -87,6 +91,7 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
   const home = (
     <>
       {error && <p role="alert">{error}</p>}
+      <RefusedKubeconfigs files={refused} />
       {clusters && (
         <Home
           clusters={clusters}
