@@ -8,6 +8,7 @@ import type { Edit } from "../YamlView/YamlView";
 import { Button } from "../../atoms/Button/Button";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { ErrorBoundary } from "../../molecules/ErrorBoundary/ErrorBoundary";
+import { Failure } from "../../molecules/Failure/Failure";
 import { ManagedBy } from "../../molecules/ManagedBy/ManagedBy";
 import { Tabs } from "../../molecules/Tabs/Tabs";
 import { DetailHeader } from "../DetailHeader/DetailHeader";
@@ -63,6 +64,7 @@ type Props = {
   /** Undefined while it loads. */
   detail?: Detail;
   error?: string;
+  onRetry?: () => void;
   /** Opens the detail of an object this one links to. */
   onOpen: (ref: Ref) => void;
   /**
@@ -97,7 +99,7 @@ type Props = {
  * The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its
  * events. An edit of the YAML shows alone.
  */
-export function ResourceDetail({ start = "overview", view: identity, kind, name, detail, error, onOpen, actions, result, deleted, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
+export function ResourceDetail({ start = "overview", view: identity, kind, name, detail, error, onRetry, onOpen, actions, result, deleted, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
   const [view, setView] = useState(start);
   const [logStart, setLogStart] = useState<LogStart>();
   // The version in edit. A new version of the object leaves it alone: the API server refuses to apply it over that one.
@@ -152,7 +154,7 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
   if (editing && edit)
     return (
       <section ref={root} className="detail" aria-label={`${kind} ${name}`} data-view={identity}>
-        <Suspense>
+        <Suspense fallback={<OpeningEditor />}>
           <YamlView
             object={editing}
             label={`YAML of ${kind} ${name}`}
@@ -199,8 +201,13 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
         }
       />
       {error && (
-        <p className="detail-error" role="alert">
-          {error}
+        <div className="detail-failure">
+          <Failure title={`Cannot read ${kind} ${name}`} error={error} note={detail && "Showing it as it was before."} onRetry={() => onRetry?.()} />
+        </div>
+      )}
+      {!detail && !error && (
+        <p className="detail-loading faint" role="status">
+          Reading {kind} {name}...
         </p>
       )}
       {detail && (
@@ -231,6 +238,12 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
     </section>
   );
 }
+
+const OpeningEditor = () => (
+  <p className="detail-loading faint" role="status">
+    Opening the editor...
+  </p>
+);
 
 /** Says that who manages the object is a guess, so its edits are not guarded, and offers a rule that names it. */
 function Guess({ owner, onRule }: { owner: Owner; onRule?: () => void }) {
@@ -312,7 +325,7 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metric
       value: "yaml",
       label: "YAML",
       panel: (
-        <Suspense>
+        <Suspense fallback={<OpeningEditor />}>
           <YamlView object={detail.object} label={`YAML of ${label}`} edit={edit} editing={false} onEditing={onEditing} />
         </Suspense>
       ),

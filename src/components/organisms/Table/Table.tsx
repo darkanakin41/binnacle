@@ -181,7 +181,7 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
           : error
             ? message(error, "alert")
             : rows.length === 0
-              ? message(empty)
+              ? empty !== null && message(empty)
               : [
                   spacer("before", offset),
                   ...rows.map((row, i) => {

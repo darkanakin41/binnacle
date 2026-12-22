@@ -100,6 +100,10 @@
   font-size: var(--t12);
 }
 
+.rlist-failure {
+  margin: var(--s2) var(--s4);
+}
+
 .rlist-rows {
   flex: 1;
   min-height: 0;

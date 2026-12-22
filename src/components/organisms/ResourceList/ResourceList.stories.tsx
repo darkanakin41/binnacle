@@ -336,6 +336,8 @@ export const Loading: Story = {
   args: { columns: [], rows: [], total: 0, count: 0, loading: true },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("grid")).toHaveAttribute("aria-busy", "true");
+    // The columns every kind has, over a skeleton.
+    await expect(canvas.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Name", "Managed by", "Age"]);
     await expect(canvas.getByText(/^Listing\.\.\. \d+\.\d s$/)).toBeVisible();
   },
 };
@@ -393,17 +395,25 @@ export const FirstUse: Story = {
 };
 
 export const WithError: Story = {
-  args: { columns: [], rows: [], total: 0, count: 0, error: 'pods is forbidden: User "dev" cannot list resource "pods" at the cluster scope' },
-  play: async ({ canvas }) => {
-    await expect(canvas.getByRole("alert")).toHaveTextContent("forbidden");
+  args: { columns: [], rows: [], total: 0, count: 0, error: 'pods is forbidden: User "dev" cannot list resource "pods" at the cluster scope', onRetry: fn() },
+  play: async ({ canvas, canvasElement, args }) => {
+    await expect(canvas.getByRole("alert")).toHaveTextContent("Cannot list Podspods is forbidden");
+    await expect(canvas.queryByText("No Pods in this cluster.")).toBeNull();
+    await expect(canvas.queryByText(/^Showing the list/)).toBeNull();
+    await userEvent.click(canvas.getByRole("button", { name: "Retry" }));
+    await expect(args.onRetry).toHaveBeenCalledOnce();
+    await expect(canvasElement.querySelector(".rlist-rows")).toHaveFocus();
+    await userEvent.keyboard("r");
+    await expect(args.onRetry).toHaveBeenCalledTimes(2);
   },
 };
 
 /** A watch failure after the rows arrived keeps them on screen. */
 export const ErrorAfterRows: Story = {
-  args: { error: "the API server did not answer in 10 s" },
+  args: { error: "the API server did not answer in 10 s", asOf: "12:41:00, 2 min old" },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("alert")).toHaveTextContent("did not answer");
+    await expect(canvas.getByText("Showing the list from 12:41:00, 2 min old.")).toBeVisible();
     await expect(canvas.getByRole("row", { name: /grafana/ })).toBeVisible();
   },
 };

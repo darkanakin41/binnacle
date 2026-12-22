@@ -6,11 +6,13 @@
   background: var(--bg1);
 }
 
-.detail-error {
+.detail-failure {
+  margin: var(--s3) var(--s4);
+}
+
+.detail-loading {
   margin: 0;
-  padding: var(--s2) var(--s4);
-  color: var(--fail);
-  font-size: var(--t12);
+  padding: var(--s4);
 }
 
 .dbody {

@@ -5,6 +5,7 @@ import type { ConnectError } from "./App";
 import type { Resource } from "./Palette";
 import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ClusterOutage, type SignIn } from "./components/molecules/ClusterOutage/ClusterOutage";
+import { agedSince } from "./components/molecules/Failure/Failure";
 import { NoMetricsApi } from "./components/molecules/NoMetricsApi/NoMetricsApi";
 import { PermissionSummary, type Summary } from "./components/molecules/PermissionSummary/PermissionSummary";
 import type { SettingsAt } from "./Settings";
@@ -73,6 +74,17 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     counts: { statuses: {}, problems: 0, managers: {}, values: {} },
   });
   const [error, setError] = useState<string>();
+  const [tries, setTries] = useState(0);
+  // When the rows on screen stopped being current, and the namespace they are of.
+  const failedAt = useRef<number>(undefined);
+  const rowsOf = useRef(picked);
+  const fail = (message: string) => {
+    failedAt.current ??= Date.now();
+    setNow(Date.now());
+    setError(message);
+    // The rows of the namespace before are not the last data of this one.
+    if (rowsOf.current !== live.current.picked) setShown((before) => ({ ...before, total: 0, offset: 0, count: 0, all: 0, rows: [] }));
+  };
   const [labelError, setLabelError] = useState<string>();
   const [range, setRange] = useState<{ offset: number; limit: number }>();
   const hidden = range?.limit === 0;
@@ -110,6 +122,11 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     const tick = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(tick);
   }, [context, list, outage, onOutage]);
+  useEffect(() => {
+    if (!error) return;
+    const tick = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(tick);
+  }, [error]);
   useEffect(() => () => onOutage(context, list, undefined), [context, list, onOutage]);
 
   const loaded = shown.columns.length > 0;
@@ -165,13 +182,15 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     openTable(context, group, kind, picked, (update) => {
       if ("outage" in update) return setOutage(update.outage);
       if ("live" in update) return setOutage(undefined);
-      if ("error" in update) return setError(update.error.message);
+      if ("error" in update) return fail(update.error.message);
       // Of a hidden list only the badge shows. The window asked once it is shown again brings the rest.
       if (live.current.hidden && !update.columns) {
         if (update.counts) onBadge(context, id, { problems: badgeOf(update.counts), namespace: live.current.picked });
         return;
       }
       setError(undefined);
+      failedAt.current = undefined;
+      rowsOf.current = picked;
       // Updates leave out what did not change; while the list holds, only an asked window moves its rows.
       const { asked, ...changes } = update;
       // The answer for a hidden list has no rows; keeping the last ones keeps its height, and so its scroll position.
@@ -183,13 +202,13 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
         opened = id;
         setView(id);
       },
-      (reason: ConnectError) => setError(reason.message),
+      (reason: ConnectError) => !closed && fail(reason.message),
     );
     return () => {
       closed = true;
       if (opened !== undefined) closeTable(opened);
     };
-  }, [context, group, kind, listable, picked]);
+  }, [context, group, kind, listable, picked, tries]);
 
   useEffect(() => {
     if (view === undefined || !range) return;
@@ -255,7 +274,14 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
         {...shown}
         loading={shown.columns.length === 0 && !error}
         actions={!events && <NewResource context={context} group={group} kind={kind} namespace={picked} readOnly={readOnly} onYaml={setCreating} onCreated={onOpen} />}
-        error={error}
+        // An outage has a notice of its own.
+        error={outage ? undefined : error}
+        asOf={failedAt.current === undefined ? undefined : agedSince(failedAt.current, now)}
+        onRetry={() => {
+          setError(undefined);
+          setView(undefined);
+          setTries((count) => count + 1);
+        }}
         notice={
           outage ? (
             <ClusterOutage

@@ -412,16 +412,19 @@ export const CustomResource: Story = {
 
 export const Loading: Story = {
   args: { detail: undefined },
-  play: async ({ canvasElement }) => {
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getByRole("status")).toHaveTextContent("Reading Pod open-webui-6c8d9b7f4-q7m2x...");
     // A header inside a section has no banner role.
     await expect(canvasElement.querySelector(".dhead")).toHaveAttribute("aria-busy", "true");
   },
 };
 
 export const Failed: Story = {
-  args: { detail: undefined, error: 'pods "open-webui-6c8d9b7f4-q7m2x" not found' },
-  play: async ({ canvas, canvasElement }) => {
+  args: { detail: undefined, error: 'pods "open-webui-6c8d9b7f4-q7m2x" not found', onRetry: fn() },
+  play: async ({ canvas, canvasElement, args }) => {
     await expect(canvas.getByRole("alert")).toHaveTextContent("not found");
+    await userEvent.click(canvas.getByRole("button", { name: "Retry" }));
+    await expect(args.onRetry).toHaveBeenCalled();
     await expect(canvasElement.querySelector(".dhead")).not.toHaveAttribute("aria-busy");
   },
 };

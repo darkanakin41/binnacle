@@ -359,6 +359,10 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         name={name}
         detail={detail}
         error={error}
+        onRetry={() => {
+          setError(undefined);
+          setReads((count) => count + 1);
+        }}
         onOpen={(ref) => onOpen({ context, ...ref })}
         logs={
           object && isPod
