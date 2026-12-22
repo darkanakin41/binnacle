@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import { Home } from "./components/organisms/Home/Home";
+import type { KubeconfigReview } from "./components/molecules/ReviewKubeconfig/ReviewKubeconfig";
 import type { HomeCluster, Probe, Reach, Snapshot } from "./components/molecules/ClusterCard/ClusterCard";
 import type { Connection, ConnectError } from "./App";
 import type { AllClusterSettings } from "./clusters";
@@ -25,6 +26,7 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
   const [reach, setReach] = useState<Record<string, Reach>>({});
   const [opening, setOpening] = useState<string>();
   const [adding, setAdding] = useState(false);
+  const [picked, setPicked] = useState<KubeconfigReview & { path: string }>();
   const [error, setError] = useState<string>();
 
   const setOne = (context: string, one: Reach) => setReach((all) => ({ ...all, [context]: one }));
@@ -73,8 +75,8 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
 
   const add = () => {
     setAdding(true);
-    invoke<boolean>("add_kubeconfig")
-      .then((added) => (added ? load() : undefined), (reason) => setError(String(reason)))
+    invoke<(KubeconfigReview & { path: string }) | null>("pick_kubeconfig")
+      .then((file) => setPicked(file ?? undefined), (reason) => setError(String(reason)))
       .finally(() => setAdding(false));
   };
 
@@ -99,8 +101,11 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
           onOpen={open}
           onRetry={probe}
           onToggleFavourite={toggleFavourite}
+          picked={picked}
           onAdd={add}
-          onCheckPaste={(text) => invoke<string[]>("check_kubeconfig", { text })}
+          onConfirmPicked={() => invoke<void>("add_kubeconfig", { path: picked?.path }).then(load).then(() => setPicked(undefined))}
+          onCancelPicked={() => setPicked(undefined)}
+          onCheckPaste={(text) => invoke<KubeconfigReview>("check_kubeconfig", { text })}
           onPaste={(text) => invoke<string>("add_pasted_kubeconfig", { text }).then(load)}
         />
       )}

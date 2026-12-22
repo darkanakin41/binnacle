@@ -173,13 +173,13 @@ pub async fn helm_chart_files(
 }
 
 /// The username saved for the repository at `url`, or none; the password stays in the keychain.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn helm_repository_username(url: String) -> Result<Option<String>, ConnectError> {
     Ok(credentials(&url)?.map(|saved| saved.username))
 }
 
 /// Keeps the credentials of the repository at `url` in the OS keychain; an empty password removes them.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_helm_repository_credentials(
     url: String,
     username: String,

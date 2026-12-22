@@ -25,6 +25,17 @@ impl Clipboard {
     }
 }
 
+/// Asks clipboard managers not to keep what `set` copies: their history would outlive the timed clear.
+fn unrecorded(set: arboard::Set<'_>) -> arboard::Set<'_> {
+    #[cfg(target_os = "linux")]
+    return arboard::SetExtLinux::exclude_from_history(set);
+    #[cfg(target_os = "macos")]
+    return arboard::SetExtApple::exclude_from_history(set);
+    // Covers the history and the cloud clipboard.
+    #[cfg(target_os = "windows")]
+    return arboard::SetExtWindows::exclude_from_monitoring(set);
+}
+
 /// The value of `key` in the Secret `name`, for the webview to show until its reveal ends.
 #[tauri::command]
 pub async fn reveal_secret(
@@ -38,8 +49,8 @@ pub async fn reveal_secret(
     binnacle_kube::secrets::value(&client, &namespace, &name, &key).await
 }
 
-/// Copies the value of `key` in the Secret `name` to the clipboard, and clears the clipboard `clear_after_ms` later if
-/// it still holds that value, so a copy made since stays.
+/// Copies the value of `key` in the Secret `name` to the clipboard, outside its history, and clears the clipboard
+/// `clear_after_ms` later if it still holds that value, so a copy made since stays.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn copy_secret(
@@ -56,7 +67,7 @@ pub async fn copy_secret(
     // Only a keyed hash of the value waits for the timeout, not the value itself.
     let hasher = std::hash::RandomState::new();
     let copied = hasher.hash_one(&value);
-    clipboard.with(|clipboard| clipboard.set_text(value))?;
+    clipboard.with(|clipboard| unrecorded(clipboard.set()).text(value))?;
     let clipboard = clipboard.inner().clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(clear_after_ms));

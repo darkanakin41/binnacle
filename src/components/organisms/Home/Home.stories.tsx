@@ -50,7 +50,9 @@ const meta = {
     onRetry: fn(),
     onToggleFavourite: fn(),
     onAdd: fn(),
-    onCheckPaste: fn(async () => ["lab"]),
+    onConfirmPicked: fn(async () => {}),
+    onCancelPicked: fn(),
+    onCheckPaste: fn(async () => ({ contexts: ["lab"], commands: [] })),
     onPaste: fn(async () => {}),
   },
 } satisfies Meta<typeof Home>;
@@ -69,6 +71,21 @@ export const Grouped: Story = {
     await expect(canvas.getByText(/4 clusters/)).toHaveTextContent("4 clusters from 2 kubeconfig files · 1 reachable");
     await userEvent.click(canvas.getByRole("button", { name: "Add from kubeconfig" }));
     await expect(args.onAdd).toHaveBeenCalled();
+  },
+};
+
+/** A chosen file is added only after the user saw the commands it runs. */
+export const FilePicked: Story = {
+  args: { picked: { path: "/home/me/lab.yaml", contexts: ["lab"], commands: [{ user: "me", command: "kubectl oidc-login get-token" }] } },
+  play: async ({ canvas, args }) => {
+    const review = within(canvas.getByRole("region", { name: "Review the kubeconfig" }));
+    await expect(review.getByRole("status")).toHaveTextContent("Adds the context lab. Binnacle reads /home/me/lab.yaml and does not change it.");
+    await expect(review.getByRole("list")).toHaveTextContent("kubectl oidc-login get-token");
+    await userEvent.click(review.getByRole("button", { name: "Cancel" }));
+    await expect(args.onCancelPicked).toHaveBeenCalled();
+    await expect(args.onConfirmPicked).not.toHaveBeenCalled();
+    await userEvent.click(review.getByRole("button", { name: "Add" }));
+    await expect(args.onConfirmPicked).toHaveBeenCalled();
   },
 };
 
