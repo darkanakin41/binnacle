@@ -17,6 +17,7 @@ pub mod identity;
 pub mod list_metrics;
 pub mod logs;
 pub mod metrics;
+pub mod origins;
 pub mod overview;
 pub mod packs;
 pub mod promql;

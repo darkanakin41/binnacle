@@ -395,7 +395,7 @@ fn children(kind: &str, table: &Value, keep: impl Fn(&Value) -> bool) -> Vec<Chi
 
 /// A LabelSelector as the `labelSelector` parameter writes it, such as `app=web,tier in (a,b),!legacy`; None for an
 /// empty selector, which would match every pod, or an operator it does not know.
-fn label_selector(selector: &Value) -> Option<String> {
+pub(crate) fn label_selector(selector: &Value) -> Option<String> {
     let labels = selector["matchLabels"]
         .as_object()
         .into_iter()

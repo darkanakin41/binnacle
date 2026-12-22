@@ -23,6 +23,7 @@ import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
 import { ResourceMetrics } from "./ResourceMetrics";
 import { useLiveObject } from "./liveObject";
+import { ConfigOrigins, hasConfig } from "./ConfigOrigins";
 import { onPath, Relations, useRelations } from "./Relations";
 import { ArgoDiff, ArgoHistory } from "./ArgoCd";
 import type { ShellTarget } from "./PodShell";
@@ -396,6 +397,23 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
           object &&
           ((group === "" && (kind === "Pod" || kind === "Node")) || (group === "autoscaling" && kind === "HorizontalPodAutoscaler")) && (
             <ResourceMetrics context={context} object={object} settings={settings} onSettings={onSettings} />
+          )
+        }
+        config={
+          hasConfig(group, kind) && (
+            <ConfigOrigins
+              resource={resource}
+              version={object?.metadata.resourceVersion}
+              onOpen={onOpen}
+              restart={
+                offers("restart") &&
+                patchDenied === null && (
+                  <Button size="sm" onClick={() => ask("restart")}>
+                    Restart {name}
+                  </Button>
+                )
+              }
+            />
           )
         }
         relations={onPath(group, kind) ? (onGraph) => <Relations resource={resource} relations={relations} onOpen={onOpen} app={detail?.argoApplication} onGraph={onGraph} /> : undefined}

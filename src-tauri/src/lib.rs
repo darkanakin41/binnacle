@@ -579,6 +579,20 @@ async fn resource_relations(
     binnacle_kube::relations::read(&client, &namespace, &group, &kind, &name).await
 }
 
+/// Where the environment variables and mounted files of the pod `name`, or of the pods of a workload, come from, for its
+/// Config tab, without any value.
+#[tauri::command]
+async fn config_origins(
+    watches: State<'_, WatchManager>,
+    context: String,
+    kind: String,
+    namespace: String,
+    name: String,
+) -> Result<binnacle_kube::origins::Origins, ConnectError> {
+    let client = watches.client(&context).await?;
+    binnacle_kube::origins::read(&client, &kind, &namespace, &name).await
+}
+
 /// The current CPU and memory use of the node `name`, or of the pod `name` in `namespace` on `node`, for its Metrics
 /// tab, which asks again for each sample.
 #[tauri::command]
@@ -1183,6 +1197,7 @@ pub fn run() {
             follow::watch_resource,
             follow::unwatch_resource,
             resource_relations,
+            config_origins,
             resource_metrics,
             kubelet_eviction,
             cluster_overview,

@@ -80,6 +80,8 @@ type Props = {
   logs?: (start?: LogStart) => ReactNode;
   /** The panel of a Metrics tab, for a node, a pod or an HPA. */
   metrics?: ReactNode;
+  /** The panel of a Config tab, for a pod or a workload. */
+  config?: ReactNode;
   /**
    * The relations of an object on the path a request takes: in its Overview with `onGraph`, which shows the Relations
    * tab, and as that tab without.
@@ -99,7 +101,7 @@ type Props = {
  * The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its
  * events. An edit of the YAML shows alone.
  */
-export function ResourceDetail({ start = "overview", view: identity, kind, name, detail, error, onRetry, onOpen, actions, result, deleted, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
+export function ResourceDetail({ start = "overview", view: identity, kind, name, detail, error, onRetry, onOpen, actions, result, deleted, logs, metrics, config, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
   const [view, setView] = useState(start);
   const [logStart, setLogStart] = useState<LogStart>();
   // The version in edit. A new version of the object leaves it alone: the API server refuses to apply it over that one.
@@ -229,6 +231,7 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
             })
           }
           metrics={metrics}
+          config={config}
           relations={relations}
           argoCd={argoCd}
           edit={edit}
@@ -289,6 +292,7 @@ type ViewsProps = {
   logs?: ReactNode;
   onLogs?: OpenLogs;
   metrics?: ReactNode;
+  config?: ReactNode;
   relations?: Props["relations"];
   argoCd?: Props["argoCd"];
   edit?: Edit;
@@ -298,7 +302,7 @@ type ViewsProps = {
 };
 
 /** The views of a loaded object, one tab each: a new view is one more entry. */
-function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metrics, relations, argoCd, edit, onEditing, result, secret }: ViewsProps) {
+function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metrics, config, relations, argoCd, edit, onEditing, result, secret }: ViewsProps) {
   const views = [
     {
       value: "overview",
@@ -323,6 +327,7 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metric
           },
         ]
       : []),
+    ...(config ? [{ value: "config", label: "Config", panel: config }] : []),
     {
       value: "yaml",
       label: "YAML",
