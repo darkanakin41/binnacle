@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import type { Level, LogLine, LogMatch, StreamState } from "../../../logs";
+import { formatJson, looksLikeJson } from "../../../json";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
 import { Segmented } from "../../molecules/Segmented/Segmented";
@@ -98,6 +99,35 @@ function marked(text: string, search: string, current: boolean): ReactNode {
   return parts;
 }
 
+/** One JSON line with a field per line, beside the log. It keeps its line, also once that left the log. */
+function JsonLine({ line, pod, onMove, onClose }: { line: LogLine; pod?: string; onMove: (step: 1 | -1) => void; onClose: () => void }) {
+  const json = useRef<HTMLPreElement>(null);
+  useEffect(() => json.current?.focus(), []);
+  const formatted = formatJson(line.text);
+  return (
+    <section className="logv-json" aria-label="JSON line">
+      <div className="logv-json-bar">
+        <span>{[line.time.slice(11, 23), pod].filter(Boolean).join(", ")}</span>
+        {formatted === undefined && <span>Not valid JSON, shown as it is</span>}
+        <div className="logv-tools">
+          <Button size="sm" variant="ghost" onClick={() => onMove(-1)}>
+            Previous JSON line
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => onMove(1)}>
+            Next JSON line
+          </Button>
+          <Button size="sm" aria-keyshortcuts="Escape" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      </div>
+      <pre ref={json} tabIndex={0} aria-label="Formatted line">
+        {formatted ?? line.text}
+      </pre>
+    </section>
+  );
+}
+
 /** A virtual log of one or more pods: Rust keeps the lines and filters them, and sends the window the view shows. */
 export function LogView(props: Props) {
   const { label, streams, lines, row, rows, total, width, loading, error, search, onSearch, matches, match, onMatch, received } = props;
@@ -111,6 +141,40 @@ export function LogView(props: Props) {
   const live = useRef({ onRange: props.onRange, onFollow, following });
   live.current = { onRange: props.onRange, onFollow, following };
   const several = streams.length > 1;
+  const [opened, setOpened] = useState<LogLine>();
+  // The column of the buttons stays once a JSON line showed, so the text does not jump as lines pass.
+  const [json, setJson] = useState(false);
+  if (!json && lines.some((line) => looksLikeJson(line.text))) setJson(true);
+
+  const open = (line: LogLine) => {
+    setOpened(line);
+    onFollow(false);
+  };
+  const close = () => {
+    setOpened(undefined);
+    scroller.current!.focus();
+  };
+  const buttonOf = (line: LogLine) => scroller.current!.querySelector(`[data-seq="${line.seq}"]`);
+  /** Opens the line of the search match, or else the last JSON line in view. */
+  const openInView = () => {
+    const pane = scroller.current!.getBoundingClientRect();
+    const inView = lines.filter((line) => {
+      const box = buttonOf(line)?.getBoundingClientRect();
+      return box && box.top >= pane.top && box.top < pane.bottom;
+    });
+    const line = inView.find((line) => shown.some(({ line: { seq }, current }) => current && seq === line.seq)) ?? inView[inView.length - 1];
+    if (line) open(line);
+  };
+  const moveTo = (step: 1 | -1) => {
+    const others = lines.filter((line) => looksLikeJson(line.text));
+    const at = others.findIndex((line) => line.seq === opened!.seq);
+    const next = at < 0 ? undefined : others[at + step];
+    if (next) open(next);
+  };
+  // The panel takes its room from the log, so the line may end up behind it.
+  useLayoutEffect(() => {
+    if (opened) buttonOf(opened)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [opened]);
 
   useEffect(() => {
     const element = scroller.current!;
@@ -139,7 +203,7 @@ export function LogView(props: Props) {
       element.removeEventListener("scroll", scrolled);
       resize.disconnect();
     };
-  }, [wrap]);
+  }, [wrap, json]);
 
   useLayoutEffect(() => {
     const element = scroller.current!;
@@ -168,12 +232,14 @@ export function LogView(props: Props) {
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
-    if (event.key === "Escape" && search) onSearch("");
+    if (event.key === "Escape" && opened) close();
+    else if (event.key === "Escape" && search) onSearch("");
     else if (editable(event.target)) {
       if (event.key === "Enter" && search) onMatch(event.shiftKey ? -1 : 1);
       else return;
     } else if (event.key === "End") onFollow(true);
     else if (event.key === "w") onWrap(!wrap);
+    else if (event.key === "o") openInView();
     else if (event.key === "n" && search) onMatch(1);
     else if (event.key === "N" && search) onMatch(-1);
     else return;
@@ -260,7 +326,7 @@ export function LogView(props: Props) {
       {/* aria-live off: a busy pod would read out every line. */}
       <div
         ref={scroller}
-        className={["logv-lines", several && "several", timestamps && "stamped", wrap && "wrap"].filter(Boolean).join(" ")}
+        className={["logv-lines", several && "several", timestamps && "stamped", wrap && "wrap", json && "json"].filter(Boolean).join(" ")}
         role="log"
         aria-live="off"
         aria-label={`Lines of ${label}`}
@@ -291,9 +357,18 @@ export function LogView(props: Props) {
               <div
                 // Keyed by the line, not its place: once the buffer is full every line moves up a place each batch.
                 key={line.seq}
-                className={["logv-line", line.level, hit && "hit"].filter(Boolean).join(" ")}
+                className={["logv-line", line.level, hit && "hit", line.seq === opened?.seq && "opened"].filter(Boolean).join(" ")}
                 style={{ minHeight: line.rows * LINE_HEIGHT }}
               >
+                {json &&
+                  (looksLikeJson(line.text) ? (
+                    // Out of the tab order, which would hold one stop per line: `o` opens a line from the keyboard.
+                    <button type="button" className="logv-open" tabIndex={-1} data-seq={line.seq} aria-label="Open the line as JSON" aria-expanded={line.seq === opened?.seq} onClick={() => open(line)}>
+                      {"{}"}
+                    </button>
+                  ) : (
+                    <span />
+                  ))}
                 {several && <Tag stream={line.stream} />}
                 {timestamps && (
                   <time className="logv-time" dateTime={line.time} title={line.time}>
@@ -307,6 +382,7 @@ export function LogView(props: Props) {
           </>
         )}
       </div>
+      {opened && <JsonLine line={opened} pod={several ? streams[opened.stream]?.pod : undefined} onMove={moveTo} onClose={close} />}
       {!following && total > 0 && (
         <div className="logv-paused">
           <span>

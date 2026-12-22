@@ -330,3 +330,33 @@ export const Failed: Story = {
 };
 
 export const Hover: Story = { parameters: { pseudo: { hover: true } } };
+
+const JSON_LINES: LogLine[] = [
+  ...LINES.slice(0, 2),
+  { seq: 3, stream: 0, time: time(2), text: '{"level":"info","msg":"order placed","order":{"id":12345678901234567890,"items":3}}', level: "other", rows: 1 },
+  { seq: 4, stream: 1, time: time(3), text: '{"level":"error","msg":"payment refused","code":"card_declined"}', level: "error", rows: 1 },
+  { seq: 5, stream: 1, time: time(4), text: "{ not json }", level: "other", rows: 1 },
+];
+
+/** A JSON line opens with a field per line, from its button or with `o`; the buttons of the panel move to the next one. */
+export const JsonLines: Story = {
+  args: { lines: JSON_LINES, rows: 5, total: 5 },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.getAllByRole("button", { name: "Open the line as JSON" })).toHaveLength(3);
+    await userEvent.click(canvas.getAllByRole("button", { name: "Open the line as JSON" })[0]);
+    // The line would move away while new ones arrive.
+    await expect(args.onFollow).toHaveBeenCalledWith(false);
+    const json = canvas.getByLabelText("Formatted line");
+    await expect(json).toHaveFocus();
+    await expect(json.textContent).toContain('\n  "order": {\n    "id": 12345678901234567890,\n');
+    await userEvent.click(canvas.getByRole("button", { name: "Next JSON line" }));
+    await expect(json.textContent).toContain('"code": "card_declined"');
+    await expect(canvas.getByRole("region", { name: "JSON line" })).toHaveTextContent("14:06:43.112, traefik-6d8f9c7b5-kd8wm");
+    await userEvent.keyboard("{Escape}");
+    await expect(canvas.queryByRole("region", { name: "JSON line" })).toBeNull();
+    await expect(canvas.getByRole("log")).toHaveFocus();
+    await userEvent.keyboard("o");
+    await expect(canvas.getByLabelText("Formatted line")).toHaveTextContent("{ not json }");
+    await expect(canvas.getByText("Not valid JSON, shown as it is")).toBeVisible();
+  },
+};
