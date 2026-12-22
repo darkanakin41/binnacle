@@ -6,6 +6,7 @@ mod cause;
 pub mod certmanager;
 pub mod charts;
 mod client;
+pub mod debug;
 pub mod detail;
 mod eso;
 #[cfg(test)]

@@ -15,7 +15,7 @@ import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialo
 import { PortSelect, type NamedPort } from "./components/molecules/PortSelect/PortSelect";
 import { EditGuard } from "./components/molecules/EditGuard/EditGuard";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
-import type { Pod } from "./components/organisms/ResourceDetail/Containers";
+import type { ContainerStatus, Pod } from "./components/organisms/ResourceDetail/Containers";
 import { rolledOut, rollout, type Workload } from "./components/organisms/ResourceDetail/Workload";
 import { useDeleted } from "./components/organisms/Workspace/pane";
 import { apiGroup, type KubeObject } from "./components/organisms/ResourceDetail/summary";
@@ -23,6 +23,7 @@ import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
 import { ResourceMetrics } from "./ResourceMetrics";
 import { useLiveObject } from "./liveObject";
+import { DebugContainer } from "./DebugContainer";
 import { ConfigOrigins, hasConfig } from "./ConfigOrigins";
 import { onPath, Relations, useRelations } from "./Relations";
 import { ArgoDiff, ArgoHistory } from "./ArgoCd";
@@ -214,7 +215,10 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   // A shell can change anything, so read-only mode has none; Rust refuses it too.
   const pod = !readOnly && isPod;
   const shellDenied = useDenial(pod ? "create" : undefined, resource, "exec");
-  const shell = pod && object && shellDenied !== undefined && { context, namespace, pod: name, containers: containersOf(object) };
+  const shell = pod && object && shellDenied !== undefined && { context, namespace, pod: name, containers: [...containersOf(object), ...runningDebuggers(object)] };
+  // A debug container opens a shell too, so it needs both rights. One added to a pod that does not run never starts.
+  const debugDenied = either(useDenial(pod ? "patch" : undefined, resource, "ephemeralcontainers"), shellDenied);
+  const [debugging, setDebugging] = useState(false);
   // A forward changes nothing on the cluster, so read-only mode keeps it. A Service forward goes through its pods.
   const forwardKind = group === "" && (kind === "Pod" || kind === "Service") ? kind : undefined;
   const forwardDenied = useDenial(forwardKind && "create", { context, group: "", kind: "Pod", namespace, name: forwardKind === "Pod" ? name : "" }, "portforward");
@@ -474,6 +478,11 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
                     Shell
                   </ActionButton>
                 )}
+                {shell && object?.status?.phase === "Running" && (
+                  <ActionButton onClick={() => setDebugging(true)} {...gate("Debug", debugDenied)}>
+                    Debug
+                  </ActionButton>
+                )}
                 {views.editYaml && (
                   <ActionButton aria-keyshortcuts="e" onClick={views.editYaml} {...gate("Edit YAML", editDenied)}>
                     Edit YAML
@@ -524,6 +533,21 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
           );
         }}
       />
+      {debugging && shell && object && (
+        <DebugContainer
+          context={context}
+          namespace={namespace}
+          pod={name}
+          containers={containersOf(object)}
+          cluster={cluster}
+          environment={environment}
+          onStarted={(debuggerName) => {
+            setDebugging(false);
+            onShell({ ...shell, containers: [debuggerName] });
+          }}
+          onClose={() => setDebugging(false)}
+        />
+      )}
       {forwarding && forwardKind && (
         <ConfirmDialog
           open
@@ -636,6 +660,12 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
       )}
     </>
   );
+}
+
+/** The debug containers of a pod that still run, which a shell can open in again. */
+function runningDebuggers(object: KubeObject): string[] {
+  const statuses = (object.status as { ephemeralContainerStatuses?: ContainerStatus[] } | undefined)?.ephemeralContainerStatuses ?? [];
+  return statuses.filter(({ state }) => state?.running).map(({ name }) => name);
 }
 
 /** The ports of a Service, or the container ports of a Pod. */

@@ -1267,6 +1267,7 @@ pub fn run() {
             logs::save_logs,
             logs::close_logs,
             shell::open_shell,
+            shell::start_debug,
             shell::shell_input,
             shell::shell_drawn,
             shell::resize_shell,

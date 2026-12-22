@@ -89,6 +89,23 @@ pub async fn open_shell(
     Ok(id)
 }
 
+/// Adds a debug container of `image` beside the container `target` of `pod`, after the webview confirmed it, and
+/// returns its name once it runs, for `open_shell`. Refused in read-only mode.
+#[tauri::command]
+pub async fn start_debug(
+    app: AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    namespace: String,
+    pod: String,
+    target: String,
+    image: String,
+) -> Result<String, ConnectError> {
+    crate::refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    binnacle_kube::debug::start(&client, &namespace, &pod, &target, &image).await
+}
+
 #[tauri::command]
 pub fn shell_input(views: State<ShellViews>, session: u32, keys: String) {
     if let Some(open) = views.sessions.lock().unwrap().get(&session) {

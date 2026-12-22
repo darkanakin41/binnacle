@@ -27,18 +27,27 @@ async function resetLayout() {
   await driver.wait(async () => (await driver.findElements(By.css(".dv-groupview"))).length === 1, 10_000, "one pane after the reset");
 }
 
-/** Opens a shell in the pod from its detail, in a fresh layout, and waits until it is connected. */
-async function openShell() {
+/** Opens the detail of the pod in a fresh layout, and clicks a button of its header. */
+async function clickInDetail(label) {
   await resetLayout();
   await driver.actions().keyDown(Key.CONTROL).sendKeys("k").keyUp(Key.CONTROL).perform();
   await driver.wait(until.elementLocated(By.css('dialog[open] [role="combobox"]')), 10_000);
   await driver.actions().sendKeys(`${POD} :pod`).perform();
   await driver.wait(until.elementLocated(By.xpath(`//*[@role="option" and @aria-selected="true" and contains(., "${POD}")]`)), 30_000);
   await driver.actions().sendKeys(Key.ENTER).perform();
-  const button = await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Pod ${POD}"]//button[.="Shell"]`)), 30_000);
+  const button = await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Pod ${POD}"]//button[.="${label}"]`)), 30_000);
   await button.click();
+}
+
+/** Waits until the shell the app opened is connected, and focuses it. */
+async function connected() {
   await driver.wait(until.elementLocated(By.xpath(`//section[@aria-label="Shell in pod/${POD}"]//*[@role="status" and .="Connected"]`)), 30_000);
   await driver.findElement(By.css(`${SHELL} .shv-tty`)).click();
+}
+
+async function openShell() {
+  await clickInDetail("Shell");
+  await connected();
 }
 
 /** The text on the terminal screen, rows joined. */
@@ -68,4 +77,14 @@ test("opens a shell, runs a command and sees the output, and Alt+digit goes to t
   // Closing the view closes the session: the first shell hangs up, as a second one sees.
   await openShell();
   await run(`while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done; echo gone-$((${pid}+0))`, `gone-${pid}`);
+});
+
+test("a debug container opens a shell that sees the processes of the container it goes beside", async () => {
+  await clickInDetail("Debug");
+  // The node has the image already: the pod runs it.
+  const start = await driver.wait(until.elementLocated(By.xpath('//dialog[@open]//button[.="Start debug container"]')), 10_000);
+  await start.click();
+  await connected();
+  // The pod sleeps, and the debug container runs /bin/sh.
+  await run("tr '\\0' ' ' < /proc/1/cmdline; echo sum=$((40+2))", "sleep infinity sum=42");
 });

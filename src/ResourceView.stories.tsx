@@ -267,3 +267,67 @@ export const PausesWhileHidden: Story = {
     await waitFor(() => expect(calls("resource_detail")).toBe(2));
   },
 };
+
+const RUNNING_POD = {
+  ...DETAIL,
+  object: {
+    apiVersion: "v1",
+    kind: "Pod",
+    metadata: { name: "web-a", namespace: "shop", uid: "web-a", resourceVersion: "1", creationTimestamp: "2026-12-01T00:00:00Z" },
+    spec: { containers: [{ name: "web", image: "nginx:1" }] },
+    status: {
+      phase: "Running",
+      ephemeralContainerStatuses: [
+        { name: "debugger-old", state: { running: {} } },
+        { name: "debugger-gone", state: { terminated: { exitCode: 0 } } },
+      ],
+    },
+  },
+  children: [],
+};
+
+/** The debug container opens a shell of its own, and Shell offers the ones that still run. */
+export const Debug: Story = {
+  args: { resource: { context: "k3d", group: "", kind: "Pod", namespace: "shop", name: "web-a" } },
+  beforeEach: () => {
+    detail = RUNNING_POD;
+    mockIPC((cmd, args) => (cmd === "start_debug" ? "debugger-new" : cluster(cmd, args)));
+  },
+  play: async ({ canvas, args }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Shell" }));
+    await expect(args.onShell).toHaveBeenLastCalledWith({ context: "k3d", namespace: "shop", pod: "web-a", containers: ["web", "debugger-old"] });
+    await userEvent.click(canvas.getByRole("button", { name: "Debug" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Start debug container" }));
+    await waitFor(() => expect(args.onShell).toHaveBeenLastCalledWith({ context: "k3d", namespace: "shop", pod: "web-a", containers: ["debugger-new"] }));
+    await expect(canvas.queryByRole("dialog")).toBeNull();
+  },
+};
+
+/** The edit role lacks the right, which the detail says before the attempt. */
+export const DebugDenied: Story = {
+  args: Debug.args,
+  beforeEach: () => {
+    detail = RUNNING_POD;
+    mockIPC((cmd, args) =>
+      cmd === "can_i" ? { allowed: (args as { subresource: string }).subresource !== "ephemeralcontainers", reason: "", plural: "pods" } : cluster(cmd, args),
+    );
+  },
+  play: async ({ canvas }) => {
+    const debug = await canvas.findByRole("button", { name: "Debug" });
+    await expect(debug).toBeDisabled();
+    await expect(debug).toHaveAccessibleDescription(/may not patch pods\/web-a\/ephemeralcontainers in shop/);
+    await expect(canvas.getByRole("button", { name: "Shell" })).toBeEnabled();
+  },
+};
+
+/** Read-only mode has no debug container, as it has no shell. */
+export const ReadOnlyPod: Story = {
+  args: { ...Debug.args, settings: { safety: { readOnly: true } } },
+  beforeEach: () => {
+    detail = RUNNING_POD;
+  },
+  play: async ({ canvas }) => {
+    await canvas.findByRole("button", { name: "Port forward" });
+    await expect(canvas.queryByRole("button", { name: "Debug" })).toBeNull();
+  },
+};
