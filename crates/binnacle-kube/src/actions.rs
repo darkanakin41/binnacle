@@ -20,6 +20,7 @@ fn api(client: &Client, kind: &Kind, namespace: &str) -> Api<DynamicObject> {
 }
 
 /// Deletes the object `name` of `kind`, in `namespace` (empty for a cluster-scoped kind), with its default grace period.
+/// What it owns goes too, as with `kubectl delete`: by default the API server keeps the pods of a Job.
 pub async fn delete(
     client: &Client,
     kind: &Kind,
@@ -27,7 +28,7 @@ pub async fn delete(
     name: &str,
 ) -> Result<(), ConnectError> {
     api(client, kind, namespace)
-        .delete(name, &DeleteParams::default())
+        .delete(name, &DeleteParams::background())
         .await?;
     Ok(())
 }
@@ -588,6 +589,34 @@ pub async fn drain(client: &Client, node: &str, patience: Duration) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kube::client::Body;
+
+    /// The API server keeps the pods of a deleted Job unless the request says otherwise.
+    #[tokio::test]
+    async fn a_delete_takes_what_the_object_owns() {
+        let (sent, mut received) = futures::channel::mpsc::unbounded();
+        let service = tower::service_fn(move |request: http::Request<Body>| {
+            let sent = sent.clone();
+            async move {
+                let body = request.into_body().collect_bytes().await?;
+                sent.unbounded_send(serde_json::from_slice::<Value>(&body).unwrap())
+                    .unwrap();
+                let status = json!({ "kind": "Status", "apiVersion": "v1", "status": "Success" });
+                Ok::<_, kube::Error>(http::Response::new(Body::from(
+                    status.to_string().into_bytes(),
+                )))
+            }
+        });
+        let job = Kind {
+            resource: kube::core::ApiResource::erase::<k8s_openapi::api::batch::v1::Job>(&()),
+            namespaced: true,
+        };
+        delete(&Client::new(service, "default"), &job, "shop", "migrate")
+            .await
+            .unwrap();
+        let body = received.try_recv().unwrap();
+        assert_eq!(body["propagationPolicy"], "Background");
+    }
 
     fn managed(manager: &str, fields: Value, object: Value) -> Value {
         let mut object = object;
