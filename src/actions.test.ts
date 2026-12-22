@@ -71,3 +71,34 @@ test("a delete names what goes too, and never a count it does not know", () => {
   expect(deletedWith("external-secrets.io", "SecretStore", [{}, {}])).toBe("Any object it owns goes with it. Binnacle does not count what a SecretStore owns.");
   expect(deletedWith("", "Namespace", [])).toBe("Every object in the namespace goes with it.");
 });
+
+test("a delete of a Job counts its pods once they are known", () => {
+  expect(deletedWith("batch", "Job", [])).toBe("This also deletes its pods, logs included.");
+  expect(deletedWith("batch", "Job", [], 1)).toBe("This also deletes 1 pod, logs included.");
+});
+
+test("a delete of an Argo CD Application says what its resources finalizer does", () => {
+  const app = (finalizers?: string[], server = "https://kubernetes.default.svc", resources: object[] = []) =>
+    deletedWith("argoproj.io", "Application", [], undefined, {
+      ...object(),
+      metadata: { name: "shop", finalizers },
+      spec: { destination: { server } },
+      status: { resources },
+    } as KubeObject);
+  const finalizer = "resources-finalizer.argocd.argoproj.io";
+  const resources = [{ kind: "Deployment" }, { kind: "Service", health: { status: "Healthy" } }, { kind: "Deployment" }, { kind: "Secret", health: { status: "Missing" } }];
+  expect(app([finalizer], undefined, resources)).toBe(
+    "Argo CD also deletes what this Application deployed: 3 objects (2 Deployment, 1 Service). Its resources finalizer asks for that.",
+  );
+  expect(app([`${finalizer}/background`], "https://10.0.0.9:6443")).toBe(
+    "Argo CD also deletes what this Application deployed, on the cluster https://10.0.0.9:6443. Its resources finalizer asks for that.",
+  );
+  for (const none of [undefined, ["post-delete-finalizer.argocd.argoproj.io"]]) expect(app(none)).toMatch(/^What it deployed stays on the cluster/);
+});
+
+test("a delete of an ExternalSecret takes the Secret it owns", () => {
+  const secret = (target?: object) => deletedWith("external-secrets.io", "ExternalSecret", [], undefined, object({ target } as KubeObject["spec"]));
+  expect(secret()).toBe("This also deletes the Secret x, which it owns.");
+  expect(secret({ name: "db" })).toBe("This also deletes the Secret db, which it owns.");
+  expect(secret({ name: "db", creationPolicy: "Orphan" })).toBe("It does not own the Secret db, which stays (creation policy Orphan).");
+});

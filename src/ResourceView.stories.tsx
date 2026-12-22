@@ -97,6 +97,30 @@ export const DeleteManaged: Story = {
   },
 };
 
+/** An Argo CD Application with the resources finalizer takes what it deployed with it. */
+export const DeleteApplication: Story = {
+  args: { resource: { context: "k3d", group: "argoproj.io", kind: "Application", namespace: "argocd", name: "shop" } },
+  beforeEach: () => {
+    detail = {
+      ...DETAIL,
+      object: {
+        apiVersion: "argoproj.io/v1alpha1",
+        kind: "Application",
+        metadata: { ...DEPLOYMENT.metadata, name: "shop", namespace: "argocd", uid: "shop", finalizers: ["resources-finalizer.argocd.argoproj.io"] },
+        spec: { destination: { server: "https://kubernetes.default.svc", namespace: "shop" } },
+        status: { sync: { status: "Synced" }, health: { status: "Healthy" }, resources: ["web", "api"].map((name) => ({ group: "apps", kind: "Deployment", namespace: "shop", name, status: "Synced" })) },
+      },
+      children: [],
+      argoApplication: null,
+      provenance: { managedBy: null, deployedBy: null, lastWrittenBy: null },
+    } as unknown as typeof DETAIL;
+  },
+  play: async ({ canvas }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Delete" }));
+    await expect(canvas.getByRole("dialog", { name: "Delete application shop?" })).toHaveTextContent("Argo CD also deletes what this Application deployed: 2 objects (2 Deployment).");
+  },
+};
+
 /** The Deployment as a later read returns it: its third generation runs `updated` new pods as revision 2. */
 const rolled = (updated: number, resourceVersion: string) => ({
   ...DETAIL,

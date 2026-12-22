@@ -19,7 +19,7 @@ import type { Pod } from "./components/organisms/ResourceDetail/Containers";
 import { rolledOut, rollout, type Workload } from "./components/organisms/ResourceDetail/Workload";
 import { useDeleted } from "./components/organisms/Workspace/pane";
 import { apiGroup, type KubeObject } from "./components/organisms/ResourceDetail/summary";
-import { containersOf, selectorOf } from "./logs";
+import { containersOf, logPods, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
 import { ResourceMetrics } from "./ResourceMetrics";
 import { useLiveObject } from "./liveObject";
@@ -115,7 +115,8 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const [gone, setGone] = useState(false);
   const [reads, setReads] = useState(0);
   const [lastRead, setLastRead] = useState<number>();
-  const [replicaSets, setReplicaSets] = useState<number>();
+  // What a delete takes that the detail does not count, see deletedWith.
+  const [owned, setOwned] = useState<number>();
   // The apply of a managed object waits on its confirm.
   const [confirmingApply, setConfirmingApply] = useState<{ force: boolean; resolve: () => void; reject: (refusal: { kind: string; message: string }) => void }>();
 
@@ -302,11 +303,13 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
     if (action !== "delete") return;
     // Read again, so the dialog counts what goes now rather than when the detail opened.
     setReads((count) => count + 1);
-    if (`${group}/${kind}` !== "apps/Deployment") return;
-    setReplicaSets(undefined);
+    setOwned(undefined);
+    const id = `${group}/${kind}`;
+    if (id === "batch/Job" && selector) logPods(context, namespace, selector, "newest").then((pods) => setOwned(pods.length), () => {});
+    if (id !== "apps/Deployment") return;
     // The path leaves out a kind the user may not list, so no ReplicaSet is no count.
     invoke<{ kind: string }[][]>("resource_relations", { context, group, kind, namespace, name }).then(
-      (path) => setReplicaSets(path.flat().filter((node) => node.kind === "ReplicaSet").length || undefined),
+      (path) => setOwned(path.flat().filter((node) => node.kind === "ReplicaSet").length || undefined),
       () => {},
     );
   };
@@ -578,7 +581,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
             </>
           ) : running.action === "delete" ? (
             <>
-              {deletedWith(group, kind, detail?.children ?? null, replicaSets)}
+              {deletedWith(group, kind, detail?.children ?? null, owned, object)}
               {guard && <EditGuard guard={{ ...guard, text: guard.deletion }} />}
             </>
           ) : (
