@@ -12,7 +12,7 @@ before(async () => {
 });
 
 after(async () => {
-  // A failed test skips its own cleanup; the next files expect Home, and a failed reset must still stop the app.
+  // A failed test skips its own cleanup; the next files expect the default layout, and a failed reset must still stop the app.
   try {
     await resetLayout();
   } finally {

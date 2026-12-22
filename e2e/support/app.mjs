@@ -69,7 +69,17 @@ function signalGroup(child, signal) {
   }
 }
 
-/** Closes the Settings tab of the workspace, which is saved with the layout and would hide Home in the next e2e file. */
+/** Shows Home, the first of the cluster tabs. */
+export async function goHome(driver) {
+  await driver.findElement(By.xpath('//*[@role="tablist" and @aria-label="Cluster tabs"]/button[1]')).click();
+}
+
+/** Shows the workspace of the first connected cluster. */
+export async function goToCluster(driver) {
+  await driver.findElement(By.xpath('//*[@role="tablist" and @aria-label="Cluster tabs"]/button[2]')).click();
+}
+
+/** Closes the Settings tab of the workspace, which is saved with the layout and would cover the views of the next e2e file. */
 export async function closeSettings(driver) {
   await driver.findElement(By.xpath('//span[@class="ws-tab" and normalize-space()="Settings"]/span[contains(@class, "ws-tab-close")]')).click();
 }

@@ -30,9 +30,10 @@ type Args = {
   onImpersonate: (impersonation: Impersonation | null) => void;
   onLayout: (index: number) => void;
   onSaveAs: (name: string) => void;
+  onSettings: () => void;
 };
 
-function Bar({ status, refuse, onNamespace, onImpersonate, onLayout, onSaveAs }: Args) {
+function Bar({ status, refuse, onNamespace, onImpersonate, onLayout, onSaveAs, onSettings }: Args) {
   const [namespace, setNamespace] = useState<string>();
   const [identity, setIdentity] = useState(ADMIN);
   const [layouts, setLayouts] = useState(LAYOUTS);
@@ -76,6 +77,7 @@ function Bar({ status, refuse, onNamespace, onImpersonate, onLayout, onSaveAs }:
           onReset={() => {}}
         />
       }
+      onSettings={onSettings}
       status={status}
     />
   );
@@ -91,6 +93,7 @@ const meta = {
     onImpersonate: fn(),
     onLayout: fn(),
     onSaveAs: fn(),
+    onSettings: fn(),
   },
 } satisfies Meta<typeof Bar>;
 export default meta;
@@ -100,6 +103,16 @@ export const Live: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("status")).toHaveTextContent("Live · 3 watches · 212 objects");
     await expect(canvas.getByText("API 31 ms")).toBeVisible();
+  },
+};
+
+/** Home belongs to no cluster, so the settings are all there is. */
+export const OnHome: Story = {
+  render: ({ onSettings }) => <ContextBar onSettings={onSettings} />,
+  play: async ({ canvas, args }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Settings" }));
+    await expect(args.onSettings).toHaveBeenCalledOnce();
+    await expect(canvas.queryByRole("status")).toBeNull();
   },
 };
 
@@ -194,6 +207,8 @@ export const ArrowKeys: Story = {
     await expect(canvas.getByRole("button", { name: "Layout Default" })).toHaveFocus();
     await userEvent.keyboard("{ArrowRight}");
     await expect(canvas.getByRole("button", { name: "As admin" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect(canvas.getByRole("button", { name: "Settings" })).toHaveFocus();
     await userEvent.keyboard("{ArrowRight}");
     await expect(canvas.getByRole("button", { name: "Namespace All namespaces" })).toHaveFocus();
   },

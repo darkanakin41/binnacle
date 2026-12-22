@@ -1,10 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { addProblems } from "../../../theme/status";
 import { Input } from "../../atoms/Input/Input";
 import { Kbd } from "../../atoms/Kbd/Kbd";
 import { editable } from "../../../keyboard/keys";
-import { SidebarGroup, type Badge, type Problems, type SidebarItem } from "../SidebarGroup/SidebarGroup";
-import { findKinds, groupKinds, GROUPS, type KindGroup, type ServedKind, type SidebarKind } from "./kinds";
+import { SidebarEntry, SidebarGroup, type Badge, type Problems, type SidebarItem } from "../SidebarGroup/SidebarGroup";
+import { findKinds, groupKinds, GROUPS, kindId, OVERVIEW, shortName, type KindGroup, type ServedKind, type SidebarKind } from "./kinds";
 import "./Sidebar.css";
 
 type Props = {
@@ -90,9 +90,21 @@ const sumProblems = (kinds: SidebarKind[], problems: Record<string, Problems>) =
 export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail, currentId, onSelect, counts = {}, problems = {} }: Props) {
   // The kind finder's text; null while it is closed.
   const [query, setQuery] = useState<string | null>(null);
-  const { groups, custom, all } = groupKinds(kinds);
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  const search = (text: string | null) => {
+    setQuery(text);
+    setActive(0);
+  };
+  const { all, ...grouped } = groupKinds(kinds);
   const byId = new Map(all.map((kind) => [kind.id, kind]));
   const pinnedKinds = pinned.flatMap((id) => byId.get(id) ?? []);
+  // A pinned kind shows under Pinned only, so one entry at most is the current one.
+  const unpinned = (groups: KindGroup[]) =>
+    groups.map((group) => ({ ...group, kinds: group.kinds.filter((kind) => !pinned.includes(kind.id)) })).filter((group) => group.kinds.length > 0);
+  const groups = unpinned(grouped.groups);
+  const custom = unpinned(grouped.custom);
+  const overview = kindId(OVERVIEW);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -102,12 +114,16 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
       } else if (event.key === ":" && !editable(event.target)) {
         event.preventDefault();
         if (rail) onToggleRail();
-        setQuery("");
+        search("");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [rail, onToggleRail]);
+
+  useEffect(() => {
+    document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [listId, active]);
 
   const item = (kind: SidebarKind): SidebarItem => ({
     id: kind.id,
@@ -134,7 +150,7 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
   const customKinds = custom.flatMap((crds) => crds.kinds);
 
   if (rail) {
-    const railGroups: KindGroup[] = [...groups, ...(custom.length ? [{ id: "custom", title: "Custom resources", kinds: customKinds }] : [])];
+    const railGroups: KindGroup[] = [...(pinnedKinds.length ? [{ id: "pinned", title: "Pinned", kinds: pinnedKinds }] : []), ...groups, ...(custom.length ? [{ id: "custom", title: "Custom resources", kinds: customKinds }] : [])];
     return (
       <nav className="sidebar rail" aria-label="Resources" data-region="sidebar">
         <button type="button" className="rmini" aria-label="Expand sidebar (Ctrl B)" title="Expand sidebar (Ctrl B)" onClick={onToggleRail}>
@@ -147,7 +163,7 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
           title="Go to kind (:)"
           onClick={() => {
             onToggleRail();
-            setQuery("");
+            search("");
           }}
         >
           {SEARCH}
@@ -176,12 +192,10 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
     );
   }
 
-  const matches =
-    query === null
-      ? []
-      : findKinds(all, query);
+  const matches = query === null ? [] : findKinds(all, query);
+  const chosen = Math.min(active, matches.length - 1);
   const pick = (id: string) => {
-    setQuery(null);
+    search(null);
     onSelect(id);
   };
 
@@ -189,7 +203,7 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
     <nav className="sidebar" aria-label="Resources" data-region="sidebar">
       <div className="rtop">
         {query === null ? (
-          <button type="button" className="find" onClick={() => setQuery("")}>
+          <button type="button" className="find" onClick={() => search("")}>
             {SEARCH}
             <span>Go to kind</span>
             <Kbd>:</Kbd>
@@ -197,15 +211,27 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
         ) : (
           <Input
             autoFocus
+            role="combobox"
             aria-label="Go to kind"
+            aria-expanded={matches.length > 0}
+            aria-controls={listId}
+            aria-activedescendant={matches.length > 0 ? `${listId}-${chosen}` : undefined}
+            aria-autocomplete="list"
+            autoComplete="off"
+            spellCheck={false}
             placeholder="Go to kind"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => search(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Escape") setQuery(null);
-              if (event.key === "Enter" && matches[0]) pick(matches[0].id);
+              const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+              if (step && matches.length > 0) {
+                event.preventDefault();
+                setActive((chosen + step + matches.length) % matches.length);
+              }
+              if (event.key === "Escape") search(null);
+              if (event.key === "Enter" && matches[chosen]) pick(matches[chosen].id);
             }}
-            onBlur={() => query === "" && setQuery(null)}
+            onBlur={() => query === "" && search(null)}
           />
         )}
         <button type="button" className="rmini" aria-label="Collapse sidebar (Ctrl B)" title="Collapse sidebar (Ctrl B)" onClick={onToggleRail}>
@@ -214,8 +240,12 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
       </div>
       {query === null ? (
         <div className="rnav">
+          {byId.has(overview) && !pinned.includes(overview) && <SidebarEntry item={item(byId.get(overview)!)} currentId={currentId} onSelect={onSelect} />}
           {pinnedKinds.length > 0 && group("pinned", "Pinned", pinnedKinds)}
-          {groups.map(({ id, title, kinds: groupKinds }) => group(id, title, groupKinds))}
+          {groups.map(({ id, title, kinds }) => {
+            const others = kinds.filter((kind) => kind.id !== overview);
+            return others.length > 0 && group(id, title, others);
+          })}
           {custom.length > 0 &&
             group(
               "custom",
@@ -226,13 +256,24 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
             )}
         </div>
       ) : (
-        <div className="rnav" role="group" aria-label="Matching kinds">
-          {matches.map((kind) => (
-            <button key={kind.id} type="button" className="ritem match" title={kind.id} onClick={() => pick(kind.id)}>
-              <span className="tl">{kind.label}</span>
-              <span className="n">{kind.group || "core"}</span>
-            </button>
-          ))}
+        <div className="rnav">
+          <div id={listId} role="listbox" aria-label="Matching kinds">
+            {matches.map((kind, i) => (
+              <div
+                key={kind.id}
+                id={`${listId}-${i}`}
+                role="option"
+                aria-selected={i === chosen}
+                className="ritem match"
+                title={kind.id}
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => pick(kind.id)}
+              >
+                <span className="tl">{kind.label}</span>
+                <span className="n">{shortName(kind.id) ?? (kind.group || "core")}</span>
+              </div>
+            ))}
+          </div>
           {matches.length === 0 && <p className="rnote">No kind matches</p>}
         </div>
       )}

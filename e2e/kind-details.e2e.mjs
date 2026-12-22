@@ -15,7 +15,7 @@ before(async () => {
 });
 
 after(async () => {
-  // The default layout shows Home, which the next e2e files expect. A failed reset must still stop the app, or
+  // The next e2e files expect the default layout. A failed reset must still stop the app, or
   // tauri-driver keeps the test run alive.
   try {
     await resetLayout();

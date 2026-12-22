@@ -23,15 +23,27 @@ main {
   /* Contains absolute descendants such as .sr, which would otherwise make the whole page scroll under the cluster tabs. */
   position: relative;
   overflow: auto;
-  padding: 16px;
   display: flex;
   flex-direction: column;
 }
 
-/* The workspace takes the height the settings toggle leaves. */
-main > .ws {
+main > .kmap,
+main > [role="alert"] {
+  margin: var(--s4);
+}
+
+.at-home,
+.cluster-work {
   flex: 1;
-  height: auto;
+  min-height: 0;
+}
+
+.at-home {
+  overflow: auto;
+}
+
+.cluster-work[hidden] {
+  display: none;
 }
 
 h1 {
@@ -40,10 +52,6 @@ h1 {
 
 [role="alert"] {
   color: var(--fail);
-}
-
-.settings-toggle {
-  align-self: flex-end;
 }
 
 .lead {

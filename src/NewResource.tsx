@@ -78,7 +78,9 @@ export function NewResource({ context, group, kind, namespace, readOnly, onYaml,
         </form>
       ) : (
         <Button size="sm" onClick={start} disabled={!!denied} aria-describedby={denied ? reasonId : undefined}>
-          Create {kind}
+          <span>
+            Create<span className="rlist-create-kind"> {kind}</span>
+          </span>
         </Button>
       )}
       {error && (

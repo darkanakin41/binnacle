@@ -130,8 +130,59 @@ export function groupKinds(served: ServedKind[]): { groups: KindGroup[]; custom:
   };
 }
 
-/** The kinds whose label, kind or plural contains `text`, ignoring case, by label: the kind finder and the palette. */
-export const findKinds = (kinds: SidebarKind[], text: string) =>
-  kinds
-    .filter((kind) => [kind.label, kind.kind, kind.plural].some((name) => name.toLowerCase().includes(text.toLowerCase())))
-    .sort((a, b) => a.label.localeCompare(b.label));
+// Discovery drops the short names in kube-rs, so the ones of kubectl for the built-in kinds, and of the common operators.
+const SHORT_NAMES: Record<string, string> = {
+  "/ConfigMap": "cm",
+  "/Endpoints": "ep",
+  "/Event": "ev",
+  "/LimitRange": "limits",
+  "/Namespace": "ns",
+  "/Node": "no",
+  "/PersistentVolume": "pv",
+  "/PersistentVolumeClaim": "pvc",
+  "/Pod": "po",
+  "/ReplicationController": "rc",
+  "/ResourceQuota": "quota",
+  "/Service": "svc",
+  "/ServiceAccount": "sa",
+  "apiextensions.k8s.io/CustomResourceDefinition": "crd",
+  "apps/DaemonSet": "ds",
+  "apps/Deployment": "deploy",
+  "apps/ReplicaSet": "rs",
+  "apps/StatefulSet": "sts",
+  "autoscaling/HorizontalPodAutoscaler": "hpa",
+  "batch/CronJob": "cj",
+  "certificates.k8s.io/CertificateSigningRequest": "csr",
+  "networking.k8s.io/Ingress": "ing",
+  "networking.k8s.io/NetworkPolicy": "netpol",
+  "policy/PodDisruptionBudget": "pdb",
+  "scheduling.k8s.io/PriorityClass": "pc",
+  "storage.k8s.io/StorageClass": "sc",
+  "argoproj.io/Application": "app",
+  "argoproj.io/ApplicationSet": "appset",
+  "argoproj.io/AppProject": "appproj",
+  "cert-manager.io/Certificate": "cert",
+};
+
+/** The short name kubectl takes for a kind, if the app knows it. */
+export const shortName = (id: string): string | undefined => SHORT_NAMES[id];
+
+/**
+ * The kinds whose label, kind, plural or short name contains `text`, ignoring case: the kind finder and the palette.
+ * The kind of that exact name comes first, then those that start with it; a kind of the built-in groups before another of the same name.
+ */
+export function findKinds(kinds: SidebarKind[], text: string): SidebarKind[] {
+  const wanted = text.trim().toLowerCase();
+  const rank = (kind: SidebarKind) => {
+    const names = [kind.label, kind.kind, kind.plural, shortName(kind.id) ?? kind.kind].map((name) => name.toLowerCase());
+    if (names.includes(wanted)) return 0;
+    if (names.some((name) => name.startsWith(wanted))) return 1;
+    return names.some((name) => name.includes(wanted)) ? 2 : 3;
+  };
+  const other = ({ id }: SidebarKind) => Number(!GROUPS.some((group) => group.kinds.includes(id)));
+  return kinds
+    .map((kind) => ({ kind, rank: rank(kind) }))
+    .filter(({ rank }) => rank < 3)
+    .sort((a, b) => a.rank - b.rank || a.kind.label.localeCompare(b.kind.label) || other(a.kind) - other(b.kind))
+    .map(({ kind }) => kind);
+}

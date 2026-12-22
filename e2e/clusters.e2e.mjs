@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { By, until } from "selenium-webdriver";
-import { startApp, stopApp } from "./support/app.mjs";
+import { goHome, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 
@@ -21,6 +21,7 @@ test("lists the k3d cluster on Home and opens it", async () => {
 
   await (await card()).findElement(By.xpath('.//button[.="Connect" or .="Open"]')).click();
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
+  await goHome(driver);
   assert.match(await text(".hc-state"), /^Reachable · \d+ ms$/);
   assert.match(await text(".hc-snap"), /k3s v1\.\d+/);
 });
