@@ -858,13 +858,7 @@ fn connection_overrides(
 /// Saves the Settings > Appearance theme to `theme.json` in the app config directory.
 #[tauri::command]
 fn save_theme(app: tauri::AppHandle, theme: String) -> Result<(), String> {
-    let dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| error.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    let json = serde_json::to_vec(&theme).map_err(|error| error.to_string())?;
-    std::fs::write(dir.join(THEME_FILE), json).map_err(|error| error.to_string())
+    save_config(&app, THEME_FILE, &theme.into())
 }
 
 const THEME_FILE: &str = "theme.json";
@@ -972,11 +966,38 @@ fn save_config(
     value: &serde_json::Value,
 ) -> Result<(), String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    write_settings(&dir, file, value).map_err(|e| e.to_string())
+}
+
+/// Writes `file` in `dir` readable by the user only: a setting can hold a proxy URL with a password.
+fn write_settings(
+    dir: &std::path::Path,
+    file: &str,
+    value: &serde_json::Value,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
     // Written aside then renamed, so a crash mid-write keeps the previous file.
     let partial = dir.join(format!("{file}.partial"));
-    std::fs::write(&partial, value.to_string()).map_err(|e| e.to_string())?;
-    std::fs::rename(&partial, dir.join(file)).map_err(|e| e.to_string())
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut written = options.open(&partial)?;
+    // The mode above applies to a new file only, not to one a crash left behind.
+    #[cfg(unix)]
+    written.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    std::io::Write::write_all(&mut written, value.to_string().as_bytes())?;
+    std::fs::rename(&partial, dir.join(file))
+}
+
+/// Makes the settings files that earlier versions wrote readable by the user only.
+#[cfg(unix)]
+fn restrict_settings(dir: &std::path::Path) {
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    for path in files.map(|file| file.path()).filter(|path| path.is_file()) {
+        // A file that is not ours to change stays as it is: the app still reads it.
+        let _ = std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -993,6 +1014,10 @@ pub fn run() {
         .manage(forward::Forwards::default())
         .manage(promql::RangeQueries::default())
         .setup(|app| {
+            #[cfg(unix)]
+            if let Ok(dir) = app.path().app_config_dir() {
+                restrict_settings(&dir);
+            }
             table::flush_every_batch(app.handle().clone());
             logs::flush_every_batch(app.handle().clone());
             // A cache: an unreadable file starts over, and the next connection replaces it.
@@ -1140,6 +1165,29 @@ mod tests {
                 .unwrap_err()
                 .starts_with("Not a kubeconfig")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_files_are_readable_by_the_user_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("binnacle-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mode = |file: &str| {
+            let metadata = std::fs::metadata(dir.join(file)).unwrap();
+            metadata.permissions().mode() & 0o777
+        };
+        for file in ["old.json", "new.json.partial"] {
+            std::fs::write(dir.join(file), "a longer text than the new one").unwrap();
+            std::fs::set_permissions(dir.join(file), PermissionsExt::from_mode(0o644)).unwrap();
+        }
+        super::write_settings(&dir, "new.json", &serde_json::json!({ "a": 1 })).unwrap();
+        super::restrict_settings(&dir);
+        let saved = std::fs::read_to_string(dir.join("new.json")).unwrap();
+        let modes = (mode("new.json"), mode("old.json"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(saved, r#"{"a":1}"#);
+        assert_eq!(modes, (0o600, 0o600));
     }
 
     #[test]
