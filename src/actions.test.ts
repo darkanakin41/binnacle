@@ -14,6 +14,8 @@ test("each kind offers its actions, and every kind can be deleted", () => {
   expect(objectActions("", "ConfigMap", object())).toEqual(["delete"]);
   expect(objectActions("e2e.binnacle.dev", "Deployment", object())).toEqual(["delete"]);
   expect(objectActions("external-secrets.io", "ExternalSecret", object())).toEqual(["force-sync", "delete"]);
+  expect(objectActions("batch", "CronJob", object())).toEqual(["run", "suspend", "delete"]);
+  expect(objectActions("batch", "CronJob", object({ suspend: true }))).toEqual(["run", "resume", "delete"]);
   expect(objectActions("cert-manager.io", "Certificate", object())).toEqual(["renew", "delete"]);
   expect(objectActions("argoproj.io", "Application", object())).toEqual(["sync", "refresh", "delete"]);
 });
@@ -47,16 +49,21 @@ test("each action follows the policy of its kind of risk", () => {
   expect(actionCheck("sync", "Application", 0, "production")).toEqual({ allowed: true, type: "object" });
   expect(actionCheck("sync", "Application", 0, "none", { checks: { "force-sync": "type" } })).toEqual({ allowed: true, type: "object" });
   expect(actionCheck("refresh", "Application", 0, "production")).toEqual({ allowed: true });
+  expect(actionCheck("run", "CronJob", 0, "production")).toEqual({ allowed: true, type: "object" });
+  expect(actionCheck("suspend", "CronJob", 0, "production")).toEqual({ allowed: true, type: "object" });
+  expect(actionCheck("resume", "CronJob", 0, "production")).toEqual({ allowed: true });
 });
 
-test("scaling a managed object up is an apply over it", () => {
+test("scaling a managed object up, or suspending or resuming it, is an apply over it", () => {
+  for (const action of ["suspend", "resume"] as const)
+    expect(actionCheck(action, "CronJob", 0, "development", { checks: { "apply-managed": "type" } }, true)).toEqual({ allowed: true, type: "object" });
   expect(actionCheck("scale", "Deployment", 3, "production", {}, true)).toEqual({ allowed: true, type: "object" });
   expect(actionCheck("scale", "Deployment", 3, "development", { checks: { "apply-managed": "type" } }, true)).toEqual({ allowed: true, type: "object" });
   expect(actionCheck("restart", "Deployment", 0, "development", {}, true)).toEqual({ allowed: true });
 });
 
 test("read-only mode refuses every action, the plain ones too", () => {
-  for (const action of ["scale", "restart", "renew", "refresh", "sync", "cordon", "uncordon", "drain", "force-sync", "delete"] as const)
+  for (const action of ["scale", "restart", "run", "suspend", "resume", "renew", "refresh", "sync", "cordon", "uncordon", "drain", "force-sync", "delete"] as const)
     expect(actionCheck(action, "Node", 2, "development", { readOnly: true }).allowed).toBe(false);
 });
 

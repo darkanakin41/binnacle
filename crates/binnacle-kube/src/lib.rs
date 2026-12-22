@@ -20,6 +20,7 @@ pub mod packs;
 pub mod promql;
 pub mod provenance;
 pub mod relations;
+pub mod revisions;
 mod schedule;
 pub mod search;
 pub mod secrets;

@@ -4,7 +4,7 @@ import { duration, formatCpu, formatDuration, formatMemory, PRESETS, spanOf, typ
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { Button } from "../../atoms/Button/Button";
 import { Segmented } from "../../molecules/Segmented/Segmented";
-import { TimeChart } from "../../molecules/TimeChart/TimeChart";
+import { TimeChart, type Rollout } from "../../molecules/TimeChart/TimeChart";
 import { Section } from "../ResourceDetail/Section";
 import "./MetricsHistory.css";
 
@@ -20,6 +20,8 @@ type Props = {
   live?: ReactNode;
   /** The top pods of a node. */
   pods?: ((span: Span, signal: AbortSignal) => Promise<TopPod[]>) | Problem;
+  /** The rollouts to mark on the charts, read again with each range. */
+  rollouts?: () => Promise<Rollout[]>;
   /** Shown after the charts, such as the pressure of a node. */
   children?: ReactNode;
   initialRange?: TimeRange;
@@ -32,10 +34,21 @@ const toInput = (seconds: number) => new Date(seconds * 1000 - new Date().getTim
 const fromInput = (value: string) => new Date(value).getTime() / 1000;
 
 /** The history of a pod, a node or an HPA over a time range, a chart per panel, each queried once it scrolls into view. */
-export function MetricsHistory({ panels, source, live, pods, children, initialRange = { last: 3600 }, onSettings }: Props) {
+export function MetricsHistory({ panels, source, live, pods, rollouts, children, initialRange = { last: 3600 }, onSettings }: Props) {
   const [range, setRange] = useState<TimeRange>(initialRange);
   const [mode, setMode] = useState<string>(PRESETS.find((preset) => "last" in initialRange && preset.last === initialRange.last)?.label ?? "custom");
   const [custom, setCustom] = useState(() => ({ start: toInput(Date.now() / 1000 - 3600), end: toInput(Date.now() / 1000) }));
+
+  const [marks, setMarks] = useState<Rollout[]>([]);
+
+  useEffect(() => {
+    let current = true;
+    // Without the right to read the workload, the charts only lack their marks.
+    rollouts?.().then((read) => current && setMarks(read), () => {});
+    return () => {
+      current = false;
+    };
+  }, [JSON.stringify(range)]);
 
   const choose = (value: string) => {
     setMode(value);
@@ -74,7 +87,7 @@ export function MetricsHistory({ panels, source, live, pods, children, initialRa
         <>
           <div className="history-panels">
             {panels.map((panel) => (
-              <PanelView key={panel.id} panel={panel} range={range} onShorter={shorter && (() => choose(shorter.label))} shorter={shorter?.label} onSettings={onSettings} />
+              <PanelView key={panel.id} panel={panel} range={range} rollouts={marks} onShorter={shorter && (() => choose(shorter.label))} shorter={shorter?.label} onSettings={onSettings} />
             ))}
           </div>
           {children}
@@ -141,13 +154,13 @@ const timeoutProblem = (span: Span): Problem => ({
 
 const noPoints = ({ lines }: Drawn) => lines.every(({ points }) => points.length === 0);
 
-function PanelView({ panel, range, onShorter, shorter, onSettings }: { panel: Panel; range: TimeRange; onShorter?: () => void; shorter?: string; onSettings?: OnSettings }) {
+function PanelView({ panel, range, rollouts, onShorter, shorter, onSettings }: { panel: Panel; range: TimeRange; rollouts: Rollout[]; onShorter?: () => void; shorter?: string; onSettings?: OnSettings }) {
   const { ref, loaded } = useLoad(panel.load, range, noPoints);
   const { data, span, problem, timedOut } = loaded;
   return (
     <div ref={ref} className={panel.wide ? "wide" : undefined}>
       {data && span ? (
-        <TimeChart title={panel.title} {...span} lines={data.lines.filter(({ points }) => points.length > 0)} kills={data.kills} references={panel.references} format={panel.format} wide={panel.wide} />
+        <TimeChart title={panel.title} {...span} lines={data.lines.filter(({ points }) => points.length > 0)} kills={data.kills} rollouts={rollouts} references={panel.references} format={panel.format} wide={panel.wide} />
       ) : timedOut && span ? (
         <ProblemCard
           title={panel.title}

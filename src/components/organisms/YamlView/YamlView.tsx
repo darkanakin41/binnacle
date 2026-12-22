@@ -23,20 +23,23 @@ type Props = {
   /** Controls the edit mode from outside, such as the Edit YAML action of the detail header. */
   editing?: boolean;
   onEditing?: (editing: boolean) => void;
+  /** The version of the object the edit starts from, such as a rollback: it opens on the review of its changes. */
+  proposed?: unknown;
   /** An edit was applied, which ends it; absent, it only ends. */
   onApplied?: () => void;
 };
 
 /** The object as read-only YAML: highlighted, with folding, search (Ctrl F) and copy, and Edit when `edit` is given. */
-export function YamlView({ object, label, edit, onApplied, ...controlled }: Props) {
+export function YamlView({ object, label, edit, proposed, onApplied, ...controlled }: Props) {
   // No line width: long values such as annotations stay on one line, as kubectl prints them.
   const text = useMemo(() => stringify(object, { lineWidth: 0 }), [object]);
+  const proposal = useMemo(() => (proposed ? stringify(proposed, { lineWidth: 0 }) : undefined), [proposed]);
   const readAt = useMemo(() => new Date(), [object]);
   const [own, setOwn] = useState(false);
   const editing = controlled.editing ?? own;
   const setEditing = controlled.onEditing ?? setOwn;
   return editing && edit ? (
-    <YamlEdit text={text} object={object as Named} readAt={readAt} label={label} edit={edit} onClose={() => setEditing(false)} onApplied={onApplied} />
+    <YamlEdit text={text} proposed={proposal} object={object as Named} readAt={readAt} label={label} edit={edit} onClose={() => setEditing(false)} onApplied={onApplied} />
   ) : (
     <Reader text={text} label={label} onEdit={edit && (() => setEditing(true))} denied={edit?.denied} />
   );

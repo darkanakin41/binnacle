@@ -3,7 +3,7 @@ import type { KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { confirmation, type Confirmation, type Safety } from "./safety";
 
 /** What the detail header offers on one object. */
-export type ObjectAction = "scale" | "restart" | "renew" | "refresh" | "sync" | "cordon" | "uncordon" | "drain" | "force-sync" | "delete";
+export type ObjectAction = "scale" | "restart" | "run" | "suspend" | "resume" | "renew" | "refresh" | "sync" | "cordon" | "uncordon" | "drain" | "force-sync" | "delete";
 
 const SCALES = ["apps/Deployment", "apps/StatefulSet", "apps/ReplicaSet"];
 const RESTARTS = ["apps/Deployment", "apps/StatefulSet", "apps/DaemonSet"];
@@ -28,6 +28,7 @@ export function objectActions(group: string, kind: string, object: KubeObject): 
   const actions: ObjectAction[] = [];
   if (SCALES.includes(id)) actions.push("scale");
   if (RESTARTS.includes(id)) actions.push("restart");
+  if (id === "batch/CronJob") actions.push("run", object.spec?.suspend ? "resume" : "suspend");
   if (id === "cert-manager.io/Certificate") actions.push("renew");
   if (id === "argoproj.io/Application") actions.push("sync", "refresh");
   if (id === "/Node") actions.push(object.spec?.unschedulable ? "uncordon" : "cordon", "drain");
@@ -40,6 +41,7 @@ export function objectActions(group: string, kind: string, object: KubeObject): 
 export function actionCheck(action: ObjectAction, kind: string, replicas: number, environment: Environment, safety?: Safety, managed = false): Confirmation {
   switch (action) {
     case "restart":
+    case "run":
       return confirmation("restart", "object", environment, safety);
     case "force-sync":
     case "renew":
@@ -53,8 +55,13 @@ export function actionCheck(action: ObjectAction, kind: string, replicas: number
     case "scale":
       if (replicas === 0) return confirmation("scale-to-zero", "object", environment, safety);
       if (managed) return confirmation("apply-managed", "object", environment, safety);
+      break;
+    case "suspend":
+      return confirmation(managed ? "apply-managed" : "restart", "object", environment, safety);
+    case "resume":
+      if (managed) return confirmation("apply-managed", "object", environment, safety);
   }
-  // Scaling up, uncordoning or a refresh destroys nothing: a plain confirm, in production too, and still none in read-only mode.
+  // Scaling up, resuming, uncordoning or a refresh destroys nothing: a plain confirm, in production too, and still none in read-only mode.
   const plain = confirmation("restart", "object", environment, safety);
   return plain.allowed ? { allowed: true } : plain;
 }

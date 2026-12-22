@@ -218,3 +218,26 @@
 .rlist-note .btn {
   margin-left: auto;
 }
+
+.rlist-mark {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+.rlist-mark input {
+  margin: 0;
+}
+
+.rlist-marked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t12);
+}
+
+.rlist-marked.some {
+  padding: var(--s2) var(--s4);
+  border-top: 1px solid var(--line);
+}

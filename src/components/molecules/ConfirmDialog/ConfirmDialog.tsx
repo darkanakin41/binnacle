@@ -13,7 +13,8 @@ type Props = {
   prod?: boolean;
   /** What the action does. */
   children: ReactNode;
-  confirmLabel: string;
+  /** Absent once there is nothing left to confirm: only the way out stays. */
+  confirmLabel?: string;
   /** Names the way out when "Cancel" does not say it, such as "Keep editing". */
   cancelLabel?: string;
   /** Starts on the way out, as production does, so a stray Enter does nothing. */
@@ -51,6 +52,11 @@ export function ConfirmDialog(props: Props) {
     }
   }, [open, prod, focusCancel]);
 
+  // The button that had the focus is gone.
+  useEffect(() => {
+    if (open && !confirmLabel) cancel.current?.focus();
+  }, [open, !confirmLabel]);
+
   return (
     <dialog
       ref={dialog}
@@ -64,7 +70,7 @@ export function ConfirmDialog(props: Props) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (allowed && !busy) onConfirm();
+          if (allowed && !busy && confirmLabel) onConfirm();
         }}
       >
         <h2 id={`${id}-title`}>{title}</h2>
@@ -95,9 +101,11 @@ export function ConfirmDialog(props: Props) {
           <Button ref={cancel} variant="ghost" onClick={onCancel}>
             {cancelLabel}
           </Button>
-          <Button ref={confirm} type="submit" variant={confirmVariant} disabled={!allowed} loading={busy}>
-            {confirmLabel}
-          </Button>
+          {confirmLabel && (
+            <Button ref={confirm} type="submit" variant={confirmVariant} disabled={!allowed} loading={busy}>
+              {confirmLabel}
+            </Button>
+          )}
         </div>
       </form>
     </dialog>

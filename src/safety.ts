@@ -21,7 +21,7 @@ export type Safety = {
 export const ACTIONS: { action: Action; label: string; scope: Scope }[] = [
   { action: "delete", label: "Delete a resource", scope: "object" },
   { action: "scale-to-zero", label: "Scale to 0", scope: "object" },
-  { action: "restart", label: "Restart a workload", scope: "object" },
+  { action: "restart", label: "Restart a workload, run or suspend a CronJob", scope: "object" },
   { action: "force-sync", label: "Force sync, renew, Argo CD sync or rollback", scope: "object" },
   { action: "helm", label: "Upgrade or roll back a Helm release", scope: "object" },
   { action: "apply-managed", label: "Apply over a managed resource", scope: "object" },

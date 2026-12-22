@@ -23,6 +23,8 @@ import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
 import { ResourceMetrics } from "./ResourceMetrics";
 import { useLiveObject } from "./liveObject";
+import { Revisions } from "./RevisionsView";
+import type { Revision } from "./revisions";
 import { onPath, Relations, useRelations } from "./Relations";
 import { ArgoDiff, ArgoHistory } from "./ArgoCd";
 import type { ShellTarget } from "./PodShell";
@@ -66,6 +68,9 @@ type Props = {
 const LABELS: Record<ObjectAction, { verb: string; done: string; button?: string }> = {
   scale: { verb: "Scale", done: "Scaled" },
   restart: { verb: "Restart", done: "Restarted" },
+  run: { verb: "Run", done: "Run started", button: "Run now" },
+  suspend: { verb: "Suspend", done: "Suspended" },
+  resume: { verb: "Resume", done: "Resumed" },
   renew: { verb: "Renew", done: "Renewal requested", button: "Renew now" },
   refresh: { verb: "Refresh", done: "Refresh requested" },
   sync: { verb: "Sync", done: "Sync requested" },
@@ -78,6 +83,9 @@ const LABELS: Record<ObjectAction, { verb: string; done: string; button?: string
 
 const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
   restart: "Its rollout replaces the pods, one by one for a rolling update.",
+  run: "Creates a Job from its template now, beside its schedule, and opens the logs of the Job.",
+  suspend: "It starts no Job on its schedule until it is resumed. A Job in progress goes on.",
+  resume: "It starts its Jobs on its schedule again.",
   renew: "cert-manager issues it again now, through a new CertificateRequest. Its Secret gets the new certificate once issued.",
   refresh: "Argo CD compares it with Git again now, rather than at its next poll. Nothing on the cluster changes.",
   sync: "Argo CD applies what Git holds to the cluster now. Your Kubernetes RBAC on Applications allows this; Argo CD projects and roles do not apply.",
@@ -117,7 +125,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const [lastRead, setLastRead] = useState<number>();
   const [replicaSets, setReplicaSets] = useState<number>();
   // The apply of a managed object waits on its confirm.
-  const [confirmingApply, setConfirmingApply] = useState<{ force: boolean; resolve: () => void; reject: (refusal: { kind: string; message: string }) => void }>();
+  const [confirmingApply, setConfirmingApply] = useState<{ force: boolean; revision?: number; resolve: () => void; reject: (refusal: { kind: string; message: string }) => void }>();
 
   useEffect(() => {
     let current = true;
@@ -169,8 +177,9 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const actions = object ? objectActions(group, kind, object).filter((action) => actionCheck(action, kind, 1, environment, settings?.safety).allowed) : [];
   const offers = (...some: ObjectAction[]) => some.some((action) => actions.includes(action));
   const deleteDenied = useDenial(offers("delete") ? "delete" : undefined, resource);
-  const patchDenied = useDenial(offers("restart", "refresh", "cordon", "uncordon", "drain") ? "patch" : undefined, resource);
+  const patchDenied = useDenial(offers("restart", "suspend", "resume", "refresh", "cordon", "uncordon", "drain") ? "patch" : undefined, resource);
   const scaleDenied = useDenial(offers("scale") ? "patch" : undefined, resource, "scale");
+  const runDenied = useDenial(offers("run") ? "create" : undefined, { context, group: "batch", kind: "Job", namespace, name: "" });
   // Force sync annotates the ExternalSecret, which is the Secret's controller when the detail shows a Secret.
   const externalSecret = object && externalSecretOf(group, kind, object);
   const syncDenied = useDenial(offers("force-sync") ? "patch" : undefined, { context, group: "external-secrets.io", kind: "ExternalSecret", namespace, name: externalSecret ?? "" });
@@ -183,6 +192,8 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const denialOf = (action: ObjectAction) =>
     action === "delete"
       ? deleteDenied
+      : action === "run"
+        ? runDenied
       : action === "scale"
         ? scaleDenied
         : action === "drain"
@@ -199,7 +210,8 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const reasonId = useId();
   const guard = useMemo(() => detail && editGuard(detail.object, detail.provenance, detail.argoApplication), [detail]);
   const check = running && actionCheck(running.action, kind, running.replicas, environment, settings?.safety, !!guard);
-  const applyCheck = confirmation("apply-managed", "object", environment, settings?.safety);
+  // A rollback replaces the pods, as a restart does.
+  const applyCheck = confirmation(confirmingApply?.revision !== undefined && !guard && !confirmingApply.force ? "restart" : "apply-managed", "object", environment, settings?.safety);
   // The parent passes a new onOpen on each render; a new edit would load the schema again.
   const open = useRef(onOpen);
   open.current = onOpen;
@@ -247,28 +259,26 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
       (reason: ConnectError) => setResult({ title: "Certificate not copied", at: new Date(), failure: reason.message }),
     );
   // Apply always goes through the diff and the dry run of the YAML view, as production requires.
-  const edit = useMemo<Edit | undefined>(
-    () =>
-      readOnly
-        ? undefined
-        : {
-            secret,
-            schema: () => invoke("resource_schema", { context, group, kind }),
-            foreignFields: (object) => invoke("foreign_fields", { context, group, kind, namespace, name, object }),
-            save: (object, dryRun, force) => {
-              // Read again after an apply, so the health and the related objects follow the change too.
-              const apply = () =>
-                invoke<void>("apply_resource", { context, group, kind, namespace, name, object, force, dryRun }).then(() => {
-                  if (dryRun) return;
-                  setResult({ title: "Applied", at: new Date(), before: latest.current, managed: true });
-                  setReads((count) => count + 1);
-                });
-              return dryRun || (!guard && !force) ? apply() : new Promise<void>((resolve, reject) => setConfirmingApply({ force, resolve, reject })).then(apply);
-            },
-            reload: () => setReads((count) => count + 1),
-            denied: editDenied,
-            guard: guard ? (copyPatch) => <EditGuard guard={guard} onOpen={(ref) => open.current({ context, ...ref })} onCopyPatch={copyPatch} /> : undefined,
-          },
+  const editOf = (revision?: number): Edit => ({
+    secret,
+    schema: () => invoke("resource_schema", { context, group, kind }),
+    foreignFields: (object) => invoke("foreign_fields", { context, group, kind, namespace, name, object }),
+    save: (object, dryRun, force) => {
+      // Read again after an apply, so the health and the related objects follow the change too.
+      const apply = () =>
+        invoke<void>("apply_resource", { context, group, kind, namespace, name, object, force, dryRun }).then(() => {
+          if (dryRun) return;
+          setResult({ title: revision === undefined ? "Applied" : `Rolled back to revision ${revision}`, at: new Date(), before: latest.current, managed: true });
+          setReads((count) => count + 1);
+        });
+      return dryRun || (!guard && !force && revision === undefined) ? apply() : new Promise<void>((resolve, reject) => setConfirmingApply({ force, revision, resolve, reject })).then(apply);
+    },
+    reload: () => setReads((count) => count + 1),
+    denied: editDenied,
+    guard: guard ? (copyPatch) => <EditGuard guard={guard} onOpen={(ref) => open.current({ context, ...ref })} onCopyPatch={copyPatch} /> : undefined,
+  });
+  const edit = useMemo(
+    () => (readOnly ? undefined : editOf()),
     [readOnly, editDenied, secret, context, group, kind, namespace, name, guard],
   );
 
@@ -332,6 +342,13 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         ? invoke<void>("scale_resource", { ...target, replicas })
         : action === "restart"
           ? invoke<void>("restart_resource", target)
+          : action === "run"
+            ? invoke<KubeObject>("run_cron_job", { context, namespace, name }).then((job) => {
+                const selector = selectorOf(job);
+                if (selector) onLogs({ context, namespace, label: `job/${job.metadata.name}`, selector, containers: containersOf(job) });
+              })
+          : action === "suspend" || action === "resume"
+            ? invoke<void>("suspend_cron_job", { context, namespace, name, suspended: action === "suspend" })
           : action === "renew"
             ? invoke<void>("renew_certificate", { context, namespace, name })
           : action === "refresh"
@@ -353,7 +370,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
           return onDeleted?.();
         }
         const { done } = LABELS[action];
-        setResult({ title: action === "scale" ? `${done} to ${replicas}` : done, at: new Date(), before: latest.current, managed: action === "scale" });
+        setResult({ title: action === "scale" ? `${done} to ${replicas}` : done, at: new Date(), before: latest.current, managed: ["scale", "suspend", "resume"].includes(action) });
         setReads((count) => count + 1);
       },
       (reason: ConnectError) => setRunning({ ...running, error: reason.message }),
@@ -402,6 +419,20 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
         argoCd={
           group === "argoproj.io" && kind === "Application" && settings?.argocd?.url
             ? { diff: <ArgoDiff resource={resource} />, history: <ArgoHistory resource={resource} settings={settings} /> }
+            : undefined
+        }
+        revisions={
+          object && group === "apps" && kind === "Deployment"
+            ? (review) => (
+                <Revisions
+                  resource={resource}
+                  now={revisionOf(detail)}
+                  limit={(object.spec as { revisionHistoryLimit?: number }).revisionHistoryLimit}
+                  onRollback={edit && (({ revision, template }: Revision) => review({ object: { ...object, spec: { ...object.spec, template } }, edit: editOf(revision) }))}
+                  denied={editDenied}
+                  guard={guard && <EditGuard guard={guard} onOpen={(ref) => onOpen({ context, ...ref })} />}
+                />
+              )
             : undefined
         }
         edit={edit}
@@ -582,14 +613,17 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
               {guard && <EditGuard guard={{ ...guard, text: guard.deletion }} />}
             </>
           ) : (
-            EFFECTS[running.action]
+            <>
+              {EFFECTS[running.action]}
+              {(running.action === "suspend" || running.action === "resume") && guard && <EditGuard guard={guard} />}
+            </>
           )}
         </ConfirmDialog>
       )}
       {confirmingApply && applyCheck.allowed && (
         <ConfirmDialog
           open
-          title={`Apply to a managed ${what}?`}
+          title={confirmingApply.revision === undefined ? `Apply to a managed ${what}?` : `Roll back ${what} ${name} to revision ${confirmingApply.revision}?`}
           where={
             <span>
               {kind} <span className="mono">{name}</span> {namespace && <>in <b>{namespace}</b> </>}on <b>{cluster}</b>
@@ -597,7 +631,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
           }
           env={TAGS[environment]}
           prod={environment === "production"}
-          confirmLabel="Apply anyway"
+          confirmLabel={confirmingApply.revision === undefined ? "Apply anyway" : `Roll back ${what}`}
           typeToConfirm={applyCheck.type && name}
           onConfirm={() => {
             confirmingApply.resolve();
@@ -613,6 +647,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
               <strong>{guard.headline}.</strong> {guard.text}{" "}
             </>
           )}
+          {confirmingApply.revision !== undefined && `${EFFECTS.restart} `}
           {confirmingApply.force && "The force takes the fields you changed from the field managers that own them, which may set them back."}
         </ConfirmDialog>
       )}

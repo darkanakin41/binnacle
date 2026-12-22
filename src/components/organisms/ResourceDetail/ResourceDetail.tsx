@@ -54,6 +54,9 @@ export type LogStart = { container: string; previous: boolean };
 /** Shows a view of the detail from its header: the Logs tab, or the YAML tab in edit mode; absent when the detail has none. */
 export type DetailViews = { logs?: () => void; editYaml?: () => void };
 
+/** A change to review: the edited object, and the edit that applies it. */
+export type Draft = { object: unknown; edit: Edit };
+
 type Props = {
   /** The tab it opens at, the Overview when absent. */
   start?: string;
@@ -87,6 +90,8 @@ type Props = {
   relations?: (onGraph?: () => void) => ReactNode;
   /** The panels of the Diff and History tabs, for an Argo CD Application when the cluster has the Argo CD API. */
   argoCd?: { diff: ReactNode; history: ReactNode };
+  /** The panel of the Revisions tab of a Deployment; `review` opens a rollback as an edit of the YAML. */
+  revisions?: (review: (draft: Draft) => void) => ReactNode;
   /** Lets the user edit the YAML; absent, it stays read-only. */
   edit?: Edit;
   /** Reads the values of a Secret on reveal or copy; absent, they stay masked. */
@@ -99,11 +104,11 @@ type Props = {
  * The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its
  * events. An edit of the YAML shows alone.
  */
-export function ResourceDetail({ start = "overview", view: identity, kind, name, detail, error, onRetry, onOpen, actions, result, deleted, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
+export function ResourceDetail({ start = "overview", view: identity, kind, name, detail, error, onRetry, onOpen, actions, result, deleted, logs, metrics, relations, argoCd, revisions, edit, secret, onProvenanceRule }: Props) {
   const [view, setView] = useState(start);
   const [logStart, setLogStart] = useState<LogStart>();
   // The version in edit. A new version of the object leaves it alone: the API server refuses to apply it over that one.
-  const [editing, setEditing] = useState<KubeObject>();
+  const [editing, setEditing] = useState<{ object: KubeObject; draft?: Draft }>();
   const object = detail?.object;
   const showView = (next: string) => {
     if (next === view) return;
@@ -116,7 +121,7 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
       edit &&
       (() => {
         setView("yaml");
-        setEditing(object);
+        setEditing(object && { object });
       }),
   };
 
@@ -158,9 +163,10 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
       <section ref={root} className="detail" aria-label={`${kind} ${name}`} data-view={identity}>
         <Suspense fallback={<OpeningEditor />}>
           <YamlView
-            object={editing}
+            object={editing.object}
+            proposed={editing.draft?.object}
             label={`YAML of ${kind} ${name}`}
-            edit={edit}
+            edit={editing.draft?.edit ?? edit}
             editing
             onEditing={() => setEditing(undefined)}
             onApplied={() => {
@@ -231,8 +237,9 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
           metrics={metrics}
           relations={relations}
           argoCd={argoCd}
+          revisions={revisions?.((draft) => object && setEditing({ object, draft }))}
           edit={edit}
-          onEditing={() => setEditing(object)}
+          onEditing={() => object && setEditing({ object })}
           result={result}
           secret={secret}
         />
@@ -291,6 +298,7 @@ type ViewsProps = {
   metrics?: ReactNode;
   relations?: Props["relations"];
   argoCd?: Props["argoCd"];
+  revisions?: ReactNode;
   edit?: Edit;
   onEditing: () => void;
   result?: ReactNode;
@@ -298,7 +306,7 @@ type ViewsProps = {
 };
 
 /** The views of a loaded object, one tab each: a new view is one more entry. */
-function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metrics, relations, argoCd, edit, onEditing, result, secret }: ViewsProps) {
+function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metrics, relations, argoCd, revisions, edit, onEditing, result, secret }: ViewsProps) {
   const views = [
     {
       value: "overview",
@@ -307,6 +315,7 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metric
         <Overview detail={detail} refs={refs} onOpen={onOpen} onLogs={onLogs} onEvents={() => onView("events")} secret={secret} relations={relations?.(() => onView("relations"))} />
       ),
     },
+    ...(revisions ? [{ value: "revisions", label: "Revisions", panel: revisions }] : []),
     ...(metrics ? [{ value: "metrics", label: "Metrics", panel: metrics }] : []),
     ...(detail.object.kind === "Node" && detail.object.apiVersion === "v1"
       ? [

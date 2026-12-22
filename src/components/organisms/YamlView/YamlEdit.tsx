@@ -53,8 +53,11 @@ type Check = { state: "running" | "passed" } | { state: "refused"; refusal: Refu
 /** The fields of the edited object the heads name. */
 export type Named = { apiVersion?: string; kind?: string; metadata?: { name?: string; namespace?: string; resourceVersion?: string } };
 
-/** `creating`: `text` is the start of a new object, which the review compares with nothing and Create makes. */
-type Props = { text: string; object: Named; readAt: Date; label: string; edit: Edit; onClose: () => void; onApplied?: () => void; creating?: boolean };
+/**
+ * `creating`: `text` is the start of a new object, which the review compares with nothing and Create makes. `proposed`:
+ * the YAML the edit starts from in place of `text`, reviewed at once.
+ */
+type Props = { text: string; proposed?: string; object: Named; readAt: Date; label: string; edit: Edit; onClose: () => void; onApplied?: () => void; creating?: boolean };
 
 /** The lines a diff changes, counting a replaced line once. */
 export function changedLines(a: string, b: string): number {
@@ -72,9 +75,10 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "
  * side, and a server dry run. Apply is possible only once the dry run passed. It takes the full width of the workspace.
  * shortcut: the edit is lost when the view closes or the detail switches tab; keep drafts when users ask for it.
  */
-export function YamlEdit({ text, object: named, readAt, label, edit, onClose, onApplied = onClose, creating }: Props) {
+export function YamlEdit({ text, proposed, object: named, readAt, label, edit, onClose, onApplied = onClose, creating }: Props) {
   const parent = useRef<HTMLDivElement>(null);
-  const draft = useRef(text);
+  const start = proposed ?? text;
+  const draft = useRef(start);
   const schema = useRef<OpenApi>(undefined);
   const editor = useRef<EditorView>(undefined);
   const checks = useRef(0);
@@ -91,14 +95,18 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, on
   useEffect(() => {
     let current = true;
     // Without the schema, the editor still reports YAML errors and the dry run checks the rest.
-    edit.schema().then(
-      (document) => {
-        if (!current) return;
-        schema.current = document as OpenApi;
-        if (editor.current) forceLinting(editor.current);
-      },
-      () => {},
-    );
+    edit
+      .schema()
+      .then(
+        (document) => {
+          if (!current) return;
+          schema.current = document as OpenApi;
+          if (editor.current) forceLinting(editor.current);
+        },
+        () => {},
+      )
+      // Unless the user went to the review or changed the YAML while the schema loaded.
+      .then(() => current && proposed !== undefined && checks.current === 0 && draft.current === start && toReview());
     return () => {
       current = false;
     };
@@ -211,7 +219,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, on
   };
 
   // One key press must not lose an edit: a changed draft asks first.
-  const close = () => (draft.current === text ? onClose() : setDiscarding(true));
+  const close = () => (draft.current === start ? onClose() : setDiscarding(true));
 
   // CodeMirror takes Esc first when it has a use for it, such as closing its search panel, and then prevents it. The
   // discard dialog, rendered inside, handles its own Esc.

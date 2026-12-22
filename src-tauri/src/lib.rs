@@ -579,6 +579,31 @@ async fn resource_relations(
     binnacle_kube::relations::read(&client, &namespace, &group, &kind, &name).await
 }
 
+/// The revisions of the Deployment `name`, newest first, for its Revisions tab.
+#[tauri::command]
+async fn deployment_revisions(
+    watches: State<'_, WatchManager>,
+    context: String,
+    namespace: String,
+    name: String,
+) -> Result<Vec<binnacle_kube::revisions::Revision>, ConnectError> {
+    let client = watches.client(&context).await?;
+    binnacle_kube::revisions::revisions(&client, &namespace, &name).await
+}
+
+/// The rollouts of a workload, oldest first, for the marks on the charts of its pods and autoscaler.
+#[tauri::command]
+async fn workload_rollouts(
+    watches: State<'_, WatchManager>,
+    context: String,
+    kind: String,
+    namespace: String,
+    name: String,
+) -> Result<Vec<binnacle_kube::revisions::Rollout>, ConnectError> {
+    let client = watches.client(&context).await?;
+    binnacle_kube::revisions::rollouts(&client, &kind, &namespace, &name).await
+}
+
 /// The current CPU and memory use of the node `name`, or of the pod `name` in `namespace` on `node`, for its Metrics
 /// tab, which asks again for each sample.
 #[tauri::command]
@@ -808,6 +833,37 @@ async fn restart_resource(
     let client = watches.client(&context).await?;
     let served = served(&watches, &context, &group, &kind).await?;
     binnacle_kube::actions::restart(&client, &served, &namespace, &name).await
+}
+
+/// Runs the CronJob `name` now, after the webview confirmed it, and returns the Job it made. Refused in read-only mode.
+#[tauri::command]
+async fn run_cron_job(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    namespace: String,
+    name: String,
+) -> Result<serde_json::Value, ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    let served = served(&watches, &context, "batch", "CronJob").await?;
+    binnacle_kube::actions::run_cron_job(&client, &served, &namespace, &name).await
+}
+
+/// Suspends or resumes the schedule of a CronJob, after the webview confirmed it. Refused in read-only mode.
+#[tauri::command]
+async fn suspend_cron_job(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    context: String,
+    namespace: String,
+    name: String,
+    suspended: bool,
+) -> Result<(), ConnectError> {
+    refuse_read_only(&app, &context)?;
+    let client = watches.client(&context).await?;
+    let served = served(&watches, &context, "batch", "CronJob").await?;
+    binnacle_kube::actions::suspend(&client, &served, &namespace, &name, suspended).await
 }
 
 /// Asks External Secrets Operator to refresh the ExternalSecret `name` now, after the webview confirmed it. Refused in
@@ -1183,6 +1239,8 @@ pub fn run() {
             follow::watch_resource,
             follow::unwatch_resource,
             resource_relations,
+            deployment_revisions,
+            workload_rollouts,
             resource_metrics,
             kubelet_eviction,
             cluster_overview,
@@ -1211,6 +1269,8 @@ pub fn run() {
             secrets::copy_secret,
             scale_resource,
             restart_resource,
+            run_cron_job,
+            suspend_cron_job,
             force_sync,
             renew_certificate,
             refresh_application,

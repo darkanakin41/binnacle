@@ -3,6 +3,7 @@ import type { ConnectError } from "./App";
 import type { ClusterSettings } from "./clusters";
 import { LogView } from "./components/organisms/LogView/LogView";
 import { PodPicker, type PickOrder } from "./components/molecules/PodPicker/PodPicker";
+import { useShown } from "./components/organisms/Workspace/pane";
 import { closeLogs, logMatch, logPods, logWindow, openLogs, saveLogs, type Level, type LogMatch, type LogPod, type LogWindow } from "./logs";
 
 /** The logs of one pod, or of the pods a workload's label selector matches. */
@@ -27,6 +28,8 @@ export function viewLogs(view: string): LogTarget | undefined {
 
 type Shown = Required<LogWindow>;
 
+/** How often a view that found no pod lists them again. */
+const NO_POD_MS = 2000;
 const EMPTY: Shown = { total: 0, rows: 0, width: 0, matches: 0, received: 0, offset: 0, row: 0, lines: [], streams: [] };
 
 /** `container` is the one shown first, the first of `containers` by default. */
@@ -54,6 +57,7 @@ export function PodLogs({ context, namespace, label, containers, container: firs
   const [candidates, setCandidates] = useState<LogPod[]>();
   const [picked, setPicked] = useState<string[]>([]);
   const [listing, setListing] = useState(0);
+  const shownNow = useShown();
 
   // shortcut: the pods are listed when the view opens, the order changes or the picker opens, not watched, so a
   // rollout's new pods wait for the next listing; watch the selector when users follow rollouts.
@@ -68,6 +72,14 @@ export function PodLogs({ context, namespace, label, containers, container: firs
       current = false;
     };
   }, [context, namespace, selector, order, listing]);
+
+  // A Job just made has no pod yet, nor has a workload before it scales up.
+  const waiting = shownNow && !!selector && order !== "hand" && candidates?.length === 0;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setListing((n) => n + 1), NO_POD_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, candidates]);
 
   const followed = pod ? [pod] : order === "hand" ? picked : (candidates ?? []).slice(0, max).map(({ name }) => name);
   const followedKey = followed.join(" ");
