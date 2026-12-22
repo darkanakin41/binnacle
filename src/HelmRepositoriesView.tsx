@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import type { ConnectError } from "./App";
 import { displayName, type ClusterSettings } from "./clusters";
-import type { Release } from "./components/organisms/HelmReleases/HelmReleases";
+import type { Release } from "./helm";
 import {
   HelmRepositories,
   type Chart,

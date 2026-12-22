@@ -23,6 +23,10 @@ type Props = {
   cluster: string;
   namespace?: string;
   columns: ServerColumn[];
+  /** The rows have no owner to show, so the list has no Managed by column. */
+  unmanaged?: boolean;
+  /** What the filter looks at, and its terms for the tooltip, when they are not those of the objects of a kind. */
+  filterBy?: [string, string];
   /** The entries from `offset` of `total`. */
   rows: Entry[];
   offset: number;
@@ -103,6 +107,7 @@ const FIRST_COLUMNS: ServerColumn[] = [
   { name: "Name", type: "string", format: "name", priority: 0 },
   { name: "Age", type: "string", format: "", priority: 0 },
 ];
+const FILTER_BY = ["name, label or node", "name:, ns:, node:, status: or label: before a value, app=web for a label, or any word"];
 const NO_COUNTS: Counts = { statuses: {}, problems: 0, managers: {}, values: {} };
 
 function ViewOption({ title, children }: { title?: string; children: ReactNode }) {
@@ -116,9 +121,9 @@ function ViewOption({ title, children }: { title?: string; children: ReactNode }
 
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
-  const { label, columns, rows, offset, total, count, hidden = 0, loading, error, asOf, onRetry, notice, sort, onSort, filter, onFilter, facet, labelError } = props;
+  const { label, columns, rows, offset, total, count, hidden = 0, loading, error, asOf, onRetry, notice, unmanaged, sort, onSort, filter, onFilter, facet, labelError } = props;
   const { grouped, onGrouped, hideToggle, selectedKey, onSelect, counts = NO_COUNTS, metrics, kind, cluster, namespace, all = 0, remaining = 0 } = props;
-  const { onSearch, onClose, onMenu, actions, quickFacet, hiddenColumns = [], onHiddenColumns } = props;
+  const { onSearch, onClose, onMenu, actions, quickFacet, filterBy = FILTER_BY, hiddenColumns = [], onHiddenColumns } = props;
   const { chip, menu, place } = usePicker(undefined, true);
   const menuId = useId();
   const scroller = useRef<HTMLDivElement>(null);
@@ -194,7 +199,7 @@ export function ResourceList(props: Props) {
     loading && columns.length === 0 ? FIRST_COLUMNS : columns,
     rows.some((entry) => ("group" in entry ? entry.group.namespace : entry.namespace)),
     metrics,
-  );
+  ).filter(({ key }) => !(unmanaged && key === "Managed by"));
   const optional = served.filter(({ key }) => key !== "Name" && key !== "Status");
   const shown = served.filter(({ key }) => !hiddenColumns.includes(key));
   const sortable = served.filter((column) => column.sortable);
@@ -278,8 +283,8 @@ export function ResourceList(props: Props) {
           type="search"
           className="rlist-text"
           aria-label={`Filter ${label}`}
-          placeholder="Filter by name, label or node"
-          title="name:, ns:, node:, status: or label: before a value, app=web for a label, or any word"
+          placeholder={`Filter by ${filterBy[0]}`}
+          title={filterBy[1]}
           value={filter.text ?? ""}
           aria-invalid={!!labelError}
           aria-describedby={labelError ? labelErrorId : undefined}

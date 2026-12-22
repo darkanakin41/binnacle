@@ -4,7 +4,7 @@ import { Input } from "../../atoms/Input/Input";
 import { Pill } from "../../atoms/Pill/Pill";
 import { Tabs } from "../../molecules/Tabs/Tabs";
 // The tables and links of the releases view, so both Helm views look alike.
-import "../HelmReleases/HelmReleases.css";
+import "../HelmRelease/HelmRelease.css";
 import "./HelmRepositories.css";
 
 /** An object that deploys from a repository, as the `helm_repositories` command lists it. */

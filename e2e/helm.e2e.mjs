@@ -74,12 +74,12 @@ test("rolls a Helm release back to its first revision", async () => {
   await driver.wait(until.elementIsVisible(group), 10_000);
   await click(await group.findElement(By.xpath('.//button[.//span[@class="tl" and .="Releases"]]')));
 
-  await clickWhenReady(`//table[@aria-label="Releases"]//button[.="${RELEASE}"]`, "the release listed");
+  await clickWhenReady(`//table[@aria-label="Helm releases"]//tbody/tr[contains(., "${RELEASE}")]`, "the release listed");
   const detail = `//section[@aria-label="Release ${RELEASE}"]`;
   await driver.wait(until.elementLocated(By.xpath(`${detail}//pre[@aria-label="Values"]`)), 30_000);
   assert.match(await driver.findElement(By.xpath(`${detail}//pre[@aria-label="Values"]`)).getText(), /message: two/);
 
-  await clickWhenReady(`${detail}//button[@role="tab" and .="History"]`, "the History tab");
+  await clickWhenReady(`${detail}//button[@role="tab" and starts-with(., "History")]`, "the History tab");
   await clickWhenReady(`${detail}//button[@aria-label="Roll back to revision 1"]`, "Roll back enabled once the access review answers");
   const dialog = await driver.wait(until.elementLocated(By.css("dialog[open]")), 10_000);
   assert.match(await dialog.getText(), /applies the manifests and values of revision 1 again/);

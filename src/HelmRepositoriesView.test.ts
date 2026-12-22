@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import type { Release } from "./components/organisms/HelmReleases/HelmReleases";
-import { chartName } from "./HelmView";
+import type { Release } from "./helm";
+import { chartName } from "./helm";
 import { releaseVersion } from "./HelmRepositoriesView";
 
 const release = (chart: string): Release => ({ name: "r", namespace: "n", revision: "1", updated: "", status: "deployed", chart, appVersion: "" });

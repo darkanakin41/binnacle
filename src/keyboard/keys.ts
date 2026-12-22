@@ -118,7 +118,7 @@ export const KEYMAP: ShortcutGroup[] = [
       { keys: ["Space"], label: "Select the row and open its detail" },
       { keys: ["Shift", "F10"], label: "Menu of the actions of the row; the Menu key too" },
       { keys: ["Esc"], label: "In the filter: clear it. On the rows: close the detail and clear the filter" },
-      { keys: ["r"], label: "While the cluster is down: retry now" },
+      { keys: ["r"], label: "After a failure, or while the cluster is down: retry" },
     ],
   },
   {

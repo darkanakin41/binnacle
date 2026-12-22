@@ -30,6 +30,7 @@ import { PodShell, shellView, viewShell, type ShellTarget } from "./PodShell";
 import { FORWARDS_VIEW, PortForwards, type SavedForwards } from "./PortForwards";
 import { Overview } from "./OverviewView";
 import { HELM_VIEW, HelmView } from "./HelmView";
+import { HelmReleaseView, releaseView, viewRelease } from "./HelmReleaseView";
 import { HELM_REPOSITORIES_VIEW, HelmRepositoriesView } from "./HelmRepositoriesView";
 import { UpdateNotice } from "./components/molecules/UpdateNotice/UpdateNotice";
 import { checksOnStart, type AppSettings, type Available, type UpdateState } from "./updates";
@@ -76,6 +77,7 @@ export default function App() {
   const [paletteQuery, setPaletteQuery] = useState<string>();
   const [selectedActions, setSelectedActions] = useState<DetailActions>();
   const [show, requestShow] = useState<ShowRequest>();
+  const [helmChanges, setHelmChanges] = useState(0);
   const [deleted, setDeleted] = useState<Resource>();
   const setShow = (request: ShowRequest) => {
     setKeys(false);
@@ -463,10 +465,28 @@ export default function App() {
                     return version && <ReleaseNotes title="What's new" releases={newerThan(RELEASES, lastSeen, version)} onFullChangelog={openChangelog} />;
                   const logs = viewLogs(view);
                   if (logs) return asIdentity(logs.context, <PodLogs {...logs} settings={clusterSettings?.[logs.context]?.logs} />);
+                  const release = viewRelease(view);
+                  if (release)
+                    return asIdentity(
+                      release.context,
+                      <HelmReleaseView {...release} settings={readOnlyWhileDown(clusterSettings?.[release.context], !!outages[release.context]?.length)} onChanged={() => setHelmChanges((count) => count + 1)} />,
+                    );
                   const shell = viewShell(view);
                   if (shell) return asIdentity(shell.context, <PodShell {...shell} />);
                   if (!connected) return null;
-                  if (view === HELM_VIEW) return asIdentity(connected, <HelmView key={connected} context={connected} settings={clusterSettings?.[connected]} />);
+                  if (view === HELM_VIEW)
+                    return asIdentity(
+                      connected,
+                      <HelmView
+                        key={connected}
+                        context={connected}
+                        cluster={displayName(connected, clusterSettings?.[connected])}
+                        namespace={namespaceOf(connected)}
+                        changes={helmChanges}
+                        onOpen={(release) => setShow({ view: releaseView({ context: connected, ...release }), title: `Release ${release.name}`, beside: true })}
+                        onClose={() => setShow({ closeBeside: true })}
+                      />,
+                    );
                   if (view === HELM_REPOSITORIES_VIEW)
                     return asIdentity(connected, <HelmRepositoriesView key={connected} context={connected} settings={clusterSettings?.[connected]} />);
                   return (
