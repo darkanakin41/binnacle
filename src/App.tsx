@@ -1,7 +1,6 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
-import { Button } from "./components/atoms/Button/Button";
 import { kindId } from "./components/organisms/Sidebar/kinds";
 import { ClusterSidebar, type LiveBadge } from "./ClusterSidebar";
 import { SETTINGS_VIEW, SettingsView, type SettingsAt } from "./Settings";
@@ -353,23 +352,25 @@ export default function App() {
         home={atHome}
         onHome={goHome}
       />
-      {connected && !atHome && (
-        <ContextBar
-          namespace={
-            <NamespacePicker
-              namespace={namespaceOf(connected)}
-              namespaces={allowedNamespaces(namespaces[connected]?.names ?? [], clusterSettings?.[connected]?.safety?.namespaces)}
-              all={!clusterSettings?.[connected]?.safety?.namespaces?.allow?.length}
-              error={namespaces[connected]?.error}
-              onOpen={() => listNamespaces(connected)}
-              onChange={(namespace) => setPicked((all) => ({ ...all, [connected]: namespace ?? null }))}
-            />
-          }
-          identity={<IdentityPicker identity={identities[connected]} onImpersonate={(impersonation) => impersonate(connected, impersonation)} />}
-          layout={<span ref={setLayoutSlot} className="ctx-layout" />}
-          status={status}
-        />
-      )}
+      <ContextBar
+        {...(connected &&
+          !atHome && {
+            namespace: (
+              <NamespacePicker
+                namespace={namespaceOf(connected)}
+                namespaces={allowedNamespaces(namespaces[connected]?.names ?? [], clusterSettings?.[connected]?.safety?.namespaces)}
+                all={!clusterSettings?.[connected]?.safety?.namespaces?.allow?.length}
+                error={namespaces[connected]?.error}
+                onOpen={() => listNamespaces(connected)}
+                onChange={(namespace) => setPicked((all) => ({ ...all, [connected]: namespace ?? null }))}
+              />
+            ),
+            identity: <IdentityPicker identity={identities[connected]} onImpersonate={(impersonation) => impersonate(connected, impersonation)} />,
+            status,
+          })}
+        layout={!atHome && <span ref={setLayoutSlot} className="ctx-layout" />}
+        onSettings={() => openSettings()}
+      />
       <div className="app-body">
         {connected && !atHome && (
           <div className="cluster-side">
@@ -391,9 +392,6 @@ export default function App() {
           </div>
         )}
         <main>
-          <Button size="sm" className="settings-toggle" aria-keyshortcuts="Control+," onClick={() => openSettings()}>
-            Settings
-          </Button>
           {keys ? (
             <KeyboardMap groups={KEYMAP} onClose={() => setKeys(false)} />
           ) : (
@@ -420,7 +418,7 @@ export default function App() {
                     opens={(view) => view !== "clusters"}
                     onActive={activeView}
                     show={show}
-                    pickerIn={connected ? layoutSlot : undefined}
+                    pickerIn={layoutSlot}
                     // A kind's list, `kind:<API group>/<Kind>`, needs the cluster the layout belongs to; an object names its own.
                     render={(view, title) => {
                       if (view === SETTINGS_VIEW)

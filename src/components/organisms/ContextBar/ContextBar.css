@@ -18,6 +18,10 @@
   background: var(--line);
 }
 
+.ctx .settings-toggle {
+  flex: none;
+}
+
 .ctx .spacer {
   flex: 1;
 }

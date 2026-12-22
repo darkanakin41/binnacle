@@ -81,6 +81,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   const holding = useRef(false);
   const [sort, setSort] = useState<Sort>({ column: events ? "Last Seen" : "Status" });
   const [filter, setFilter] = useState<Filter>(pods || secrets ? { hideCompleted: true } : {});
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const [grouping, setGrouping] = useState<Grouping>();
   const [selected, setSelected] = useState<string>();
   const [menu, setMenu] = useState<{ resource: Resource; row: HTMLElement; at: { x: number; y: number } }>();
@@ -269,6 +270,9 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
         filter={filter}
         onFilter={setFilter}
         facet={events ? "Type" : applications ? "Sync" : undefined}
+        quickFacet={events}
+        hiddenColumns={hiddenColumns}
+        onHiddenColumns={setHiddenColumns}
         onHold={
           events
             ? (hold) => {

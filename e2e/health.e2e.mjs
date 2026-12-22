@@ -60,8 +60,9 @@ test("the sidebar and the Home card count the same unhealthy objects", async () 
 
 test("a status chip counts the pods of its health and filters the list to them", async () => {
   // The test before left the pod list open.
+  await driver.findElement(By.css(".rlist-view")).click();
   const failing = await driver.wait(
-    until.elementLocated(By.xpath('//*[@role="group" and @aria-label="Status"]/button[starts-with(normalize-space(), "Failing ")]')),
+    until.elementLocated(By.xpath('//*[@role="group" and @aria-label="Only the status"]/button[starts-with(normalize-space(), "Failing ")]')),
     30_000,
   );
   await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", failing);

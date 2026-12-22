@@ -23,9 +23,13 @@ main {
   /* Contains absolute descendants such as .sr, which would otherwise make the whole page scroll under the cluster tabs. */
   position: relative;
   overflow: auto;
-  padding: 16px;
   display: flex;
   flex-direction: column;
+}
+
+main > .kmap,
+main > [role="alert"] {
+  margin: var(--s4);
 }
 
 .at-home,
@@ -48,10 +52,6 @@ h1 {
 
 [role="alert"] {
   color: var(--fail);
-}
-
-.settings-toggle {
-  align-self: flex-end;
 }
 
 .lead {

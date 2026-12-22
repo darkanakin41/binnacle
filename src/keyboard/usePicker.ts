@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
 
 /**
- * A chip that opens its menu as a popover under it, also with Ctrl Shift `key` from anywhere. The menu takes the focus
- * when it opens. Give `chip` and `menu` to the elements, and call `place` when the chip is clicked.
+ * A chip that opens its menu as a popover under it, also with Ctrl Shift `key` from anywhere, if any. The menu takes the
+ * focus when it opens. Give `chip` and `menu` to the elements, and call `place` when the chip is clicked. The menu starts
+ * at the left edge of the chip, or with `end`, ends at its right one.
  */
-export function usePicker(key: string) {
+export function usePicker(key?: string, end = false) {
   const chip = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
 
@@ -15,7 +16,7 @@ export function usePicker(key: string) {
       chip.current?.click();
     };
     const onToggle = (e: Event) => {
-      if ((e as ToggleEvent).newState === "open") menu.current?.querySelector<HTMLElement>("input, button")?.focus();
+      if ((e as ToggleEvent).newState === "open") menu.current?.querySelector<HTMLElement>("input, button, select")?.focus();
     };
     const popover = menu.current;
     window.addEventListener("keydown", onKey);
@@ -27,9 +28,10 @@ export function usePicker(key: string) {
   }, [key]);
 
   const place = () => {
-    const { bottom, left } = chip.current!.getBoundingClientRect();
+    const { bottom, left, right } = chip.current!.getBoundingClientRect();
     menu.current?.style.setProperty("top", `${bottom + 4}px`);
-    menu.current?.style.setProperty("left", `${left}px`);
+    menu.current?.style.setProperty("left", end ? "auto" : `${left}px`);
+    if (end) menu.current?.style.setProperty("right", `${document.documentElement.clientWidth - right}px`);
   };
 
   return { chip, menu, place, close: () => menu.current?.hidePopover() };

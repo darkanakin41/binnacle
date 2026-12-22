@@ -3,6 +3,8 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  /* The toolbar gets shorter labels beside a detail. */
+  container: rlist / inline-size;
 }
 
 .rlist-bar {
@@ -21,9 +23,45 @@
 }
 
 .rlist-bar .rlist-text {
-  flex: 2 1 160px;
+  flex: 1 1 100px;
+  max-width: 320px;
+  min-width: 0;
 }
 
+.rlist-view .n {
+  color: var(--accent);
+}
+
+.rlist-menu {
+  width: 360px;
+  max-width: calc(100vw - 2 * var(--s4));
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.rlist-option {
+  padding: var(--s2) var(--s3);
+}
+
+.rlist-option h3 {
+  margin: 0 0 var(--s1);
+  color: var(--fg3);
+  font-size: var(--t12);
+  font-weight: 500;
+}
+
+.rlist-check {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 24px;
+  color: var(--fg);
+}
+
+.rlist-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
 
 .rlist-sort {
   height: 28px;
@@ -38,9 +76,21 @@
 
 .rlist-count {
   flex: none;
+  margin-left: auto;
   color: var(--fg3);
   font-size: var(--t12);
   white-space: nowrap;
+}
+
+@container rlist (max-width: 640px) {
+  .rlist-count,
+  .rlist-create-kind {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
 }
 
 .rlist-error {
