@@ -4,6 +4,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::future::try_join_all;
 use kube::Client;
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::ConnectError;
@@ -194,9 +195,8 @@ async fn problems_of(
     Ok(badge(&unhealthy, limits))
 }
 
-/// Gives each page of the `kind` Table at `path` in every namespace to `each`, with its object as `include` says, or
-/// with its metadata for None when the health of a row needs it;
-/// nothing when the cluster does not serve the kind or the user may not list it.
+/// Gives each page of the `kind` Table at `path` in every namespace to `each`, as `list_pages` does; nothing when the
+/// cluster does not serve the kind or the user may not list it.
 pub(crate) async fn pages(
     client: &Client,
     kind: &str,
@@ -204,6 +204,22 @@ pub(crate) async fn pages(
     include: &str,
     mut each: impl FnMut(&Table),
 ) -> Result<(), ConnectError> {
+    match list_pages(client, kind, path, include, |page, _| each(&page)).await {
+        Err(kube::Error::Api(status)) if status.is_not_found() || status.is_forbidden() => Ok(()),
+        listed => Ok(listed?),
+    }
+}
+
+/// Gives each page of the `kind` Table at `path` in every namespace to `each`, read and as the server sent it, with its
+/// object as `include` says, or with its metadata for None when the health of a row needs it.
+pub(crate) async fn list_pages(
+    client: &Client,
+    kind: &str,
+    path: &str,
+    include: &str,
+    mut each: impl FnMut(Table, Value),
+) -> Result<(), kube::Error> {
+    let read = |page: &Value| Table::deserialize(page).map_err(kube::Error::SerdeError);
     let mut next = String::new();
     loop {
         // A Certificate's expiry is in its status, and an IngressRoute's hosts in its spec, which only the object holds.
@@ -218,24 +234,20 @@ pub(crate) async fn pages(
             let uri = format!("{path}?limit={PAGE_SIZE}&includeObject={include}&continue={next}");
             client.request::<Value>(table_request(&uri))
         };
-        let mut page = match ask(include).await {
-            Err(kube::Error::Api(status)) if status.is_not_found() || status.is_forbidden() => {
-                return Ok(());
-            }
-            page => page?,
-        };
+        let mut page = ask(include).await?;
         if certificates {
             crate::certmanager::add_validity(&mut page);
         }
         if routes {
             crate::traefik::add_routing(&mut page);
         }
-        let mut page: Table = serde_json::from_value(page)?;
-        if include == "None" && page.needs_dates(kind) {
-            page = serde_json::from_value(ask("Metadata").await?)?;
+        let mut table = read(&page)?;
+        if include == "None" && table.needs_dates(kind) {
+            page = ask("Metadata").await?;
+            table = read(&page)?;
         }
-        each(&page);
-        next = page.metadata.next;
+        next = table.metadata.next.clone();
+        each(table, page);
         if next.is_empty() {
             return Ok(());
         }
@@ -295,22 +307,34 @@ pub(crate) mod fake {
     use kube::client::Body;
     use serde_json::{Value, json};
 
-    /// The requests a client sent, as their path and query.
-    pub(crate) type Requests = Arc<Mutex<Vec<String>>>;
+    #[derive(Debug, Default)]
+    pub(crate) struct Requests {
+        /// The path and query of each request.
+        pub(crate) uris: Vec<String>,
+        waiting: usize,
+        /// The most requests that waited for their answer at the same time.
+        pub(crate) together: usize,
+    }
 
     /// A client whose requests `answer` serves from their path and query: a JSON body, or the code of an error.
     pub(crate) fn server(
         answer: impl Fn(&str) -> Result<Value, u16> + Send + Sync + 'static,
-    ) -> (Client, Requests) {
-        let requests = Requests::default();
+    ) -> (Client, Arc<Mutex<Requests>>) {
+        let requests = Arc::new(Mutex::new(Requests::default()));
         let (record, answer) = (requests.clone(), Arc::new(answer));
         let service = tower::service_fn(move |request: http::Request<Body>| {
             let (record, answer) = (record.clone(), answer.clone());
             async move {
                 let uri = request.uri().path_and_query().unwrap().to_string();
-                record.lock().unwrap().push(uri.clone());
+                {
+                    let mut requests = record.lock().unwrap();
+                    requests.uris.push(uri.clone());
+                    requests.waiting += 1;
+                    requests.together = requests.together.max(requests.waiting);
+                }
                 // Lets the requests sent together arrive before the first answer.
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                record.lock().unwrap().waiting -= 1;
                 let (code, body) = match answer(&uri) {
                     Ok(body) => (200, body),
                     Err(code) => (
@@ -373,6 +397,7 @@ mod tests {
         let again: Vec<_> = requests
             .lock()
             .unwrap()
+            .uris
             .iter()
             .filter(|uri| uri.contains("includeObject=Metadata"))
             .cloned()

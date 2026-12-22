@@ -29,6 +29,8 @@ export type Overview = {
   nodes: NodeUse[];
   namespaces: Heavy[];
   workloads: Heavy[];
+  /** Why some lists failed, each a sentence; what they hold is missing from the rest. */
+  failures: string[];
 };
 
 /** A tab of the object's detail that a concern opens at. */

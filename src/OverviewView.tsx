@@ -56,7 +56,7 @@ export function Overview({ context, settings, onOpen, onRefresh, strip }: Props)
         if (!current) return;
         const extra = typeof throttle === "string" ? [] : throttle;
         setOverview({ ...read, concerns: [...read.concerns, ...extra].sort(worstFirst) });
-        setNotes(typeof throttle === "string" ? [throttle] : []);
+        setNotes([...read.failures, ...(typeof throttle === "string" ? [throttle] : [])]);
         setError(undefined);
         setRefreshing(false);
       },

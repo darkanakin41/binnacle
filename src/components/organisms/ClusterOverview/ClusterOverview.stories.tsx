@@ -99,6 +99,7 @@ const OVERVIEW: Overview = {
     { name: "monitoring/sts/loki", cpu: 0.2, memory: 540 * MI },
     { name: "apps/deploy/authentik-server", cpu: 0.4, memory: 512 * MI },
   ],
+  failures: [],
 };
 
 const meta = {
@@ -156,6 +157,20 @@ export const WithoutMetrics: Story = {
     await expect(canvas.getByRole("img", { name: "CPU: requested 14.2, allocatable 31.2 cores" })).toBeVisible();
     await expect(canvas.getByText(/Needs the metrics API/)).toBeVisible();
     await expect(canvas.getByText(/CPU throttling needs a PromQL source/)).toBeVisible();
+  },
+};
+
+/** Some lists failed: what could be read still shows, and nothing claims that the rest is healthy. */
+export const PartlyRead: Story = {
+  args: {
+    overview: { ...OVERVIEW, concerns: [], healthy: 64, failures: ["Not checked: you may not list nodes."] },
+    notes: ["Not checked: you may not list nodes."],
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("heading", { name: "Nothing found, but some checks failed" })).toBeVisible();
+    await expect(canvas.getByText("What was checked is healthy: 64 objects.")).toBeVisible();
+    await expect(canvas.getByText("Not checked: you may not list nodes.")).toBeVisible();
+    await expect(canvas.getByRole("img", { name: "CPU: used 10.1, requested 14.2, allocatable 31.2 cores" })).toBeVisible();
   },
 };
 

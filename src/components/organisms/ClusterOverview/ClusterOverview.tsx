@@ -25,7 +25,7 @@ const CHECKED = "pods, workloads, nodes, PVCs, jobs, HPAs, certificates and Argo
 
 /** The overview of a cluster, health first: what needs attention and why, then the use against capacity. */
 export function ClusterOverview({ cluster, strip, overview, notes = [], refreshing, onRefresh, onOpen }: Props) {
-  const { concerns, healthy } = overview;
+  const { concerns, healthy, failures } = overview;
   const warnings = concerns.filter(({ fromMetrics }) => fromMetrics).length;
   const unhealthy = concerns.length - warnings;
   return (
@@ -43,8 +43,8 @@ export function ClusterOverview({ cluster, strip, overview, notes = [], refreshi
       <div className="ov-health">
         <section className="ov-attn" aria-labelledby="ov-attn-title">
           <div className="ov-attn-head">
-            <StatusIcon status={concerns[0]?.status ?? "ok"} />
-            <h2 id="ov-attn-title">{concerns.length === 0 ? "Nothing needs attention" : `${concerns.length} ${concerns.length === 1 ? "thing needs" : "things need"} attention`}</h2>
+            <StatusIcon status={concerns[0]?.status ?? (failures.length > 0 ? "unk" : "ok")} />
+            <h2 id="ov-attn-title">{concerns.length === 0 ? (failures.length > 0 ? "Nothing found, but some checks failed" : "Nothing needs attention") : `${concerns.length} ${concerns.length === 1 ? "thing needs" : "things need"} attention`}</h2>
             {concerns.length > 0 && (
               <span className="faint">
                 {unhealthy} unhealthy {unhealthy === 1 ? "object" : "objects"} and {warnings} metric {warnings === 1 ? "warning" : "warnings"} &middot; worst first
@@ -77,7 +77,9 @@ export function ClusterOverview({ cluster, strip, overview, notes = [], refreshi
           <p className="ov-row ov-rest">
             <StatusIcon status="ok" />
             <span>
-              {concerns.length === 0 ? "Everything is healthy" : "Everything else is healthy"}: {healthy} {healthy === 1 ? "object" : "objects"} checked.
+              {failures.length > 0 ? "What was checked is healthy" : concerns.length === 0 ? "Everything is healthy" : "Everything else is healthy"}: {healthy}{" "}
+              {healthy === 1 ? "object" : "objects"}
+              {failures.length > 0 ? "." : " checked."}
             </span>
           </p>
           {notes.map((note) => (

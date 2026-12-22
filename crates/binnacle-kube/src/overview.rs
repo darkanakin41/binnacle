@@ -3,7 +3,9 @@
 //! it the overview still lists the unhealthy objects, the node pressure and the requests.
 use std::collections::BTreeMap;
 
+use futures::future::join_all;
 use kube::Client;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -11,7 +13,7 @@ use crate::ConnectError;
 use crate::health::Status;
 use crate::list_metrics::quantity;
 use crate::metrics::get;
-use crate::snapshot::{CHECKED, pages};
+use crate::snapshot::{CHECKED, list_pages};
 use crate::store::{Column, nullable};
 
 /// Memory use at which a container or a node is close to its limit.
@@ -34,6 +36,8 @@ pub struct Overview {
     pub nodes: Vec<NodeUse>,
     pub namespaces: Vec<Heavy>,
     pub workloads: Vec<Heavy>,
+    /// The lists that failed, each as a sentence that says why; what they hold is missing from the rest.
+    pub failures: Vec<String>,
 }
 
 /// Something that needs attention: what is wrong, on which object, why, and what to do next.
@@ -129,51 +133,149 @@ fn capacity_of(node: &NodeItem, pods: &[PodItem], node_metrics: Option<&Value>) 
     }
 }
 
+/// Asks for every list together. One that fails is told in `failures` and leaves the others; when all of them fail, so
+/// does the overview.
 pub async fn overview(client: &Client) -> Result<Overview, ConnectError> {
-    let (mut concerns, mut healthy) = (Vec::new(), 0);
-    for (id, path) in CHECKED {
-        let (group, kind) = id.rsplit_once('/').unwrap_or(("", id));
-        pages(client, kind, path, "Metadata", |page| {
-            for ((namespace, name, cells), health) in page.rows().zip(page.health(kind)) {
-                if !health.problem {
-                    healthy += 1;
-                    continue;
-                }
-                let reason = reason(page.columns(), cells);
-                concerns.push(Concern {
-                    status: health.status,
-                    title: format!("{kind} {reason}"),
-                    group: group.into(),
-                    kind: kind.into(),
-                    namespace: namespace.into(),
-                    name: name.into(),
-                    cause: cause(page.columns(), cells),
-                    next: next_step(kind, &reason).into(),
-                    from_metrics: false,
-                });
-            }
-        })
-        .await?;
+    let [pods, nodes, others @ ..] = CHECKED;
+    let (pods, nodes, others, node_metrics, pod_metrics) = futures::join!(
+        check::<PodItem>(client, pods, "Object"),
+        check::<NodeItem>(client, nodes, "Object"),
+        join_all(others.map(|kind| check::<IgnoredAny>(client, kind, "Metadata"))),
+        get(client, "/apis/metrics.k8s.io/v1beta1/nodes"),
+        get(client, "/apis/metrics.k8s.io/v1beta1/pods"),
+    );
+    let mut failed = Vec::new();
+    let mut read = keep(pods, "/api/v1/pods", &mut failed);
+    let nodes = keep(nodes, "/api/v1/nodes", &mut failed);
+    let mut concerns = std::mem::take(&mut read.concerns);
+    let mut healthy = read.healthy + nodes.healthy;
+    concerns.extend(nodes.concerns);
+    for (other, (_, path)) in others.into_iter().zip(&CHECKED[2..]) {
+        let other = keep(other, path, &mut failed);
+        concerns.extend(other.concerns);
+        healthy += other.healthy;
     }
-    let nodes: Vec<NodeItem> = list(client, "/api/v1/nodes").await?;
-    let pods: Vec<PodItem> = list(
-        client,
-        "/api/v1/pods?fieldSelector=status.phase!%3DSucceeded,status.phase!%3DFailed",
-    )
-    .await?;
-    let node_metrics = served(get(client, "/apis/metrics.k8s.io/v1beta1/nodes").await)?;
-    let pod_metrics = served(get(client, "/apis/metrics.k8s.io/v1beta1/pods").await)?;
-    let mut overview = summarize(&nodes, &pods, node_metrics.as_ref(), pod_metrics.as_ref());
+    if failed.len() == CHECKED.len() {
+        return Err(failed.swap_remove(0).1.into());
+    }
+    let mut failures: Vec<String> = failed
+        .iter()
+        .map(|(what, error)| failure(what, error))
+        .collect();
+    let mut metrics = |what: &str, list| {
+        served(list).unwrap_or_else(|error| {
+            failures.push(failure(what, &error));
+            None
+        })
+    };
+    let node_metrics = metrics("the use of the nodes", node_metrics);
+    let pod_metrics = metrics("the use of the pods", pod_metrics);
+    let running: Vec<PodItem> = read
+        .items
+        .into_iter()
+        .filter(PodItem::holds_capacity)
+        .collect();
+    let mut overview = summarize(
+        &nodes.items,
+        &running,
+        node_metrics.as_ref(),
+        pod_metrics.as_ref(),
+    );
     concerns.append(&mut overview.concerns);
     // Stable, so each kind keeps the order of its list within a status.
     concerns.sort_by_key(|concern| std::cmp::Reverse(concern.status));
     overview.concerns = concerns;
     overview.healthy = healthy;
+    overview.failures = failures;
     Ok(overview)
 }
 
+/// What the list of a kind gives: its unhealthy objects, how many are healthy, and what `T` reads of each object.
+struct Checked<T> {
+    concerns: Vec<Concern>,
+    healthy: u64,
+    items: Vec<T>,
+}
+
+impl<T> Default for Checked<T> {
+    fn default() -> Self {
+        Self {
+            concerns: Vec::new(),
+            healthy: 0,
+            items: Vec::new(),
+        }
+    }
+}
+
+/// Lists a kind of `CHECKED` once; it is empty when the cluster does not serve the kind.
+async fn check<T: DeserializeOwned>(
+    client: &Client,
+    (id, path): (&str, &str),
+    include: &str,
+) -> Result<Checked<T>, kube::Error> {
+    let (group, kind) = id.rsplit_once('/').unwrap_or(("", id));
+    let mut checked = Checked::default();
+    let mut unread = None;
+    let listed = list_pages(client, kind, path, include, |page, mut sent| {
+        for ((namespace, name, cells), health) in page.rows().zip(page.health(kind)) {
+            if !health.problem {
+                checked.healthy += 1;
+                continue;
+            }
+            let reason = reason(page.columns(), cells);
+            checked.concerns.push(Concern {
+                status: health.status,
+                title: format!("{kind} {reason}"),
+                group: group.into(),
+                kind: kind.into(),
+                namespace: namespace.into(),
+                name: name.into(),
+                cause: cause(page.columns(), cells),
+                next: next_step(kind, &reason).into(),
+                from_metrics: false,
+            });
+        }
+        for row in sent["rows"].as_array_mut().into_iter().flatten() {
+            match serde_json::from_value(row["object"].take()) {
+                Ok(item) => checked.items.push(item),
+                Err(error) => unread = Some(error),
+            }
+        }
+    })
+    .await;
+    match (listed, unread) {
+        (Err(kube::Error::Api(status)), _) if status.is_not_found() => Ok(Checked::default()),
+        (Err(error), _) => Err(error),
+        (_, Some(error)) => Err(kube::Error::SerdeError(error)),
+        _ => Ok(checked),
+    }
+}
+
+/// What `listed` gives, or nothing after keeping why the list at `path` failed.
+fn keep<T>(
+    listed: Result<Checked<T>, kube::Error>,
+    path: &str,
+    failed: &mut Vec<(String, kube::Error)>,
+) -> Checked<T> {
+    listed.unwrap_or_else(|error| {
+        let plural = path.rsplit('/').next().unwrap_or(path);
+        failed.push((plural.into(), error));
+        Checked::default()
+    })
+}
+
+fn failure(what: &str, error: &kube::Error) -> String {
+    match error {
+        kube::Error::Api(status) if status.is_forbidden() => {
+            format!("Not checked: you may not list {what}.")
+        }
+        kube::Error::Api(status) => format!("Not checked: {what}. {}", status.message),
+        error => format!("Not checked: {what}. {error}"),
+    }
+}
+
 /// The metrics API list, or None when the cluster does not serve it or the user may not read it.
-fn served(list: Result<Value, kube::Error>) -> Result<Option<Value>, ConnectError> {
+fn served(list: Result<Value, kube::Error>) -> Result<Option<Value>, kube::Error> {
     match list {
         Err(kube::Error::Api(status))
             if status.is_not_found() || status.is_forbidden() || status.code == 503 =>
@@ -385,6 +487,7 @@ fn summarize(
         memory: total(|node| &node.memory),
         namespaces: heaviest(namespaces),
         workloads: heaviest(workloads),
+        failures: Vec::new(),
         nodes: node_list,
     }
 }
@@ -558,6 +661,20 @@ struct Owner {
 struct PodItem {
     metadata: Meta,
     spec: PodSpec,
+    status: PodStatus,
+}
+
+impl PodItem {
+    /// A pod that ended gave back what it requested.
+    fn holds_capacity(&self) -> bool {
+        !matches!(self.status.phase.as_str(), "Succeeded" | "Failed")
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PodStatus {
+    phase: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -632,7 +749,84 @@ struct Condition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::snapshot::fake;
     use serde_json::json;
+
+    /// A Table of pods or nodes, or an empty one, as the API server answers the lists of the overview.
+    fn lists(uri: &str) -> Result<Value, u16> {
+        let table = |columns: &[&str], rows: Value| {
+            let columns: Vec<_> = columns
+                .iter()
+                .map(|name| json!({ "name": name, "type": "string" }))
+                .collect();
+            json!({ "kind": "Table", "columnDefinitions": columns, "rows": rows })
+        };
+        let pod = |name: &str, status: &str, phase: &str| {
+            json!({ "cells": [name, "0/1", status, "9d"], "object": {
+                "metadata": { "namespace": "apps", "name": name },
+                "spec": { "nodeName": "n1", "containers": [{ "name": "c", "resources": { "requests": { "cpu": "1" } } }] },
+                "status": { "phase": phase },
+            } })
+        };
+        match uri.split('?').next().unwrap() {
+            "/api/v1/pods" => Ok(table(
+                &["Name", "Ready", "Status", "Age"],
+                json!([
+                    pod("web", "CrashLoopBackOff", "Running"),
+                    pod("migrate", "Completed", "Succeeded"),
+                ]),
+            )),
+            "/api/v1/nodes" => Ok(table(
+                &["Name", "Status"],
+                json!([{ "cells": ["n1", "Ready"], "object": {
+                    "metadata": { "name": "n1" }, "status": { "allocatable": { "cpu": "4" } },
+                } }]),
+            )),
+            uri if uri.contains("metrics.k8s.io") => Err(404),
+            _ => Ok(table(&["Name"], json!([]))),
+        }
+    }
+
+    #[tokio::test]
+    async fn lists_everything_together_and_the_pods_once() {
+        let (client, requests) = fake::server(lists);
+        let overview = overview(&client).await.unwrap();
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.uris.len(), CHECKED.len() + 2, "{requests:?}");
+        assert_eq!(requests.together, CHECKED.len() + 2);
+        let pods = requests
+            .uris
+            .iter()
+            .filter(|uri| uri.starts_with("/api/v1/pods"));
+        assert_eq!(pods.count(), 1);
+        assert_eq!((overview.concerns.len(), overview.healthy), (1, 2));
+        // The pod that ended holds no capacity.
+        assert_eq!(
+            (overview.cpu.requested, overview.cpu.allocatable),
+            (1.0, 4.0)
+        );
+        assert!(overview.failures.is_empty(), "{:?}", overview.failures);
+    }
+
+    #[tokio::test]
+    async fn a_list_that_fails_leaves_the_others() {
+        let (client, _) = fake::server(|uri| match uri.split('?').next().unwrap() {
+            "/apis/batch/v1/jobs" => Err(403),
+            "/api/v1/nodes" => Err(500),
+            _ => lists(uri),
+        });
+        let overview = overview(&client).await.unwrap();
+        assert_eq!(overview.concerns.len(), 1);
+        assert_eq!(
+            overview.failures,
+            [
+                "Not checked: nodes. refused",
+                "Not checked: you may not list jobs."
+            ]
+        );
+        let (client, _) = fake::server(|_| Err(500));
+        assert!(super::overview(&client).await.is_err());
+    }
 
     const MI: f64 = 1024.0 * 1024.0;
 
