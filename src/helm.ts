@@ -24,7 +24,7 @@ export const releaseRow = ({ name, namespace, revision, updated, status, chart, 
   namespace,
   name,
   created: "",
-  cells: [name, status.charAt(0).toUpperCase() + status.slice(1), chart, appVersion, revision, helmTime(updated)],
+  cells: [name, status.charAt(0).toUpperCase() + status.slice(1), chart, appVersion, revision, helmTime(updated).slice(0, 16)],
   health: { status: helmStatus(status), problem: helmStatus(status) === "fail" },
   managedBy: "",
 });

@@ -29,7 +29,7 @@ export function relative(time: string, now = Date.now()): string {
 }
 
 /** The widths of the text columns that need more or less than TEXT_WIDTH. An event's Message shares the room with the name. */
-const WIDTHS: Record<string, number | undefined> = { Ready: 72, Restarts: 120, Type: 104, Capacity: 88, Suspend: 80, Object: 200, Message: undefined, Hosts: 200, Chart: 208, Updated: 144, "Port(s)": 160 };
+const WIDTHS: Record<string, number | undefined> = { Ready: 72, Restarts: 120, Type: 104, Capacity: 88, Suspend: 80, Object: 200, Message: undefined, Hosts: 200, Chart: 208, "App version": 104, Updated: 128, "Port(s)": 160 };
 const TEXT_WIDTH = 136;
 
 const text = (cell: unknown) => (cell == null ? "" : typeof cell === "object" ? JSON.stringify(cell) : String(cell));
