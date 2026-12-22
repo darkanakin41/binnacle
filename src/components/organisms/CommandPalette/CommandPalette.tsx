@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Environment } from "../../../clusters";
 import type { Status } from "../../../theme/status";
+import { Button } from "../../atoms/Button/Button";
 import { EnvTag } from "../../atoms/EnvTag/EnvTag";
 import { Kbd } from "../../atoms/Kbd/Kbd";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
@@ -27,6 +28,10 @@ type Props = {
   highlight?: string;
   /** Where the search runs, such as "in all clusters". */
   scope?: string;
+  /** The kinds the search covers, in a sentence. */
+  covered?: string;
+  /** Searches more than `covered`. */
+  widen?: { label: string; run: () => void };
   busy?: boolean;
   error?: string;
   onPick: (item: PaletteItem) => void;
@@ -45,7 +50,7 @@ function Label({ text, highlight }: { text: string; highlight?: string }) {
   );
 }
 
-export function CommandPalette({ open, value, onChange, groups, highlight, scope, busy, error, onPick, onClose }: Props) {
+export function CommandPalette({ open, value, onChange, groups, highlight, scope, covered, widen, busy, error, onPick, onClose }: Props) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -117,7 +122,7 @@ export function CommandPalette({ open, value, onChange, groups, highlight, scope
           aria-controls={`${id}-list`}
           aria-activedescendant={items.length > 0 ? `${id}-${current}` : undefined}
           aria-autocomplete="list"
-          placeholder="Search or run a command"
+          placeholder="Search objects, kinds and commands"
           autoComplete="off"
           spellCheck={false}
           value={value}
@@ -177,11 +182,31 @@ export function CommandPalette({ open, value, onChange, groups, highlight, scope
         items.length === 0 && <p className="pal-note">{busy ? "Searching..." : value.trim() ? "Nothing matches." : "Type to search."}</p>
       )}
       <div className="pal-foot">
-        <span>Narrow the search:</span>
-        <span>
-          <span className="mono">:</span>kind <span className="mono">@</span>cluster <span className="mono">ns:</span>namespace{" "}
-          <span className="mono">&gt;</span>command
-        </span>
+        {covered && (
+          <span className="pal-covered" role="status">
+            {covered}
+          </span>
+        )}
+        {widen && (
+          <Button
+            size="sm"
+            onClick={() => {
+              widen.run();
+              input.current?.focus();
+            }}
+          >
+            {widen.label}
+          </Button>
+        )}
+        {!covered && (
+          <>
+            <span>Narrow the search:</span>
+            <span>
+              <span className="mono">:</span>kind <span className="mono">@</span>cluster <span className="mono">ns:</span>namespace{" "}
+              <span className="mono">&gt;</span>command
+            </span>
+          </>
+        )}
       </div>
     </dialog>
   );

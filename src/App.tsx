@@ -1,7 +1,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
-import { kindId } from "./components/organisms/Sidebar/kinds";
+import { kindId, type SidebarKind } from "./components/organisms/Sidebar/kinds";
 import { ClusterSidebar, type LiveBadge } from "./ClusterSidebar";
 import { SETTINGS_VIEW, SettingsView, type SettingsAt } from "./Settings";
 import { allowedNamespaces, displayName, environmentOf, readOnlyWhileDown, type AllClusterSettings, type ClusterSettings, type SavedForward } from "./clusters";
@@ -21,6 +21,7 @@ import { IdentityPicker, type Identity, type Impersonation } from "./components/
 import { ANYWHERE, editable, KEYMAP, PALETTE_HINTS, REGION_HINTS } from "./keyboard/keys";
 import { useFocusRegions } from "./keyboard/useFocusRegions";
 import { useObjectHints } from "./keyboard/useObjectHints";
+import { remember } from "./recent";
 import { Palette, type Command, type Resource } from "./Palette";
 import { selectedDetailActions, type DetailActions } from "./detailActions";
 import { ResourceView, resourceView, viewResource } from "./ResourceView";
@@ -276,8 +277,11 @@ export default function App() {
     ...THEMES.map(({ id, label }) => ({ id: `theme:${id}`, label: `Choose theme: ${label}`, run: () => chooseTheme(id) })),
   ];
 
+  const openKind = (kind: SidebarKind) => setShow({ view: `kind:${kind.id}`, title: kind.label });
+
   // `beside` opens it next to the list it was selected in.
   const openResource = (resource: Resource, beside = false, tab?: string) => {
+    remember(resource);
     const view = resourceView(resource);
     // Without a tab, an open detail keeps its tab, and one opened later starts at its Overview.
     setStarts((all) => (tab ? { ...all, [view]: { tab, n: (all[view]?.n ?? 0) + 1 } } : all[view] ? { ...all, [view]: { n: all[view].n } } : all));
@@ -385,7 +389,7 @@ export default function App() {
               live={liveBadges[connected]}
               recount={recounts}
               current={listed?.cluster === connected ? listed.kind : undefined}
-              onOpen={(kind) => setShow({ view: `kind:${kind.id}`, title: kind.label })}
+              onOpen={openKind}
             />
           </div>
         )}
@@ -504,10 +508,15 @@ export default function App() {
         query={paletteQuery}
         onClose={() => setPalette(false)}
         contexts={contexts}
+        current={connected}
         settings={clusterSettings}
         commands={commands}
         actions={selectedActions}
         onOpen={openResource}
+        onOpenKind={(context, kind) => {
+          if (context !== connected) showCluster(context);
+          openKind(kind);
+        }}
       />
       <StatusBar
         version={version}
