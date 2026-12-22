@@ -311,6 +311,8 @@ pub(crate) mod fake {
     pub(crate) struct Requests {
         /// The path and query of each request.
         pub(crate) uris: Vec<String>,
+        /// Those that asked for the metadata of the objects only.
+        pub(crate) metadata_only: Vec<String>,
         waiting: usize,
         /// The most requests that waited for their answer at the same time.
         pub(crate) together: usize,
@@ -326,9 +328,16 @@ pub(crate) mod fake {
             let (record, answer) = (record.clone(), answer.clone());
             async move {
                 let uri = request.uri().path_and_query().unwrap().to_string();
+                let accept = request.headers().get(http::header::ACCEPT);
+                let metadata_only = accept.is_some_and(|accept| {
+                    accept.to_str().unwrap().contains("PartialObjectMetadata")
+                });
                 {
                     let mut requests = record.lock().unwrap();
                     requests.uris.push(uri.clone());
+                    if metadata_only {
+                        requests.metadata_only.push(uri.clone());
+                    }
                     requests.waiting += 1;
                     requests.together = requests.together.max(requests.waiting);
                 }

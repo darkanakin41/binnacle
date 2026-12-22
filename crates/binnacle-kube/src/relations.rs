@@ -4,8 +4,8 @@
 use futures::future::try_join_all;
 use kube::Client;
 use kube::api::{Api, ListParams};
-use kube::core::{ApiResource, DynamicObject, GroupVersionKind};
-use serde_json::Value;
+use kube::core::{ApiResource, DynamicObject, GroupVersionKind, ObjectMeta};
+use serde_json::{Value, json};
 
 use crate::ConnectError;
 
@@ -50,22 +50,47 @@ pub async fn read(
     let lists = KINDS.iter().map(|&(group, version, kind, _)| async move {
         let resource = ApiResource::from_gvk(&GroupVersionKind::gvk(group, version, kind));
         let api = Api::<DynamicObject>::namespaced_with(client.clone(), namespace, &resource);
-        match api.list(&ListParams::default()).await {
+        let all = ListParams::default();
+        // Owners and labels are all the path reads of these.
+        let listed = if matches!(kind, "Deployment" | "ReplicaSet" | "Pod") {
+            api.list_metadata(&all).await.map(|list| {
+                let objects = list.items.into_iter();
+                objects
+                    .map(|object| on_step(kind, object.metadata, Value::Null))
+                    .collect()
+            })
+        } else {
+            api.list(&all).await.map(|list| {
+                let objects = list.items.into_iter();
+                objects
+                    .map(|mut object| on_step(kind, object.metadata, object.data["spec"].take()))
+                    .collect()
+            })
+        };
+        match listed {
             Err(kube::Error::Api(status)) if matches!(status.code, 403 | 404) => Ok(Vec::new()),
-            list => list?
-                .items
-                .into_iter()
-                .map(|object| {
-                    let mut object = serde_json::to_value(object)?;
-                    // The items of a list carry no kind.
-                    object["kind"] = kind.into();
-                    Ok(object)
-                })
-                .collect::<Result<Vec<_>, ConnectError>>(),
+            listed => listed,
         }
     });
-    let objects: Vec<Value> = try_join_all(lists).await?.concat();
+    let objects: Vec<Value> = try_join_all(lists).await?.into_iter().flatten().collect();
     Ok(path(kind, name, &objects))
+}
+
+/// What `path` reads of a listed object, whose own `kind` the list leaves out.
+fn on_step(kind: &str, metadata: ObjectMeta, spec: Value) -> Value {
+    let mut object = json!({
+        "kind": kind,
+        "metadata": {
+            "name": metadata.name,
+            "namespace": metadata.namespace,
+            "uid": metadata.uid,
+            "labels": metadata.labels,
+            "ownerReferences": metadata.owner_references,
+        },
+    });
+    // Moved in, as `json!` would copy it.
+    object["spec"] = spec;
+    object
 }
 
 /// The path through the object `name` of `kind` among `objects`, each with its kind set: from it, owner references and
@@ -181,7 +206,7 @@ fn node(object: &Value) -> Node {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::snapshot::fake;
 
     fn owned(kind: &str, name: &str, owner: &str, labels: Value) -> Value {
         json!({ "kind": kind, "metadata": {
@@ -232,6 +257,53 @@ mod tests {
                     .collect()
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn asks_for_the_metadata_only_of_the_kinds_it_reads_owners_and_labels_of() {
+        let (client, requests) = fake::server(|uri| {
+            let resource = uri.split('?').next().unwrap().rsplit('/').next().unwrap();
+            // Traefik is not installed.
+            if resource == "ingressroutes" {
+                return Err(404);
+            }
+            let items: Vec<Value> = objects()
+                .into_iter()
+                .filter(|object| {
+                    let kind = object["kind"].as_str().unwrap().to_lowercase();
+                    resource == format!("{kind}s") || resource == format!("{kind}es")
+                })
+                .map(|mut object| {
+                    object.as_object_mut().unwrap().remove("kind");
+                    for owner in object["metadata"]["ownerReferences"].as_array_mut().into_iter().flatten() {
+                        *owner = json!({ "apiVersion": "apps/v1", "kind": "Owner", "name": "o", "uid": owner["uid"] });
+                    }
+                    object
+                })
+                .collect();
+            Ok(json!({ "apiVersion": "v1", "kind": "List", "metadata": {}, "items": items }))
+        });
+        let path = read(&client, "apps", "", "Service", "web").await.unwrap();
+        assert_eq!(
+            names(&path),
+            [
+                vec!["Deployment/web"],
+                vec!["ReplicaSet/web-new"],
+                vec!["Pod/web-a", "Pod/web-b"],
+                vec!["Service/web"],
+                vec!["Ingress/web"],
+                vec!["Certificate/web-tls"],
+            ]
+        );
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.uris.len(), KINDS.len());
+        let mut metadata: Vec<_> = requests
+            .metadata_only
+            .iter()
+            .map(|uri| uri.split('?').next().unwrap().rsplit('/').next().unwrap())
+            .collect();
+        metadata.sort_unstable();
+        assert_eq!(metadata, ["deployments", "pods", "replicasets"]);
     }
 
     #[test]
