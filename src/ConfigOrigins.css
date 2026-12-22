@@ -1,0 +1,44 @@
+.config-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t12);
+}
+
+.config-table th,
+.config-table td {
+  padding: var(--s1) var(--s3) var(--s1) 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: baseline;
+  color: var(--fg2);
+}
+
+.config-table thead th {
+  font-weight: 400;
+  color: var(--fg3);
+}
+
+.config-table tbody th {
+  font: 400 var(--t12) / 1.5 var(--mono);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.config-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.config-state.ok {
+  color: var(--ok);
+}
+
+.config-state.pend {
+  color: var(--pend);
+}
+
+.config-note {
+  margin: 0;
+  font-size: var(--t12);
+}

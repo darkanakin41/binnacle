@@ -128,7 +128,7 @@ export const Pod: Story = {
   args: { object: POD },
   play: async ({ canvasElement }) => {
     const menu = await openMenu(canvasElement, "web-7d9f", "Delete");
-    await waitFor(() => expect(labels(menu)).toEqual(["Copy name", "Copy namespace/name", "Logs", "Shell", "Edit YAML", "Port forward", "Delete"]));
+    await waitFor(() => expect(labels(menu)).toEqual(["Copy name", "Copy namespace/name", "Logs", "Shell", "Debug", "Download file", "Edit YAML", "Port forward", "Delete"]));
     await expect(within(menu).getByRole("menuitem", { name: "Copy name" })).toHaveFocus();
     await expect(within(menu).getByRole("menuitem", { name: "Delete" })).toHaveClass("danger");
   },

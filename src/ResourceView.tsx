@@ -15,7 +15,7 @@ import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialo
 import { PortSelect, type NamedPort } from "./components/molecules/PortSelect/PortSelect";
 import { EditGuard } from "./components/molecules/EditGuard/EditGuard";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
-import type { Pod } from "./components/organisms/ResourceDetail/Containers";
+import type { ContainerStatus, Pod } from "./components/organisms/ResourceDetail/Containers";
 import { rolledOut, rollout, type Workload } from "./components/organisms/ResourceDetail/Workload";
 import { useDeleted } from "./components/organisms/Workspace/pane";
 import { apiGroup, type KubeObject } from "./components/organisms/ResourceDetail/summary";
@@ -25,6 +25,9 @@ import { ResourceMetrics } from "./ResourceMetrics";
 import { useLiveObject } from "./liveObject";
 import { Revisions } from "./RevisionsView";
 import type { Revision } from "./revisions";
+import { DebugContainer } from "./DebugContainer";
+import { DownloadFile, formatSize } from "./DownloadFile";
+import { ConfigOrigins, hasConfig } from "./ConfigOrigins";
 import { onPath, Relations, useRelations } from "./Relations";
 import { ArgoDiff, ArgoHistory } from "./ArgoCd";
 import type { ShellTarget } from "./PodShell";
@@ -97,9 +100,9 @@ const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
 
 /**
  * What an action did at `at`, or its `failure`. `before` is the detail it was run on, so a rollout is read from a later
- * one; `managed` when what deploys the object may undo it.
+ * one; `note` says more; `managed` when what deploys the object may undo it.
  */
-type Result = { title: string; at: Date; before?: Detail; managed?: boolean; failure?: string };
+type Result = { title: string; at: Date; before?: Detail; managed?: boolean; note?: string; failure?: string };
 
 // A StatefulSet or a DaemonSet has no deadline of its own for a rollout, so the detail stops reading one that hangs.
 const FOLLOW_MS = 10 * 60_000;
@@ -225,8 +228,14 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const editDenied = useDenial(readOnly ? undefined : "update", resource);
   // A shell can change anything, so read-only mode has none; Rust refuses it too.
   const pod = !readOnly && isPod;
-  const shellDenied = useDenial(pod ? "create" : undefined, resource, "exec");
-  const shell = pod && object && shellDenied !== undefined && { context, namespace, pod: name, containers: containersOf(object) };
+  const shellDenied = useDenial(isPod ? "create" : undefined, resource, "exec");
+  const shell = pod && object && shellDenied !== undefined && { context, namespace, pod: name, containers: [...containersOf(object), ...runningDebuggers(object)] };
+  // A debug container opens a shell too, so it needs both rights. One added to a pod that does not run never starts.
+  const debugDenied = either(useDenial(pod ? "patch" : undefined, resource, "ephemeralcontainers"), shellDenied);
+  const [debugging, setDebugging] = useState(false);
+  // It runs `tar` as a shell runs, but only reads, so read-only mode keeps it.
+  const downloads = isPod && object?.status?.phase === "Running";
+  const [downloading, setDownloading] = useState(false);
   // A forward changes nothing on the cluster, so read-only mode keeps it. A Service forward goes through its pods.
   const forwardKind = group === "" && (kind === "Pod" || kind === "Service") ? kind : undefined;
   const forwardDenied = useDenial(forwardKind && "create", { context, group: "", kind: "Pod", namespace, name: forwardKind === "Pod" ? name : "" }, "portforward");
@@ -418,6 +427,23 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
             <ResourceMetrics context={context} object={object} settings={settings} onSettings={onSettings} />
           )
         }
+        config={
+          hasConfig(group, kind) && (
+            <ConfigOrigins
+              resource={resource}
+              version={object?.metadata.resourceVersion}
+              onOpen={onOpen}
+              restart={
+                offers("restart") &&
+                patchDenied === null && (
+                  <Button size="sm" onClick={() => ask("restart")}>
+                    Restart {name}
+                  </Button>
+                )
+              }
+            />
+          )
+        }
         relations={onPath(group, kind) ? (onGraph) => <Relations resource={resource} relations={relations} onOpen={onOpen} app={detail?.argoApplication} onGraph={onGraph} /> : undefined}
         argoCd={
           group === "argoproj.io" && kind === "Application" && settings?.argocd?.url
@@ -448,7 +474,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
               progress={rolling && rolledOut(rolling)}
               onDismiss={() => setResult(undefined)}
             >
-              {result.failure}
+              {result.failure ?? result.note}
               {state && `Rollout ${state.label.toLowerCase()}${state.text ? `: ${state.text}` : "."}`}
               {result.managed && guard && (
                 <>
@@ -488,6 +514,16 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
                 {shell && (
                   <ActionButton aria-keyshortcuts="s" onClick={() => onShell(shell)} {...gate("Shell", shellDenied)}>
                     Shell
+                  </ActionButton>
+                )}
+                {shell && object?.status?.phase === "Running" && (
+                  <ActionButton onClick={() => setDebugging(true)} {...gate("Debug", debugDenied)}>
+                    Debug
+                  </ActionButton>
+                )}
+                {downloads && (
+                  <ActionButton onClick={() => setDownloading(true)} {...gate("Download file", shellDenied)}>
+                    Download file
                   </ActionButton>
                 )}
                 {views.editYaml && (
@@ -540,6 +576,36 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
           );
         }}
       />
+      {debugging && shell && object && (
+        <DebugContainer
+          context={context}
+          namespace={namespace}
+          pod={name}
+          containers={containersOf(object)}
+          cluster={cluster}
+          environment={environment}
+          onStarted={(debuggerName) => {
+            setDebugging(false);
+            onShell({ ...shell, containers: [debuggerName] });
+          }}
+          onClose={() => setDebugging(false)}
+        />
+      )}
+      {downloading && object && (
+        <DownloadFile
+          context={context}
+          namespace={namespace}
+          pod={name}
+          containers={[...containersOf(object), ...runningDebuggers(object)]}
+          cluster={cluster}
+          environment={environment}
+          onDone={(path, { size, warning }) => {
+            setDownloading(false);
+            setResult({ title: `Downloaded ${path}, ${formatSize(size)}`, at: new Date(), note: warning ?? undefined });
+          }}
+          onClose={() => setDownloading(false)}
+        />
+      )}
       {forwarding && forwardKind && (
         <ConfirmDialog
           open
@@ -656,6 +722,12 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
       )}
     </>
   );
+}
+
+/** The debug containers of a pod that still run, which a shell can open in again. */
+function runningDebuggers(object: KubeObject): string[] {
+  const statuses = (object.status as { ephemeralContainerStatuses?: ContainerStatus[] } | undefined)?.ephemeralContainerStatuses ?? [];
+  return statuses.filter(({ state }) => state?.running).map(({ name }) => name);
 }
 
 /** The ports of a Service, or the container ports of a Pod. */

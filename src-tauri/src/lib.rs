@@ -15,6 +15,7 @@ use tauri_plugin_dialog::DialogExt;
 
 mod access;
 mod argocd;
+mod files;
 mod follow;
 pub mod forward;
 mod helm;
@@ -604,6 +605,20 @@ async fn workload_rollouts(
     binnacle_kube::revisions::rollouts(&client, &kind, &namespace, &name).await
 }
 
+/// Where the environment variables and mounted files of the pod `name`, or of the pods of a workload, come from, for its
+/// Config tab, without any value.
+#[tauri::command]
+async fn config_origins(
+    watches: State<'_, WatchManager>,
+    context: String,
+    kind: String,
+    namespace: String,
+    name: String,
+) -> Result<binnacle_kube::origins::Origins, ConnectError> {
+    let client = watches.client(&context).await?;
+    binnacle_kube::origins::read(&client, &kind, &namespace, &name).await
+}
+
 /// The current CPU and memory use of the node `name`, or of the pod `name` in `namespace` on `node`, for its Metrics
 /// tab, which asks again for each sample.
 #[tauri::command]
@@ -1181,6 +1196,7 @@ pub fn run() {
         .manage(logs::LogViews::default())
         .manage(access::Reviews::default())
         .manage(shell::ShellViews::default())
+        .manage(files::Downloads::default())
         .manage(forward::Forwards::default())
         .manage(promql::RangeQueries::default())
         .setup(|app| {
@@ -1241,6 +1257,7 @@ pub fn run() {
             resource_relations,
             deployment_revisions,
             workload_rollouts,
+            config_origins,
             resource_metrics,
             kubelet_eviction,
             cluster_overview,
@@ -1312,9 +1329,13 @@ pub fn run() {
             logs::save_logs,
             logs::close_logs,
             shell::open_shell,
+            shell::start_debug,
             shell::shell_input,
+            shell::shell_drawn,
             shell::resize_shell,
             shell::close_shell,
+            files::download_file,
+            files::cancel_download,
             forward::start_forward,
             forward::list_forwards,
             forward::stop_forward,

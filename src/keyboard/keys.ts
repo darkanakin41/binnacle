@@ -58,6 +58,7 @@ export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
     { keys: ["Esc"], label: "Clear search" },
     { keys: ["End"], label: "Follow" },
     { keys: ["w"], label: "Wrap" },
+    { keys: ["o"], label: "Open JSON" },
   ],
   detail: [{ keys: ["Esc"], label: "Back to the list" }],
   terminal: [
@@ -148,9 +149,10 @@ export const KEYMAP: ShortcutGroup[] = [
     shortcuts: [
       { keys: ["n", "N"], label: "Next or previous search match" },
       { keys: ["Enter"], label: "In the search: next match, with Shift the previous one" },
-      { keys: ["Esc"], label: "Clear the search" },
+      { keys: ["Esc"], label: "Close the JSON line, then clear the search" },
       { keys: ["End"], label: "Follow the logs again" },
       { keys: ["w"], label: "Wrap long lines" },
+      { keys: ["o"], label: "Open the JSON line of the match, or the last one in view" },
     ],
   },
   {
