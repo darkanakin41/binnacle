@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import base from "./base.css?raw";
 import css from "./tokens.css?raw";
 
 type Tokens = Record<string, string>;
@@ -39,6 +40,15 @@ function ratio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+// How much of the accent tints a selected row or sidebar entry, over the background it is on.
+const TINT = Number(base.match(/--soft-accent: color-mix\(in srgb, var\(--accent\) (\d+)%, transparent\)/)?.[1]) / 100;
+
+/** The background `bg` of a scheme under the selection. */
+function selected(t: Tokens, bg: string): string {
+  const mixed = [1, 3, 5].map((i) => parseInt(t.accent.slice(i, i + 2), 16) * TINT + parseInt(t[bg].slice(i, i + 2), 16) * (1 - TINT));
+  return `#${mixed.map((channel) => Math.round(channel).toString(16).padStart(2, "0")).join("")}`;
+}
+
 // Port of report() in the prototypes' schemes.py: [foreground, background, minimum ratio].
 function pairs(): [string, string, number][] {
   const p: [string, string, number][] = [];
@@ -46,6 +56,10 @@ function pairs(): [string, string, number][] {
     p.push(["fg", bg, bg === "bg2" ? 7 : 4.5], ["fg2", bg, 4.5], ["fg3", bg, 4.5]);
   }
   for (const k of [...STATUSES, "accent"]) p.push([k, "bg2", 4.5], [k, "bg3", 4.5]);
+  // The sidebar is on bg0, a list on bg1, the palette on bg2; each has a selected entry with a status and other text.
+  for (const k of STATUSES) p.push([k, "bg0", 4.5]);
+  for (const bg of ["bg0", "bg1", "bg2"]) for (const k of [...STATUSES, "fg2"]) p.push([k, `selected ${bg}`, 4.5]);
+  p.push(["accent", "selected bg2", 4.5]);
   p.push(["accentfg", "accent", 4.5], ["prodfg", "prod", 4.5], ["prod", "bg0", 3], ["line2", "bg2", 3]);
   for (const k of ["loga", "logb", "logc", "logd", "loge"]) p.push(["bg0", k, 4.5]);
   for (const k of ["synkey", "synnum"]) p.push([k, "bg0", 4.5]);
@@ -59,7 +73,8 @@ test("defines every scheme", () => {
 });
 
 test.each(SCHEMES)("%s passes WCAG AA on every token pair", (name) => {
-  const t = parsed[name];
+  const scheme = parsed[name];
+  const t: Tokens = { ...scheme, ...Object.fromEntries(["bg0", "bg1", "bg2"].map((bg) => [`selected ${bg}`, selected(scheme, bg)])) };
   const failures = pairs()
     .map(([fg, bg, min]) => ({ pair: `${fg}/${bg}`, ratio: ratio(t[fg], t[bg]), min }))
     .filter(({ ratio, min }) => !(ratio >= min))

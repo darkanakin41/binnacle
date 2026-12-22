@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../atoms/Button/Button";
 import { Kbd } from "../../atoms/Kbd/Kbd";
 import type { ShortcutGroup } from "../../../keyboard/keys";
@@ -11,7 +11,14 @@ export function KeyboardMap({ groups, onClose, children }: Props) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   // Focus moves to the map when it opens, so a screen reader announces it and arrow keys scroll it.
-  useEffect(() => heading.current?.focus(), []);
+  // It gives the focus back when it closes, unless something else took it.
+  const [before] = useState(() => document.activeElement);
+  useEffect(() => {
+    heading.current?.focus();
+    return () => {
+      if (before instanceof HTMLElement && document.activeElement === document.body) before.focus();
+    };
+  }, [before]);
 
   return (
     <section className="kmap" aria-labelledby={id}>

@@ -8,6 +8,10 @@ export type ObjectAction = "scale" | "restart" | "renew" | "refresh" | "sync" | 
 const SCALES = ["apps/Deployment", "apps/StatefulSet", "apps/ReplicaSet"];
 const RESTARTS = ["apps/Deployment", "apps/StatefulSet", "apps/DaemonSet"];
 
+const LOGS = ["/Pod", ...SCALES, "apps/DaemonSet", "batch/Job"];
+/** Whether the detail of a `kind` has logs: its own, or those of the pods it selects. */
+export const hasLogs = (group: string, kind: string) => LOGS.includes(`${group}/${kind}`);
+
 /** Whether the pods of `kind` change over in a rollout, which its status reports. */
 export const rollsOut = (group: string, kind: string) => RESTARTS.includes(`${group}/${kind}`);
 

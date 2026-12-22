@@ -2,7 +2,6 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor } from "storybook/test";
 import { denial } from "../../../access";
 import { Button } from "../../atoms/Button/Button";
-import { Kbd } from "../../atoms/Kbd/Kbd";
 import { MASK } from "../../../secrets";
 import { ResourceDetail, type Detail } from "./ResourceDetail";
 
@@ -447,16 +446,19 @@ export const CustomResource: Story = {
 
 export const Loading: Story = {
   args: { detail: undefined },
-  play: async ({ canvasElement }) => {
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getByRole("status")).toHaveTextContent("Reading Pod open-webui-6c8d9b7f4-q7m2x...");
     // A header inside a section has no banner role.
     await expect(canvasElement.querySelector(".dhead")).toHaveAttribute("aria-busy", "true");
   },
 };
 
 export const Failed: Story = {
-  args: { detail: undefined, error: 'pods "open-webui-6c8d9b7f4-q7m2x" not found' },
-  play: async ({ canvas, canvasElement }) => {
+  args: { detail: undefined, error: 'pods "open-webui-6c8d9b7f4-q7m2x" not found', onRetry: fn() },
+  play: async ({ canvas, canvasElement, args }) => {
     await expect(canvas.getByRole("alert")).toHaveTextContent("not found");
+    await userEvent.click(canvas.getByRole("button", { name: "Retry" }));
+    await expect(args.onRetry).toHaveBeenCalled();
     await expect(canvasElement.querySelector(".dhead")).not.toHaveAttribute("aria-busy");
   },
 };
@@ -696,7 +698,8 @@ export const SecretDenied: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("button", { name: "Reveal AUTHENTIK_POSTGRESQL__USER" })).toBeDisabled();
     await expect(canvas.getByRole("button", { name: "Copy AUTHENTIK_POSTGRESQL__USER" })).toBeDisabled();
-    await expect(canvas.getByText("Your user on homelab may not get secrets/authentik-db in apps.")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy AUTHENTIK_POSTGRESQL__USER" })).toHaveAccessibleDescription("Your user on homelab may not get secrets/authentik-db in apps.");
+    await expect(canvas.getByText("Your role denies Reveal and Copy.")).toBeVisible();
   },
 };
 
@@ -959,10 +962,10 @@ export const HeaderKeys: Story = {
     actions: (views) => (
       <>
         <Button size="sm" aria-keyshortcuts="l" onClick={views.logs}>
-          Logs <Kbd>l</Kbd>
+          Logs
         </Button>
         <Button size="sm" aria-keyshortcuts="e" onClick={views.editYaml}>
-          Edit YAML <Kbd>e</Kbd>
+          Edit YAML
         </Button>
         {/* Denied: its key does nothing. */}
         <Button size="sm" variant="danger" aria-keyshortcuts="Control+D" disabled onClick={onDelete}>
@@ -972,7 +975,7 @@ export const HeaderKeys: Story = {
     ),
   },
   play: async ({ canvas }) => {
-    await expect(canvas.getByRole("button", { name: "Logs l" })).toHaveAttribute("aria-keyshortcuts", "l");
+    await expect(canvas.getByRole("button", { name: "Logs" })).toHaveAttribute("aria-keyshortcuts", "l");
     await userEvent.click(canvas.getByRole("tab", { name: "Overview" }));
     await userEvent.keyboard("l");
     await expect(canvas.getByRole("tabpanel", { name: "Logs" })).toHaveTextContent("The logs of the pod");
@@ -986,13 +989,13 @@ export const HeaderKeys: Story = {
     await userEvent.keyboard("l");
     await expect(editor).toHaveTextContent(/l/);
     // The edit shows alone, so no action of the header runs on the object meanwhile.
-    await expect(canvas.queryByRole("button", { name: "Logs l" })).toBeNull();
+    await expect(canvas.queryByRole("button", { name: "Logs" })).toBeNull();
     await expect(canvas.queryByRole("tab")).toBeNull();
     // Esc goes back to the read-only view, as the YAML edit stories end, once the typed change is discarded.
     await userEvent.keyboard("{Escape}");
     await userEvent.click(await canvas.findByRole("button", { name: "Discard" }));
     await expect(await canvas.findByRole("button", { name: "Edit" })).toBeVisible();
     await expect(canvas.getByRole("tab", { name: "YAML" })).toHaveAttribute("aria-selected", "true");
-    await expect(canvas.getByRole("button", { name: "Edit YAML e" })).toHaveFocus();
+    await expect(canvas.getByRole("button", { name: "Edit YAML" })).toHaveFocus();
   },
 };

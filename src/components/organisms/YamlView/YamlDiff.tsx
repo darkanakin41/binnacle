@@ -1,4 +1,4 @@
-import { defaultKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { MergeView } from "@codemirror/merge";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -25,16 +25,30 @@ export const diffSide = (label: string) => [
 
 type Side = { name: string; text: string };
 
-/** Two versions of an object side by side, read-only, with the unchanged lines collapsed. */
-export function YamlDiff({ label, a, b }: { label: string; a: Side; b: Side }) {
+/** Two versions side by side, read-only, with the unchanged lines collapsed; with `onEdit`, `b` is where the edit starts. */
+export function YamlDiff({ label, a, b, onEdit }: { label: string; a: Side; b: Side; onEdit?: (text: string) => void }) {
+  const edit = useRef(onEdit);
+  edit.current = onEdit;
   const parent = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const merge = new MergeView({
       parent: parent.current!,
       a: { doc: a.text, extensions: diffSide(`${label}, ${a.name}`) },
-      b: { doc: b.text, extensions: diffSide(`${label}, ${b.name}`) },
-      collapseUnchanged: {},
+      b: {
+        doc: b.text,
+        extensions: edit.current
+          ? [
+              EditorView.contentAttributes.of({ "aria-label": `${label}, ${b.name}` }),
+              history(),
+              yamlEditor([...historyKeymap, ...defaultKeymap]),
+              diffTheme,
+              EditorView.updateListener.of((update) => update.docChanged && edit.current?.(update.state.doc.toString())),
+            ]
+          : diffSide(`${label}, ${b.name}`),
+      },
+      collapseUnchanged: edit.current ? undefined : {},
     });
+    if (edit.current) merge.b.focus();
     return () => merge.destroy();
   }, [label, a.name, a.text, b.name, b.text]);
   return (

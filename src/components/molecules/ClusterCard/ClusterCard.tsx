@@ -140,13 +140,9 @@ export function ClusterCard({ cluster, settings, reach, favourite, opening, now,
         <span className={state === "unreachable" ? "hc-old" : "faint"}>
           {snapshot ? `Snapshot as of ${ago(snapshot.lastConnected, now)}${live ? ", version and nodes live" : ""}` : ""}
         </span>
-        {state === "unreachable" && (
-          <Button size="sm" onClick={onRetry}>
-            Retry
-          </Button>
-        )}
-        <Button size="sm" variant={state === "signin" ? "primary" : "default"} loading={opening} onClick={onOpen}>
-          {state === "never" ? "Connect" : state === "signin" ? "Sign in again" : state === "unreachable" ? "Open anyway" : "Open"}
+        {/* Opening starts with the check that just failed, so an unreachable cluster offers that check alone. */}
+        <Button size="sm" variant={state === "signin" ? "primary" : "default"} loading={opening} onClick={state === "unreachable" ? onRetry : onOpen}>
+          {state === "never" ? "Connect" : state === "signin" ? "Sign in again" : state === "unreachable" ? "Retry" : "Open"}
         </Button>
       </div>
     </li>

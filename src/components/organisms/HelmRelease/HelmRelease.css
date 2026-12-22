@@ -1,0 +1,52 @@
+.helm-table {
+  border-collapse: collapse;
+  margin: 0 var(--s4);
+}
+
+.helm-table th,
+.helm-table td {
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.helm-table th {
+  color: var(--fg2);
+  font-weight: 500;
+}
+
+.helm-table tr.sel {
+  background: var(--bg2);
+}
+
+.helm-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.helm-name:hover {
+  text-decoration: underline;
+}
+
+.helm-values {
+  font-family: var(--mono);
+  white-space: pre-wrap;
+}
+
+.dbody > .helm-table {
+  margin: 0;
+}
+
+/* Roll back stays in view when the side pane cuts the table. */
+.dbody > .helm-table td:last-child {
+  position: sticky;
+  /* Over the padding of the pane too. */
+  right: calc(-1 * var(--s4));
+  padding-right: var(--s4);
+  background: var(--bg1);
+}

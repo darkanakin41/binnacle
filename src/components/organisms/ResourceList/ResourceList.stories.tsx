@@ -139,6 +139,17 @@ export const WorkloadStatus: Story = {
   },
 };
 
+/** The short columns keep their width and the name takes the rest, so two replicas read apart. */
+export const NameTakesTheRoom: Story = {
+  decorators: [(Story) => <div style={{ width: 1100 }}>{Story()}</div>],
+  play: async ({ canvas }) => {
+    const width = (name: RegExp) => canvas.getByRole("columnheader", { name }).getBoundingClientRect().width;
+    await expect(width(/^Ready/)).toBe(72);
+    await expect(width(/^Restarts/)).toBe(120);
+    await expect(width(/^Name$/)).toBeGreaterThan(400);
+  },
+};
+
 /** On the rows, / goes to the filter; Esc back on the rows closes the detail and clears the filter. */
 export const FilterKeys: Story = {
   args: { onClose: fn() },
@@ -353,6 +364,8 @@ export const Loading: Story = {
   args: { columns: [], rows: [], total: 0, count: 0, loading: true },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("grid")).toHaveAttribute("aria-busy", "true");
+    // The columns every kind has, over a skeleton.
+    await expect(canvas.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Name", "Managed by", "Age"]);
     await expect(canvas.getByText(/^Listing\.\.\. \d+\.\d s$/)).toBeVisible();
   },
 };
@@ -410,17 +423,25 @@ export const FirstUse: Story = {
 };
 
 export const WithError: Story = {
-  args: { columns: [], rows: [], total: 0, count: 0, error: 'pods is forbidden: User "dev" cannot list resource "pods" at the cluster scope' },
-  play: async ({ canvas }) => {
-    await expect(canvas.getByRole("alert")).toHaveTextContent("forbidden");
+  args: { columns: [], rows: [], total: 0, count: 0, error: 'pods is forbidden: User "dev" cannot list resource "pods" at the cluster scope', onRetry: fn() },
+  play: async ({ canvas, canvasElement, args }) => {
+    await expect(canvas.getByRole("alert")).toHaveTextContent("Cannot list Podspods is forbidden");
+    await expect(canvas.queryByText("No Pods in this cluster.")).toBeNull();
+    await expect(canvas.queryByText(/^Showing the list/)).toBeNull();
+    await userEvent.click(canvas.getByRole("button", { name: "Retry" }));
+    await expect(args.onRetry).toHaveBeenCalledOnce();
+    await expect(canvasElement.querySelector(".rlist-rows")).toHaveFocus();
+    await userEvent.keyboard("r");
+    await expect(args.onRetry).toHaveBeenCalledTimes(2);
   },
 };
 
 /** A watch failure after the rows arrived keeps them on screen. */
 export const ErrorAfterRows: Story = {
-  args: { error: "the API server did not answer in 10 s" },
+  args: { error: "the API server did not answer in 10 s", asOf: "12:41:00, 2 min old" },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole("alert")).toHaveTextContent("did not answer");
+    await expect(canvas.getByText("Showing the list from 12:41:00, 2 min old.")).toBeVisible();
     await expect(canvas.getByRole("row", { name: /grafana/ })).toBeVisible();
   },
 };
@@ -464,6 +485,21 @@ export const Keyboard: Story = {
 };
 
 const MANY = Array.from({ length: 60 }, (_, i) => pod("load", `worker-${String(i).padStart(4, "0")}`, "1/1", "Running", "0", i, { status: "ok", problem: false }));
+
+/** A deleted object stays listed while it terminates; the row after its own takes the focus, or the one before for the last. */
+export const FocusAfterADelete: Story = {
+  args: { focusAfter: { key: PODS[1].key } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("row", { name: /paperless-ngx/ })).toHaveFocus();
+  },
+};
+
+export const FocusAfterDeletingTheLast: Story = {
+  args: { focusAfter: { key: PODS[4].key } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("row", { name: /argocd-application-controller/ })).toHaveFocus();
+  },
+};
 
 /** 5,000 pods: only the window Rust sent is rendered, and spacers stand in for the rest. */
 export const ManyRows: Story = {

@@ -145,6 +145,7 @@
 
 .pal-foot {
   display: flex;
+  align-items: center;
   gap: var(--s4);
   flex-wrap: wrap;
   padding: var(--s2) var(--s4);
@@ -152,6 +153,11 @@
   font-size: var(--t12);
   color: var(--fg3);
   background: var(--bg1);
+}
+
+.pal-covered {
+  flex: 1;
+  color: var(--fg2);
 }
 
 .pal-foot .mono {

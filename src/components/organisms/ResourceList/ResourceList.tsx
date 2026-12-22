@@ -6,7 +6,7 @@ import type { Status } from "../../../theme/status";
 import { Button } from "../../atoms/Button/Button";
 import { ExternalLink } from "../../atoms/ExternalLink/ExternalLink";
 import { Input } from "../../atoms/Input/Input";
-import { Kbd } from "../../atoms/Kbd/Kbd";
+import { Failure } from "../../molecules/Failure/Failure";
 import { FilterChips } from "../../molecules/FilterChips/FilterChips";
 import { Segmented } from "../../molecules/Segmented/Segmented";
 import { ROW_HEIGHT, Table } from "../Table/Table";
@@ -23,6 +23,10 @@ type Props = {
   cluster: string;
   namespace?: string;
   columns: ServerColumn[];
+  /** The rows have no owner to show, so the list has no Managed by column. */
+  unmanaged?: boolean;
+  /** What the filter looks at, and its terms for the tooltip, when they are not those of the objects of a kind. */
+  filterBy?: [string, string];
   /** The entries from `offset` of `total`. */
   rows: Entry[];
   offset: number;
@@ -38,7 +42,10 @@ type Props = {
   /** The label of the toggle that hides some rows, such as the completed pods or the Helm release Secrets. */
   hideToggle?: string;
   loading?: boolean;
+  /** Why the rows cannot be read; `asOf` says how old the ones on screen are. */
   error?: string;
+  asOf?: string;
+  onRetry?: () => void;
   /** Shown above the rows, such as why the cluster is unreachable. */
   notice?: ReactNode;
   /** At the end of the toolbar, such as the button that creates an object of the kind. */
@@ -65,8 +72,14 @@ type Props = {
   onGrouped?: (grouped: boolean) => void;
   selectedKey?: string;
   onSelect: (key: string) => void;
+  /** Moves the focus to the row after the one of this key, such as when its object is deleted; a new object asks again. */
+  focusAfter?: { key?: string };
   /** Opens the menu of the actions of a row. */
   onMenu?: (key: string, row: HTMLElement, at: { x: number; y: number }) => void;
+  /** The focused row, the keys that act on it and what runs them, as the table takes them. */
+  onFocus?: (key: string) => void;
+  shortcuts?: { key: string; keys: string };
+  onShortcut?: (key: string, shortcut: string) => void;
   /** What the chips count. */
   counts?: Counts;
   /** Holds the rows still while the user reads below the top, and tells: for events, which arrive at the top. */
@@ -89,6 +102,12 @@ const STATUS_CHIPS: [Status, string][] = [
   ["unk", "Unknown"],
   ["limit", "At limit"],
 ];
+/** The columns every kind has, for the skeleton of a list that has not answered yet. */
+const FIRST_COLUMNS: ServerColumn[] = [
+  { name: "Name", type: "string", format: "name", priority: 0 },
+  { name: "Age", type: "string", format: "", priority: 0 },
+];
+const FILTER_BY = ["name, label or node", "name:, ns:, node:, status: or label: before a value, app=web for a label, or any word"];
 const NO_COUNTS: Counts = { statuses: {}, problems: 0, managers: {}, values: {} };
 
 function ViewOption({ title, children }: { title?: string; children: ReactNode }) {
@@ -102,9 +121,9 @@ function ViewOption({ title, children }: { title?: string; children: ReactNode }
 
 /** A virtual list of the objects of one kind: Rust filters and sorts them, and sends the window it shows. */
 export function ResourceList(props: Props) {
-  const { label, columns, rows, offset, total, count, hidden = 0, loading, error, notice, sort, onSort, filter, onFilter, facet, labelError } = props;
+  const { label, columns, rows, offset, total, count, hidden = 0, loading, error, asOf, onRetry, notice, unmanaged, sort, onSort, filter, onFilter, facet, labelError } = props;
   const { grouped, onGrouped, hideToggle, selectedKey, onSelect, counts = NO_COUNTS, metrics, kind, cluster, namespace, all = 0, remaining = 0 } = props;
-  const { onSearch, onClose, onMenu, actions, quickFacet, hiddenColumns = [], onHiddenColumns } = props;
+  const { onSearch, onClose, onMenu, actions, quickFacet, filterBy = FILTER_BY, hiddenColumns = [], onHiddenColumns } = props;
   const { chip, menu, place } = usePicker(undefined, true);
   const menuId = useId();
   const scroller = useRef<HTMLDivElement>(null);
@@ -162,11 +181,27 @@ export function ResourceList(props: Props) {
     };
   }, []);
 
+  // Opening the list focuses the rows, which may still load; the cursor row takes the focus once it is there.
+  const focusRow = () => scroller.current?.querySelector<HTMLElement>('tr[tabindex="0"]')?.focus();
+  useEffect(() => {
+    if (document.activeElement === scroller.current) focusRow();
+  }, [rows]);
+
+  const { focusAfter } = props;
+  useEffect(() => {
+    if (!focusAfter) return;
+    const at = rows.findIndex((entry) => entryKey(entry) === focusAfter.key);
+    const row = (index: number) => scroller.current?.querySelector<HTMLElement>(`tr[aria-rowindex="${index + 2}"]`);
+    // Once the deleted row left, the cursor is on the one that took its place.
+    if (at < 0) focusRow();
+    else (row(offset + at + 1) ?? row(offset + at - 1))?.focus();
+  }, [focusAfter]);
+
   const served = listColumns(
-    columns,
+    loading && columns.length === 0 ? FIRST_COLUMNS : columns,
     rows.some((entry) => ("group" in entry ? entry.group.namespace : entry.namespace)),
     metrics,
-  );
+  ).filter(({ key }) => !(unmanaged && key === "Managed by"));
   const optional = served.filter(({ key }) => key !== "Name" && key !== "Status");
   const shown = served.filter(({ key }) => !hiddenColumns.includes(key));
   const sortable = served.filter((column) => column.sortable);
@@ -204,11 +239,11 @@ export function ResourceList(props: Props) {
       </p>
       <div className="rlist-empty-actions">
         <Button size="sm" onClick={clear}>
-          Clear filter <Kbd>Esc</Kbd>
+          Clear filter
         </Button>
         {onSearch && filter.text && (
           <Button size="sm" variant="ghost" onClick={() => onSearch(filter.text!)}>
-            Search all clusters <Kbd>Ctrl K</Kbd>
+            Search all clusters
           </Button>
         )}
       </div>
@@ -240,8 +275,8 @@ export function ResourceList(props: Props) {
           onClose?.();
           if (narrowed) clear();
         } else if (e.key === "r") {
-          // The notice's retry, while the cluster is down.
-          e.currentTarget.querySelector<HTMLButtonElement>('.outage button[aria-keyshortcuts="r"]')?.click();
+          // The retry of a failure, while one shows.
+          e.currentTarget.querySelector<HTMLButtonElement>('.failure button[aria-keyshortcuts="r"]')?.click();
         }
       }}
     >
@@ -250,8 +285,8 @@ export function ResourceList(props: Props) {
           type="search"
           className="rlist-text"
           aria-label={`Filter ${label}`}
-          placeholder="Filter by name, label or node"
-          title="name:, ns:, node:, status: or label: before a value, app=web for a label, or any word"
+          placeholder={`Filter by ${filterBy[0]}`}
+          title={filterBy[1]}
           value={filter.text ?? ""}
           aria-invalid={!!labelError}
           aria-describedby={labelError ? labelErrorId : undefined}
@@ -283,9 +318,11 @@ export function ResourceList(props: Props) {
             ? `Listing... ${(elapsed / 1000).toFixed(1)} s`
             : remaining > 0
               ? `Loading ${all.toLocaleString("en")} / ~${(all + remaining).toLocaleString("en")}`
-              : narrowed
-                ? `${count} of ${all} ${label}`
-                : `${count} ${label}`}
+              : error && rows.length === 0
+                ? ""
+                : narrowed
+                  ? `${count} of ${all} ${label}`
+                  : `${count} ${label}`}
         </span>
         {actions}
         <button ref={chip} type="button" className="btn sm rlist-view" popoverTarget={menuId} onClick={place}>
@@ -418,13 +455,22 @@ export function ResourceList(props: Props) {
         </p>
       )}
       {notice}
-      {/* A failure after rows arrived keeps them on screen; the watch retries. */}
-      {error && rows.length > 0 && (
-        <p className="rlist-error" role="alert">
-          {error}
-        </p>
+      {/* A failure after rows arrived keeps them on screen. */}
+      {error && (
+        <div className="rlist-failure">
+          <Failure
+            title={`Cannot list ${label}`}
+            error={error}
+            note={rows.length > 0 && asOf && `Showing the list from ${asOf}.`}
+            onRetry={() => {
+              // The button leaves with the failure; the rows take the keys.
+              scroller.current!.focus();
+              onRetry?.();
+            }}
+          />
+        </div>
       )}
-      <div ref={scroller} className="rlist-rows" data-region="list">
+      <div ref={scroller} className="rlist-rows" data-region="list" tabIndex={-1} onFocus={(e) => e.target === e.currentTarget && focusRow()}>
         <Table
           label={label}
           columns={entryColumns(shown)}
@@ -434,10 +480,12 @@ export function ResourceList(props: Props) {
           selectedKey={selectedKey}
           onSelect={onSelect}
           onMenu={onMenu}
+          onFocus={props.onFocus}
+          shortcuts={props.shortcuts}
+          onShortcut={props.onShortcut}
           loading={loading}
-          error={rows.length > 0 ? undefined : error}
           // Rows not sent yet, such as those of a tab that was hidden until now.
-          empty={total > 0 ? null : empty}
+          empty={total > 0 || error ? null : empty}
           sort={{ key: sort.column, descending: sort.descending }}
           onSort={(column) => onSort({ column, descending: column === sort.column && !sort.descending })}
           offset={offset}

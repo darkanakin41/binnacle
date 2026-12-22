@@ -33,6 +33,12 @@
   position: relative;
 }
 
+/* The pane clips an outline outside its edge. */
+.ws-view:focus-visible,
+.ws-view [data-region]:focus-visible {
+  outline-offset: -2px;
+}
+
 .ws-action {
   display: grid;
   place-items: center;

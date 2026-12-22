@@ -19,7 +19,7 @@ type Props = {
 
 export function DetailHeader({ kind, name, status, reason, meta = [], provenance, actions, loading }: Props) {
   return (
-    <header className="dhead" aria-busy={loading || undefined}>
+    <header className="dhead" aria-busy={loading || undefined} data-keys>
       <div className="dtitle">
         <span className="kind">{kind}</span>
         <h2 title={name}>{name}</h2>

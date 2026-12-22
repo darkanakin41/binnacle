@@ -45,6 +45,11 @@ table.grid {
   background: var(--bg2);
 }
 
+/* The faintest text is too faint on the tint. */
+.grid tr[aria-selected="true"] {
+  --fg3: var(--fg2);
+}
+
 .grid tr[aria-selected="true"] td {
   background: var(--soft-accent);
 }

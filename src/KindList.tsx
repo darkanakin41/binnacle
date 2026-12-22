@@ -1,20 +1,24 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { denial, type Denial } from "./access";
 import type { ConnectError } from "./App";
 import type { Resource } from "./Palette";
 import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
 import { ClusterOutage, type SignIn } from "./components/molecules/ClusterOutage/ClusterOutage";
+import { agedSince } from "./components/molecules/Failure/Failure";
 import { NoMetricsApi } from "./components/molecules/NoMetricsApi/NoMetricsApi";
 import { PermissionSummary, type Summary } from "./components/molecules/PermissionSummary/PermissionSummary";
 import type { SettingsAt } from "./Settings";
 import { ResourceList } from "./components/organisms/ResourceList/ResourceList";
 import { RowMenu } from "./RowMenu";
+import { rowKeys, useRowKeys } from "./rowActions";
+import { runDetailAction } from "./detailActions";
+import { resourceView } from "./ResourceView";
 import { NewResource, NewResourceYaml } from "./NewResource";
 import type { Named } from "./components/organisms/YamlView/YamlEdit";
 import type { ServedKind } from "./components/organisms/Sidebar/kinds";
 import type { LiveBadge } from "./ClusterSidebar";
-import { badgeOf, closeTable, entryKey, openTable, tableWindow, type Column, type Counts, type Entry, type Filter, type Grouping, type Outage, type Sort } from "./table";
+import { badgeOf, closeTable, entryKey, openTable, tableWindow, type Column, type Counts, type Entry, type Filter, type Grouping, type Outage, type Row, type Sort } from "./table";
 
 type Shown = { total: number; offset: number; count: number; all: number; hidden: number; remaining: number; columns: Column[]; rows: Entry[]; counts: Counts };
 
@@ -41,6 +45,8 @@ type Props = {
   onSettings: (section: SettingsAt["section"]) => void;
   /** Shows the clusters, to work on another one while this one is down. */
   onSwitchCluster: () => void;
+  /** The object the user just deleted: the row after it takes the focus. */
+  deleted?: Resource;
   /** Read-only mode, or the cluster is down: no Create. */
   readOnly?: boolean;
 };
@@ -49,7 +55,7 @@ type Props = {
  * The resource list of one kind, `<API group>/<Kind>` as the sidebar keys it, on its own table view in Rust; for a kind
  * the sidebar locks, why the user may not list it. While its watch is down, it keeps the rows and says why.
  */
-export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onBadge, onSearch, metricsApi, onSettings, onSwitchCluster, readOnly }: Props) {
+export function KindList({ context, cluster, kind: id, label, namespace: picked, onOpen, onClose, onOutage, onBadge, onSearch, metricsApi, onSettings, onSwitchCluster, deleted, readOnly }: Props) {
   const slash = id.lastIndexOf("/");
   const [group, kind] = [id.slice(0, slash), id.slice(slash + 1)];
   const [view, setView] = useState<number>();
@@ -68,6 +74,17 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     counts: { statuses: {}, problems: 0, managers: {}, values: {} },
   });
   const [error, setError] = useState<string>();
+  const [tries, setTries] = useState(0);
+  // When the rows on screen stopped being current, and the namespace they are of.
+  const failedAt = useRef<number>(undefined);
+  const rowsOf = useRef(picked);
+  const fail = (message: string) => {
+    failedAt.current ??= Date.now();
+    setNow(Date.now());
+    setError(message);
+    // The rows of the namespace before are not the last data of this one.
+    if (rowsOf.current !== live.current.picked) setShown((before) => ({ ...before, total: 0, offset: 0, count: 0, all: 0, rows: [] }));
+  };
   const [labelError, setLabelError] = useState<string>();
   const [range, setRange] = useState<{ offset: number; limit: number }>();
   const hidden = range?.limit === 0;
@@ -84,6 +101,8 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const [grouping, setGrouping] = useState<Grouping>();
   const [selected, setSelected] = useState<string>();
+  const [focused, setFocused] = useState<{ key: string; resource?: Resource }>();
+  const offered = useRowKeys(focused?.resource, readOnly);
   const [menu, setMenu] = useState<{ resource: Resource; row: HTMLElement; at: { x: number; y: number } }>();
   // undefined until the access review answers, null when the user may list the kind.
   const [locked, setLocked] = useState<{ title: string; denial: Denial; namespace?: string } | null>();
@@ -103,6 +122,11 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     const tick = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(tick);
   }, [context, list, outage, onOutage]);
+  useEffect(() => {
+    if (!error) return;
+    const tick = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(tick);
+  }, [error]);
   useEffect(() => () => onOutage(context, list, undefined), [context, list, onOutage]);
 
   const loaded = shown.columns.length > 0;
@@ -158,13 +182,15 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     openTable(context, group, kind, picked, (update) => {
       if ("outage" in update) return setOutage(update.outage);
       if ("live" in update) return setOutage(undefined);
-      if ("error" in update) return setError(update.error.message);
+      if ("error" in update) return fail(update.error.message);
       // Of a hidden list only the badge shows. The window asked once it is shown again brings the rest.
       if (live.current.hidden && !update.columns) {
         if (update.counts) onBadge(context, id, { problems: badgeOf(update.counts), namespace: live.current.picked });
         return;
       }
       setError(undefined);
+      failedAt.current = undefined;
+      rowsOf.current = picked;
       // Updates leave out what did not change; while the list holds, only an asked window moves its rows.
       const { asked, ...changes } = update;
       // The answer for a hidden list has no rows; keeping the last ones keeps its height, and so its scroll position.
@@ -176,13 +202,13 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
         opened = id;
         setView(id);
       },
-      (reason: ConnectError) => setError(reason.message),
+      (reason: ConnectError) => !closed && fail(reason.message),
     );
     return () => {
       closed = true;
       if (opened !== undefined) closeTable(opened);
     };
-  }, [context, group, kind, listable, picked]);
+  }, [context, group, kind, listable, picked, tries]);
 
   useEffect(() => {
     if (view === undefined || !range) return;
@@ -192,9 +218,16 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     );
   }, [view, range, sort, filter, grouping, held]);
 
+  const entryOf = (key: string) => shown.rows.find((entry) => entryKey(entry) === key);
+  // An event opens the object it is about.
+  const resourceOf = ({ involved: about, namespace, name }: Row): Resource =>
+    about
+      ? { context, group: about.apiVersion.includes("/") ? about.apiVersion.split("/")[0] : "", kind: about.kind, namespace: about.namespace, name: about.name }
+      : { context, group, kind, namespace, name };
+
   // Opens the detail of a row and says which object it shows; a group row of the pods by owner opens or closes instead.
   const select = (key: string): Resource | undefined => {
-    const entry = shown.rows.find((entry) => entryKey(entry) === key);
+    const entry = entryOf(key);
     if (!entry) return;
     if ("group" in entry) {
       const { expanded } = grouping!;
@@ -202,14 +235,16 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
       return;
     }
     setSelected(key);
-    // An event opens the object it is about.
-    const about = entry.involved;
-    const resource = about
-      ? { context, group: about.apiVersion.includes("/") ? about.apiVersion.split("/")[0] : "", kind: about.kind, namespace: about.namespace, name: about.name }
-      : { context, group, kind, namespace: entry.namespace, name: entry.name };
+    const resource = resourceOf(entry);
     onOpen(resource);
     return resource;
   };
+
+  const focusAfter = useMemo(() => {
+    if (deleted?.context !== context || deleted.group !== group || deleted.kind !== kind) return;
+    const entry = shown.rows.find((entry) => !("group" in entry) && entry.namespace === deleted.namespace && entry.name === deleted.name);
+    return { key: entry && entryKey(entry) };
+  }, [deleted]);
 
   if (locked)
     return (
@@ -239,7 +274,14 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
         {...shown}
         loading={shown.columns.length === 0 && !error}
         actions={!events && <NewResource context={context} group={group} kind={kind} namespace={picked} readOnly={readOnly} onYaml={setCreating} onCreated={onOpen} />}
-        error={error}
+        // An outage has a notice of its own.
+        error={outage ? undefined : error}
+        asOf={failedAt.current === undefined ? undefined : agedSince(failedAt.current, now)}
+        onRetry={() => {
+          setError(undefined);
+          setView(undefined);
+          setTries((count) => count + 1);
+        }}
         notice={
           outage ? (
             <ClusterOutage
@@ -293,9 +335,22 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
           onClose();
         }}
         onSelect={select}
+        focusAfter={focusAfter}
         onMenu={(key, row, at) => {
           const resource = select(key);
           if (resource) setMenu({ resource, row, at });
+        }}
+        onFocus={(key) => {
+          const entry = entryOf(key);
+          setFocused((before) => (before?.key === key ? before : { key, resource: entry && !("group" in entry) ? resourceOf(entry) : undefined }));
+        }}
+        shortcuts={focused && { key: focused.key, keys: offered.join(" ") }}
+        // Its detail runs the action, with its confirmations, and never one RBAC denies.
+        onShortcut={(key, shortcut) => {
+          const entry = entryOf(key);
+          if (!entry || "group" in entry || !rowKeys(resourceOf(entry), readOnly).includes(shortcut)) return;
+          const resource = select(key);
+          if (resource) runDetailAction(resourceView(resource), shortcut);
         }}
         onRange={(offset, limit) =>
           setRange((before) => (before?.offset === offset && before.limit === limit ? before : { offset, limit }))

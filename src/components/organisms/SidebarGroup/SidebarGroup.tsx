@@ -1,3 +1,4 @@
+import { LockIcon } from "../../atoms/LockIcon/LockIcon";
 import { useId, type ReactNode } from "react";
 import { STATUS, type Problems } from "../../../theme/status";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
@@ -42,18 +43,11 @@ function Count({ count, problems }: { count?: number; problems?: Badge }) {
   return count === undefined ? null : <span className="n">{count}</span>;
 }
 
-const LOCK = (
-  <svg className="ico sm" viewBox="0 0 16 16" role="img" aria-label="no access">
-    <rect x="3.2" y="7" width="9.6" height="6.8" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.4" />
-    <path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7" fill="none" stroke="currentColor" strokeWidth="1.4" />
-  </svg>
-);
-
 export function SidebarEntry({ item, currentId, onSelect }: { item: SidebarItem; currentId?: string; onSelect: (id: string) => void }) {
   return (
     <button type="button" className={item.locked ? "ritem locked" : "ritem"} aria-current={item.id === currentId ? "page" : undefined} onClick={() => onSelect(item.id)}>
       <span className="tl">{item.label}</span>
-      {item.locked ? <span className="n">{LOCK}</span> : <Count count={item.count} problems={item.problems} />}
+      {item.locked ? <span className="n"><LockIcon label="no access" /></span> : <Count count={item.count} problems={item.problems} />}
     </button>
   );
 }

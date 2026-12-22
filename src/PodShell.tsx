@@ -33,7 +33,13 @@ export function PodShell({ context, namespace, pod, containers }: ShellTarget) {
     [context, namespace, pod],
   );
   return (
-    <Suspense>
+    <Suspense
+      fallback={
+        <p className="detail-loading faint" role="status">
+          Opening the shell...
+        </p>
+      }
+    >
       <ShellView label={`pod/${pod}`} containers={containers} open={open} />
     </Suspense>
   );

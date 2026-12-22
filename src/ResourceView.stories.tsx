@@ -103,7 +103,7 @@ function change(canvasElement: HTMLElement, from: string, to: string) {
 /** After Apply the detail says what happened and follows the rollout; an edit meanwhile keeps its text. */
 export const ApplyFollowsTheRollout: Story = {
   play: async ({ canvas, canvasElement }) => {
-    await userEvent.click(await canvas.findByRole("button", { name: "Edit YAML e" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Edit YAML" }));
     await canvas.findByRole("textbox", { name: "YAML of Deployment web" }, { timeout: 10_000 });
     change(canvasElement, "nginx:1", "nginx:2");
     await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
@@ -119,7 +119,7 @@ export const ApplyFollowsTheRollout: Story = {
     await expect(result).toHaveTextContent("Rollout in progress: 1 of 2 updated.");
     await expect(result).toHaveTextContent("Self-heal is on, so Argo CD reverts this change at once.");
 
-    await userEvent.click(canvas.getByRole("button", { name: "Edit YAML e" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Edit YAML" }));
     await canvas.findByRole("textbox", { name: "YAML of Deployment web" });
     change(canvasElement, "replicas: 2", "replicas: 5");
     detail = rolled(2, "3");

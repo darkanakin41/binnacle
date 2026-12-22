@@ -23,18 +23,21 @@ export type ClusterLayouts = { active: number; layouts: NamedLayout[] };
 /** Keyed by cluster. */
 export type SavedLayouts = Record<string, ClusterLayouts>;
 
+/**
+ * `view` shows the tab of a view, or opens one titled `title` or after `views`, and moves the focus into it. With
+ * `beside`, it opens in a pane right of the active one, in place of the view the last `beside` request opened, and the
+ * focus stays. `closeBeside` closes that view. `focusActive` moves the focus into the active view when what had it is
+ * gone, such as Home. A new object asks again.
+ */
+export type ShowRequest = { view: string; title?: string; beside?: boolean } | { closeBeside: true } | { focusActive: true };
+
 type Props = {
   cluster: string;
   /** Keyed by view id. The first one opens in a new layout, and in place of a saved one that holds no view of `opens`. */
   views: Record<string, View>;
   saved: SavedLayouts;
   onSave: (saved: SavedLayouts) => void;
-  /**
-   * Shows the tab of this view, and opens one if none is open, titled `title` or after `views`. A new object asks again.
-   * `beside` opens it in a pane right of the active one, in place of the view the last `beside` request opened.
-   * `closeBeside` closes the view the last `beside` request opened.
-   */
-  show?: { view: string; title?: string; beside?: boolean } | { closeBeside: true };
+  show?: ShowRequest;
   /** Renders the views that are not in `views`, such as the ones `show` opens, with the title they opened with. */
   render?: (view: string, title: string) => ReactNode;
   /** Where the layout picker goes, such as the context bar; above the panes when absent. */
@@ -50,16 +53,18 @@ type ViewParams = { view: string; title?: string };
 const THEME: DockviewTheme = { name: "binnacle", className: "dockview-theme-binnacle", gap: 4 };
 const FIRST_LAYOUT: ClusterLayouts = { active: 0, layouts: [{ name: "Default", layout: null }] };
 
-// Requests already handled; kept outside the component, as the workspace remounts after the keyboard map with the same one.
+// Requests already handled; kept outside the component, as the workspace remounts after Home with the same one when no cluster is open.
 const shown = new WeakSet<object>();
 
 // Panels render inside DockviewReact's tree, so they read the current views without dockview re-creating them.
-// `deleted` holds the panels whose object is gone, which their tabs show and no layout saves.
-type Views = Pick<Props, "views" | "render"> & { deleted: ReadonlySet<string>; setDeleted: (panel: string, deleted: boolean) => void };
+// `deleted` holds the panels whose object is gone, which their tabs show and no layout saves; `focus` names the panel to
+// focus, and a new object asks again.
+type Views = Pick<Props, "views" | "render"> & { focus?: { panel?: string }; deleted: ReadonlySet<string>; setDeleted: (panel: string, deleted: boolean) => void };
 const ViewsContext = createContext<Views>({ views: {}, deleted: new Set(), setDeleted: () => {} });
 
 function ViewPanel({ api, params }: IDockviewPanelProps<ViewParams>) {
-  const { views, render, setDeleted } = useContext(ViewsContext);
+  const { views, render, focus, setDeleted } = useContext(ViewsContext);
+  const root = useRef<HTMLDivElement>(null);
   const [fullWidth, setFullWidth] = useState(false);
   const pane = useMemo(() => ({ setFullWidth, setDeleted: (deleted: boolean) => setDeleted(api.id, deleted) }), [api, setDeleted]);
 
@@ -84,8 +89,14 @@ function ViewPanel({ api, params }: IDockviewPanelProps<ViewParams>) {
     return () => showing.dispose();
   }, [api, opened]);
 
+  // After the view mounted, so one that focuses its own control, such as an editor, keeps it.
+  useEffect(() => {
+    if (focus?.panel !== api.id || !opened || root.current!.contains(document.activeElement)) return;
+    (root.current!.querySelector<HTMLElement>("[data-region][tabindex]") ?? root.current!).focus();
+  }, [api, focus, opened]);
+
   return (
-    <div className="ws-view">
+    <div ref={root} className="ws-view" tabIndex={-1}>
       <PaneContext value={pane}>
         <ErrorBoundary>{opened && (views[params.view]?.content ?? render?.(params.view, params.title ?? params.view))}</ErrorBoundary>
       </PaneContext>
@@ -206,6 +217,7 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
     (panel: string, gone: boolean) => setDeletedPanels((panels) => new Set(gone ? [...panels, panel] : [...panels].filter((id) => id !== panel))),
     [],
   );
+  const [focus, setFocus] = useState<{ panel?: string }>();
   const beside = useRef<string>(undefined);
   const current = all[cluster] ?? FIRST_LAYOUT;
 
@@ -264,14 +276,19 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
       beside.current = undefined;
       return;
     }
+    if ("focusActive" in show) {
+      const lost = document.activeElement === document.body || document.activeElement?.getClientRects().length === 0;
+      if (lost) setFocus({ panel: api.activePanel?.id });
+      return;
+    }
     // A view asked for beside the active pane is not shown in it, where it would cover what the user selected it in.
     const open = api.panels.find(
       (panel) => (panel.params as ViewParams | undefined)?.view === show.view && !(show.beside && panel.group === api.activeGroup),
     );
     const title = show.title ?? live.current.views[show.view]?.title ?? show.view;
     if (open) open.api.setActive();
-    else if (!show.beside) openView(api, show.view, title);
-    else {
+    if (!show.beside) setFocus({ panel: open?.id ?? openView(api, show.view, title) });
+    else if (!open) {
       const previous = beside.current ? api.getPanel(beside.current) : undefined;
       const group = api.activeGroup;
       beside.current = openView(api, show.view, title, previous ? { referencePanel: previous } : group && { referenceGroup: group, direction: "right" });
@@ -316,7 +333,7 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
   return (
     <div ref={root} className="ws">
       {pickerIn ? createPortal(picker, pickerIn) : <div className="ws-bar">{picker}</div>}
-      <ViewsContext.Provider value={{ views, render, deleted, setDeleted }}>
+      <ViewsContext.Provider value={{ views, render, focus, deleted, setDeleted }}>
         <DockviewReact
           className="ws-dock"
           theme={THEME}

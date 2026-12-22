@@ -3,6 +3,7 @@ import type { Entry, Group, Column as ServerColumn, Row } from "../../../table";
 import { formatCpu, formatMemory } from "../../../metrics";
 import { STATUS, type Status } from "../../../theme/status";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
+import { MiddleCut } from "../../atoms/MiddleCut/MiddleCut";
 import { UsageMeter } from "../../molecules/UsageMeter/UsageMeter";
 import type { Column } from "../Table/Table";
 
@@ -27,6 +28,10 @@ export function relative(time: string, now = Date.now()): string {
   return at > now ? `in ${age(new Date(now).toISOString(), at)}` : `${age(time, now)} ago`;
 }
 
+/** The widths of the text columns that need more or less than TEXT_WIDTH. An event's Message shares the room with the name. */
+const WIDTHS: Record<string, number | undefined> = { Ready: 72, Restarts: 120, Type: 104, Capacity: 88, Suspend: 80, Object: 200, Message: undefined, Hosts: 200, Chart: 208, Updated: 144, "Port(s)": 160 };
+const TEXT_WIDTH = 136;
+
 const text = (cell: unknown) => (cell == null ? "" : typeof cell === "object" ? JSON.stringify(cell) : String(cell));
 
 /**
@@ -38,7 +43,7 @@ const text = (cell: unknown) => (cell == null ? "" : typeof cell === "object" ? 
 export function listColumns(columns: ServerColumn[], namespaced: boolean, metrics = false): Column<Row>[] {
   const shown = columns.flatMap(({ name, type, format, priority }, index): Column<Row>[] => {
     if (priority !== 0 && name !== "Node") return [];
-    if (name === "Name") return [{ key: name, header: name, name: true, sortable: true, render: (row) => row.name }];
+    if (name === "Name") return [{ key: name, header: name, name: true, sortable: true, render: (row) => <MiddleCut text={row.name} /> }];
     if (name === "Age") return [{ key: name, header: name, width: 64, numeric: true, sortable: true, render: (row) => age(row.created) }];
     if (name === "Last Seen") {
       return [
@@ -69,7 +74,7 @@ export function listColumns(columns: ServerColumn[], namespaced: boolean, metric
       return [{ key: name, header: name, width: 96, numeric: true, sortable: true, render: (row) => (typeof row.cells[index] === "string" ? relative(row.cells[index]) : "") }];
     }
     const numeric = type === "integer" || type === "number";
-    return [{ key: name, header: name, numeric, width: numeric ? 80 : undefined, sortable: true, render: (row) => text(row.cells[index]) }];
+    return [{ key: name, header: name, numeric, width: numeric ? 80 : name in WIDTHS ? WIDTHS[name] : TEXT_WIDTH, sortable: true, render: (row) => (name === "Object" ? <MiddleCut text={text(row.cells[index])} /> : text(row.cells[index])) }];
   });
   if (shown.length === 0) return shown;
   const statusAt = shown.findIndex((column) => column.key === "Status");
@@ -77,7 +82,7 @@ export function listColumns(columns: ServerColumn[], namespaced: boolean, metric
   const ageAt
  = shown.findIndex((column) => column.key === "Age");
   // Not sortable: it is not a server column.
-  shown.splice(ageAt < 0 ? shown.length : ageAt, 0, { key: "Managed by", header: "Managed by", width: 136, render: (row) => row.managedBy });
+  shown.splice(ageAt < 0 ? shown.length : ageAt, 0, { key: "Managed by", header: "Managed by", width: 120, render: (row) => row.managedBy });
   if (metrics) {
     // Not sortable: the store sorts by the server's columns.
     shown.splice(
@@ -90,7 +95,7 @@ export function listColumns(columns: ServerColumn[], namespaced: boolean, metric
   if (!namespaced) return shown;
   const at = shown.findIndex((column) => column.key === "Name") + 1;
   // Not sortable: the store sorts by the server's columns, and breaks ties by namespace already.
-  shown.splice(at, 0, { key: "Namespace", header: "Namespace", width: 128, render: (row) => row.namespace });
+  shown.splice(at, 0, { key: "Namespace", header: "Namespace", width: 120, render: (row) => row.namespace });
   return shown;
 }
 
@@ -108,7 +113,7 @@ function groupCell(key: string, group: Group): ReactNode {
     return (
       <span className="rgroup">
         <span className="chev" aria-hidden="true" />
-        <span className="kind">{group.kind || "No owner"}</span> {group.name}
+        <span className="kind">{group.kind || "No owner"}</span> <MiddleCut text={group.name} />
       </span>
     );
   }

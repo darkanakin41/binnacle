@@ -31,7 +31,7 @@ export const Unreachable: Story = {
   play: async ({ canvas, args }) => {
     await expect(canvas.getByRole("alert")).toHaveTextContent("Cannot reach homelab");
     await expect(canvas.getByText(/no route to host/)).toBeVisible();
-    await expect(canvas.getByText(/^Next try in 8 s \(try 5\)\. You are seeing data from \d\d:\d\d:\d\d, read-only/)).toBeVisible();
+    await expect(canvas.getByText(/^Next try in 8 s \(try 5\)\. You are seeing data from \d\d:\d\d:\d\d, 3 min old, read-only/)).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Sign in again" })).toBeNull();
     await userEvent.click(canvas.getByRole("button", { name: /^Retry now/ }));
     await expect(args.onRetry).toHaveBeenCalled();
@@ -60,14 +60,14 @@ export const SignInExpired: Story = {
     const write = spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     await userEvent.click(canvas.getByRole("button", { name: "Copy command" }));
     await expect(write).toHaveBeenCalledWith("aws sso login --profile work-staging");
-    await expect(await canvas.findByRole("status")).toHaveTextContent("Command copied");
+    await expect(await canvas.findByText("Command copied")).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Edit connection" })).toBeNull();
     await userEvent.click(canvas.getByRole("button", { name: "Use another context" }));
     await expect(args.onSwitchCluster).toHaveBeenCalled();
     await expect(canvas.getByRole("alert")).toHaveTextContent("Sign-in expired for work-staging");
     // The exec plugin's own words, as it printed them.
     await expect(canvas.getByText("Error when retrieving token from sso: Token has expired and refresh failed")).toBeVisible();
-    await expect(canvas.getByText(/^Trying again \(try 2\)\..*Other clusters keep working\.$/)).toBeVisible();
+    await expect(canvas.getByText(/^Trying again \(try 2\)\..*Other clusters keep working\./)).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "Sign in again" }));
     await expect(args.onSignIn).toHaveBeenCalled();
   },

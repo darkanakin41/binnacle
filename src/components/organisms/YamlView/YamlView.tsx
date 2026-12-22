@@ -5,7 +5,8 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { stringify } from "yaml";
 import type { Denial } from "../../../access";
 import { Button } from "../../atoms/Button/Button";
-import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
+import { ActionButton } from "../../molecules/ActionButton/ActionButton";
+import { DeniedActions } from "../../molecules/DeniedActions/DeniedActions";
 import { yamlEditor } from "./editor";
 import { YamlEdit, type Edit, type Named } from "./YamlEdit";
 import "./YamlView.css";
@@ -81,14 +82,14 @@ function Reader({ text, label, onEdit, denied }: { text: string; label: string; 
           Copy
         </Button>
         {onEdit && (
-          <Button size="sm" onClick={onEdit} disabled={!!denied} aria-describedby={denied ? reasonId : undefined}>
+          <ActionButton onClick={onEdit} denied={denied ?? null} reasonId={reasonId}>
             Edit
-          </Button>
+          </ActionButton>
         )}
         <span className="faint" role="status">
           {copied}
         </span>
-        {denied && <AccessDenied denial={denied} reasonId={reasonId} />}
+        {denied && <DeniedActions denied={[{ label: "Edit", denial: denied, reasonId }]} />}
       </div>
       <div className="yaml-editor" ref={parent} />
     </div>

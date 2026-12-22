@@ -6,10 +6,9 @@ import { EditorView } from "@codemirror/view";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { parse } from "yaml";
 import { Button } from "../../atoms/Button/Button";
-import { Kbd } from "../../atoms/Kbd/Kbd";
 import { StatusIcon } from "../../atoms/StatusIcon/StatusIcon";
 import { Segmented } from "../../molecules/Segmented/Segmented";
-import { AccessDenied } from "../../molecules/AccessDenied/AccessDenied";
+import { DeniedActions } from "../../molecules/DeniedActions/DeniedActions";
 import { ConfirmDialog } from "../../molecules/ConfirmDialog/ConfirmDialog";
 import type { Denial } from "../../../access";
 import type { Status } from "../../../theme/status";
@@ -245,10 +244,10 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, on
     : [];
   return (
     // Focusable, so a click beside its controls keeps Esc and Ctrl Enter working.
-    <div className="yaml" tabIndex={-1} onKeyDown={onKeyDown} onKeyDownCapture={onKeyDownCapture}>
-      <div className="yaml-head">
-        <Button size="sm" variant="ghost" onClick={close}>
-          Close <Kbd>Esc</Kbd>
+    <div className="yaml" data-region="edit" tabIndex={-1} onKeyDown={onKeyDown} onKeyDownCapture={onKeyDownCapture}>
+      <div className="yaml-head" data-keys>
+        <Button size="sm" variant="ghost" aria-keyshortcuts="Escape" onClick={close}>
+          Close
         </Button>
         <span className="yaml-title">
           {metadata?.namespace && <span className="faint">{metadata.namespace} / </span>}
@@ -300,7 +299,7 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, on
           ))}
         </div>
       )}
-      <div className="applybar">
+      <div className="applybar" data-keys>
         {review ? (
           <span className="faint">{creating ? "Creates it, as field manager binnacle" : `Server-side apply${force ? ", forced" : ""}, as field manager binnacle`}</span>
         ) : (
@@ -315,14 +314,12 @@ export function YamlEdit({ text, object: named, readAt, label, edit, onClose, on
                 Back to edit
               </Button>
               <Button variant={edit.guard || force ? "default" : "primary"} aria-keyshortcuts="Control+Enter" disabled={check?.state !== "passed"} loading={applying} onClick={apply}>
-                {creating ? "Create" : edit.guard || force ? "Apply anyway\u2026" : "Apply"} <Kbd>Ctrl</Kbd>
-                <Kbd>Enter</Kbd>
+                {creating ? "Create" : edit.guard || force ? "Apply anyway\u2026" : "Apply"}
               </Button>
             </>
           ) : (
             <Button aria-keyshortcuts="Control+Enter" onClick={toReview}>
-              Review changes <Kbd>Ctrl</Kbd>
-              <Kbd>Enter</Kbd>
+              Review changes
             </Button>
           )}
         </div>
@@ -432,7 +429,7 @@ function ChangedValues({ keys, live, edited, access }: { keys: string[]; live: S
           {error}
         </span>
       )}
-      {access.denied && <AccessDenied denial={access.denied} reasonId={reasonId} />}
+      {access.denied && <DeniedActions denied={[{ label: "Reveal", denial: access.denied, reasonId }]} />}
     </div>
   );
 }

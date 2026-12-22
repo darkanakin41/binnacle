@@ -1,0 +1,25 @@
+.midcut {
+  /* Holds .sr, whose text is as wide as the whole name. */
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.midcut-start,
+.midcut-end {
+  white-space: pre;
+}
+
+.midcut-start {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.midcut-end {
+  flex: none;
+}
+
+.midcut-start::before,
+.midcut-end::before {
+  content: attr(data-text);
+}

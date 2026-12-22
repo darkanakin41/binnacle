@@ -1,11 +1,26 @@
 // The keyboard model of the "Focus order" and "Keyboard map" prototypes.
 
 /** The focus regions, in F6 order. A region joins the cycle when an element with `data-region="<id>"` is mounted. */
-export const REGIONS = ["cluster-tabs", "search", "context", "sidebar", "list-toolbar", "list", "logs", "detail-actions", "detail", "terminal"] as const;
+export const REGIONS = ["cluster-tabs", "search", "context", "sidebar", "list-toolbar", "list", "logs", "detail-actions", "detail", "edit", "terminal"] as const;
 export type Region = (typeof REGIONS)[number];
 
 export type Shortcut = { keys: string[]; label: string };
 export type ShortcutGroup = { title: string; shortcuts: Shortcut[] };
+
+/** The keys that open a list row and run an action of its object, which the row names in `aria-keyshortcuts` when they apply. */
+export const ROW_ACTIONS: Shortcut[] = [
+  { keys: ["l"], label: "Logs" },
+  { keys: ["s"], label: "Shell" },
+  { keys: ["e"], label: "Edit YAML" },
+];
+export const MOVE_HINT: Shortcut = { keys: ["j", "k"], label: "Move" };
+export const OPEN_HINT: Shortcut = { keys: ["Enter"], label: "Open" };
+export const LIST_HINTS: Shortcut[] = [
+  { keys: ["/"], label: "Filter" },
+  { keys: ["Esc"], label: "Close detail, clear filter" },
+];
+export const TABS_HINT: Shortcut = { keys: ["Left", "Right"], label: "Switch view" };
+export const SEARCH_HINT: Shortcut = { keys: ["Ctrl", "F"], label: "Search the YAML" };
 
 /** Shown in the status bar after the hints of the focused region. */
 export const ANYWHERE: Shortcut[] = [
@@ -20,6 +35,7 @@ export const PALETTE_HINTS: Shortcut[] = [
   { keys: ["Esc"], label: "Close" },
 ];
 
+/** What a region always offers; the hints of the focused object, see useObjectHints, come before. */
 export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
   "cluster-tabs": [
     { keys: ["Left", "Right"], label: "Switch cluster" },
@@ -36,26 +52,13 @@ export const REGION_HINTS: Partial<Record<Region, Shortcut[]>> = {
     { keys: ["Esc"], label: "Back to the list" },
   ],
   "list-toolbar": [{ keys: ["Esc"], label: "Clear filter" }],
-  list: [
-    { keys: ["j", "k"], label: "Move" },
-    { keys: ["Enter"], label: "Open" },
-    { keys: ["/"], label: "Filter" },
-    { keys: ["Esc"], label: "Close detail, clear filter" },
-  ],
   logs: [
     { keys: ["n", "N"], label: "Next match" },
     { keys: ["Esc"], label: "Clear search" },
     { keys: ["End"], label: "Follow" },
     { keys: ["w"], label: "Wrap" },
   ],
-  detail: [
-    { keys: ["l"], label: "Logs" },
-    { keys: ["s"], label: "Shell" },
-    { keys: ["e"], label: "Edit YAML" },
-    { keys: ["Left", "Right"], label: "On the tabs: switch view" },
-    { keys: ["Ctrl", "F"], label: "In the YAML: search" },
-    { keys: ["Esc"], label: "Back to the list" },
-  ],
+  detail: [{ keys: ["Esc"], label: "Back to the list" }],
   terminal: [
     { keys: ["Alt", "1-9"], label: "To the shell, not to a layout" },
     { keys: ["F6"], label: "Leave the terminal" },
@@ -115,17 +118,17 @@ export const KEYMAP: ShortcutGroup[] = [
       { keys: ["Space"], label: "Select the row and open its detail" },
       { keys: ["Shift", "F10"], label: "Menu of the actions of the row; the Menu key too" },
       { keys: ["Esc"], label: "In the filter: clear it. On the rows: close the detail and clear the filter" },
-      { keys: ["r"], label: "While the cluster is down: retry now" },
+      { keys: ["r"], label: "After a failure, or while the cluster is down: retry" },
     ],
   },
   {
     title: "On a resource",
     shortcuts: [
-      { keys: ["l"], label: "Logs" },
-      { keys: ["s"], label: "Shell" },
-      { keys: ["e"], label: "Edit YAML, review the diff, then apply" },
-      { keys: ["f"], label: "Port forward" },
-      { keys: ["Ctrl", "D"], label: "Delete (always asks; on production, type the resource name)" },
+      { keys: ["l"], label: "Logs, from its row too" },
+      { keys: ["s"], label: "Shell, from its row too" },
+      { keys: ["e"], label: "Edit YAML, review the diff, then apply; from its row too" },
+      { keys: ["f"], label: "In its detail: port forward" },
+      { keys: ["Ctrl", "D"], label: "In its detail: delete (always asks; on production, type the resource name)" },
     ],
   },
   {

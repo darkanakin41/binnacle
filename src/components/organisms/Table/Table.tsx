@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { shortcutOf } from "../../../keyboard/keys";
 import "./Table.css";
 
 export type Column<T> = {
   key: string;
   header: ReactNode;
-  /** Fixed width in pixels; columns without one share the rest, at least FLEXIBLE_MIN_WIDTH each. */
+  /** Fixed width in pixels; columns without one share the rest, at least NAME_MIN_WIDTH for a name and FLEXIBLE_MIN_WIDTH for another. */
   width?: number;
   numeric?: boolean;
   render: (row: T) => ReactNode;
@@ -14,8 +15,9 @@ export type Column<T> = {
   sortable?: boolean;
 };
 
-/** Below this, the table scrolls sideways rather than hide the name. */
+/** Below this, the table scrolls sideways rather than hide the column; a name needs more. */
 const FLEXIBLE_MIN_WIDTH = 160;
+const NAME_MIN_WIDTH = 240;
 
 export type TableSort = { key: string; descending?: boolean };
 
@@ -28,6 +30,11 @@ type Props<T> = {
   onSelect: (key: string) => void;
   /** Right-click, the Menu key or Shift F10 on a row: opens its menu at `at`, in viewport pixels. */
   onMenu?: (key: string, row: HTMLElement, at: { x: number; y: number }) => void;
+  /** The row with the focus, as it moves. */
+  onFocus?: (key: string) => void;
+  /** The keys that act on the row of `key`, as `aria-keyshortcuts` names them, such as "l e", and what runs them. */
+  shortcuts?: { key: string; keys: string };
+  onShortcut?: (key: string, shortcut: string) => void;
   loading?: boolean;
   error?: ReactNode;
   empty: ReactNode;
@@ -48,7 +55,7 @@ const SKELETON_ROWS = 5;
 export const ROW_HEIGHT = 28;
 
 // Arrow keys, j, k, g g and G move a row cursor and Enter or Space selects, as in the prototypes' keyboard model.
-export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, onMenu, loading, error, empty, sort, onSort, expanded, offset = 0, total }: Props<T>) {
+export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, onMenu, onFocus, shortcuts, onShortcut, loading, error, empty, sort, onSort, expanded, offset = 0, total }: Props<T>) {
   const body = useRef<HTMLTableSectionElement>(null);
   const [cursor, setCursor] = useState(0);
   // A row the keyboard moved to before its window arrived; it takes the focus once rendered.
@@ -56,9 +63,12 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
   // The first g of g g.
   const g = useRef(false);
   const count = total ?? rows.length;
+  const focused = useRef<HTMLElement>(undefined);
   const rowAt = (index: number) => body.current?.querySelector<HTMLElement>(`tr[aria-rowindex="${index + 2}"]`);
 
   useEffect(() => {
+    // The focused row left the table, such as on a delete: the row in its place takes the focus.
+    if (focused.current?.isConnected === false && document.activeElement === document.body) rowAt(Math.min(cursor, count - 1))?.focus();
     if (pending.current === undefined) return;
     const row = rowAt(pending.current);
     if (row) {
@@ -94,6 +104,9 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
       e.preventDefault();
       const { left, bottom } = e.currentTarget.getBoundingClientRect();
       onMenu(key, e.currentTarget, { x: left + 24, y: bottom });
+    } else if (onShortcut) {
+      const shortcut = shortcutOf(e.nativeEvent);
+      if (shortcut) onShortcut(key, shortcut);
     }
   }
 
@@ -120,7 +133,7 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
       aria-busy={loading || undefined}
       aria-rowcount={total === undefined ? undefined : total + 1}
       style={{
-        minWidth: columns.reduce((sum, c) => sum + (c.width ?? FLEXIBLE_MIN_WIDTH), 0),
+        minWidth: columns.reduce((sum, c) => sum + (c.width ?? (c.name ? NAME_MIN_WIDTH : FLEXIBLE_MIN_WIDTH)), 0),
         ...(total === undefined ? undefined : ({ "--row": `${ROW_HEIGHT}px` } as CSSProperties)),
       }}
     >
@@ -168,7 +181,7 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
           : error
             ? message(error, "alert")
             : rows.length === 0
-              ? message(empty)
+              ? empty !== null && message(empty)
               : [
                   spacer("before", offset),
                   ...rows.map((row, i) => {
@@ -186,6 +199,12 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
                         aria-rowindex={at + 2}
                         tabIndex={at === Math.min(stop, count - 1) ? 0 : -1}
                         aria-selected={key === selectedKey}
+                        aria-keyshortcuts={(shortcuts?.key === key && shortcuts.keys) || undefined}
+                        onFocus={(e) => {
+                          focused.current = e.currentTarget;
+                          setCursor(at);
+                          onFocus?.(key);
+                        }}
                         onClick={() => {
                           setCursor(at);
                           onSelect(key);

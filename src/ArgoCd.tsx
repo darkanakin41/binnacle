@@ -8,6 +8,7 @@ import { confirmation } from "./safety";
 import { Button } from "./components/atoms/Button/Button";
 import { TAGS } from "./components/atoms/EnvTag/EnvTag";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
+import { Failure } from "./components/molecules/Failure/Failure";
 import { Section } from "./components/organisms/ResourceDetail/Section";
 import { age } from "./components/organisms/ResourceList/columns";
 
@@ -40,13 +41,12 @@ const yaml = (state: unknown) => (state === null ? "" : stringify(state, { lineW
 
 /** The Diff tab of an Application: each resource whose live state differs from Git, both side by side. */
 export function ArgoDiff({ resource }: { resource: Resource }) {
-  const { value: differences, error } = useArgoCd<Difference[]>("argocd_diff", resource);
+  const [reads, setReads] = useState(0);
+  const { value: differences, error } = useArgoCd<Difference[]>("argocd_diff", resource, reads);
   return (
     <div className="dbody" tabIndex={0}>
       {error ? (
-        <p className="detail-error" role="alert">
-          {error}
-        </p>
+        <Failure title="Cannot compare with Git" error={error} onRetry={() => setReads((count) => count + 1)} />
       ) : !differences ? (
         <p className="faint">Asking Argo CD...</p>
       ) : differences.length === 0 ? (
@@ -97,9 +97,7 @@ export function ArgoHistory({ resource, settings }: { resource: Resource; settin
       <Section title="History">
         {done && <p role="status">{done}</p>}
         {error ? (
-          <p className="detail-error" role="alert">
-            {error}
-          </p>
+          <Failure title="Cannot read the history" error={error} onRetry={() => setReads((count) => count + 1)} />
         ) : !history ? (
           <p className="faint">Asking Argo CD...</p>
         ) : history.length === 0 ? (

@@ -77,8 +77,8 @@ export const Unreachable: Story = {
     await expect(canvas.getByText("Snapshot as of 6 d ago")).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "Retry" }));
     await expect(args.onRetry).toHaveBeenCalled();
-    await userEvent.click(canvas.getByRole("button", { name: "Open anyway" }));
-    await expect(args.onOpen).toHaveBeenCalled();
+    await expect(args.onOpen).not.toHaveBeenCalled();
+    await expect(canvas.queryByRole("button", { name: /^Open/ })).toBeNull();
   },
 };
 
