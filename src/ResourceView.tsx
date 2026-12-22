@@ -4,7 +4,7 @@ import type { ConnectError } from "./App";
 import { displayName, environmentOf, type ClusterSettings, type SavedForward } from "./clusters";
 import type { Resource } from "./Palette";
 import { useDenial, type Denial } from "./access";
-import { actionCheck, externalSecretOf, objectActions, type ObjectAction } from "./actions";
+import { actionCheck, deletedWith, externalSecretOf, objectActions, type ObjectAction } from "./actions";
 import { Button } from "./components/atoms/Button/Button";
 import { TAGS } from "./components/atoms/EnvTag/EnvTag";
 import { Input } from "./components/atoms/Input/Input";
@@ -93,6 +93,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const [running, setRunning] = useState<{ action: ObjectAction; replicas: number; busy?: boolean; error?: string }>();
   const [done, setDone] = useState<{ action: ObjectAction; replicas: number }>();
   const [reads, setReads] = useState(0);
+  const [replicaSets, setReplicaSets] = useState<number>();
   // The apply of a managed object waits on its confirm.
   const [confirmingApply, setConfirmingApply] = useState<{ force: boolean; resolve: () => void; reject: (refusal: { kind: string; message: string }) => void }>();
 
@@ -252,6 +253,20 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
     );
   };
 
+  const ask = (action: ObjectAction) => {
+    setRunning({ action, replicas: object?.spec?.replicas ?? 1 });
+    if (action !== "delete") return;
+    // Read again, so the dialog counts what goes now rather than when the detail opened.
+    setReads((count) => count + 1);
+    if (`${group}/${kind}` !== "apps/Deployment") return;
+    setReplicaSets(undefined);
+    // The path leaves out a kind the user may not list, so no ReplicaSet is no count.
+    invoke<{ kind: string }[][]>("resource_relations", { context, group, kind, namespace, name }).then(
+      (path) => setReplicaSets(path.flat().filter((node) => node.kind === "ReplicaSet").length || undefined),
+      () => {},
+    );
+  };
+
   const confirm = () => {
     if (!running) return;
     const { action, replicas } = running;
@@ -389,7 +404,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
                       variant={action === "delete" || action === "drain" ? "danger" : undefined}
                       aria-keyshortcuts={action === "delete" ? "Control+D" : undefined}
                       title={action === "delete" ? `Delete ${what} (Ctrl D)` : undefined}
-                      onClick={() => setRunning({ action, replicas: object?.spec?.replicas ?? 1 })}
+                      onClick={() => ask(action)}
                       disabled={!!denied}
                       aria-describedby={denied ? `${reasonId}-${action}` : undefined}
                     >
@@ -474,19 +489,13 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
                 />
               </label>
               {running.replicas === 0 && " Scaling to 0 stops every pod."}
-              {guard && (
-                <>
-                  <br />
-                  <strong>{guard.headline}.</strong> {guard.text}
-                </>
-              )}
+              {guard && <EditGuard guard={guard} />}
             </>
           ) : running.action === "delete" ? (
-            kind === "Pod" ? (
-              "Its controller, if any, creates a replacement. Its logs are lost."
-            ) : (
-              "The objects it owns go with it."
-            )
+            <>
+              {deletedWith(group, kind, detail?.children ?? null, replicaSets)}
+              {guard && <EditGuard guard={{ ...guard, text: guard.deletion }} />}
+            </>
           ) : (
             EFFECTS[running.action]
           )}

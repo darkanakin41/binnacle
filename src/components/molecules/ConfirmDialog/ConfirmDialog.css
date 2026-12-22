@@ -42,10 +42,15 @@
   overflow-wrap: anywhere;
 }
 
-.dlg p {
+.dlg p,
+.dlg-what {
   margin: 0;
   color: var(--fg2);
   line-height: 1.5;
+}
+
+.dlg-what .guard {
+  margin-top: var(--s3);
 }
 
 .dlg .dlg-where {

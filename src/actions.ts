@@ -51,3 +51,31 @@ export function actionCheck(action: ObjectAction, kind: string, replicas: number
   const plain = confirmation("restart", "object", environment, safety);
   return plain.allowed ? { allowed: true } : plain;
 }
+
+/** The kinds whose detail counts the objects they own, and that kind; the pods of a workload are the ones its selector matches. */
+const OWNS: Record<string, string> = {
+  "apps/Deployment": "pod",
+  "apps/StatefulSet": "pod",
+  "apps/DaemonSet": "pod",
+  "apps/ReplicaSet": "pod",
+  "batch/CronJob": "Job",
+  "cert-manager.io/Certificate": "CertificateRequest",
+};
+
+const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+
+/**
+ * What a delete of an object of `group`/`kind` takes with it. `children` are the ones of its detail, null when the user
+ * may not list them, and `replicaSets` the count of a Deployment, undefined until known. A kind whose owned objects the
+ * detail does not count says so.
+ */
+export function deletedWith(group: string, kind: string, children: unknown[] | null, replicaSets?: number): string {
+  const id = `${group}/${kind}`;
+  if (id === "/Pod") return "Its logs are lost.";
+  if (id === "/Namespace") return "Every object in the namespace goes with it.";
+  const one = OWNS[id];
+  if (!one) return `Any object it owns goes with it. Binnacle does not count what a ${kind} owns.`;
+  const owned = children ? counted(children.length, one) : `its ${one}s (you may not list them)`;
+  if (id !== "apps/Deployment") return `This also deletes ${owned}${one === "Job" ? " and their pods" : ""}.`;
+  return `This also deletes ${owned} and ${replicaSets === undefined ? "its ReplicaSets" : counted(replicaSets, "ReplicaSet")}, with the rollback history.`;
+}

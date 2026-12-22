@@ -7,7 +7,8 @@ import "./EditGuard.css";
 
 type Props = {
   guard: Guard;
-  onOpen: (ref: Ref) => void;
+  /** Absent, the guard only warns, such as in a dialog. */
+  onOpen?: (ref: Ref) => void;
   /** Copies the change as a patch, to make it where the object comes from; absent until there is a change to copy. */
   onCopyPatch?: () => Promise<void>;
 };
@@ -27,9 +28,9 @@ export function EditGuard({ guard, onOpen, onCopyPatch }: Props) {
       <div>
         <strong>{headline}</strong>
         <p>{text}</p>
-        {(link || onCopyPatch) && (
+        {((link && onOpen) || onCopyPatch) && (
           <div className="acts">
-            {link && (
+            {link && onOpen && (
               <Button size="sm" variant="primary" onClick={() => onOpen(link.ref)}>
                 {link.label}
               </Button>

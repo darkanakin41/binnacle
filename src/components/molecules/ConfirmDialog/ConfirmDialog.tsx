@@ -71,7 +71,7 @@ export function ConfirmDialog(props: Props) {
         <p className="dlg-where">
           {where} {env && <span className={prod ? "env prod" : "env"}>{env}</span>}
         </p>
-        <p>{children}</p>
+        <div className="dlg-what">{children}</div>
         {typeToConfirm !== undefined && (
           <>
             <label className="dlg-l" htmlFor={`${id}-name`}>
