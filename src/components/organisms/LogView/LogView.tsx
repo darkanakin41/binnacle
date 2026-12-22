@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import type { Level, LogLine, LogMatch, StreamState } from "../../../logs";
 import { Button } from "../../atoms/Button/Button";
 import { Input } from "../../atoms/Input/Input";
-import { Kbd } from "../../atoms/Kbd/Kbd";
 import { Segmented } from "../../molecules/Segmented/Segmented";
 import { editable } from "../../../keyboard/keys";
 import "./LogView.css";
@@ -317,8 +316,8 @@ export function LogView(props: Props) {
             </strong>
             {paused?.time && ` since ${paused.time.slice(11, 19)}`}.
           </span>
-          <Button size="sm" onClick={() => onFollow(true)}>
-            Jump to latest <Kbd>End</Kbd>
+          <Button size="sm" aria-keyshortcuts="End" onClick={() => onFollow(true)}>
+            Jump to latest
           </Button>
         </div>
       )}
