@@ -579,6 +579,18 @@ async fn resource_relations(
     binnacle_kube::relations::read(&client, &namespace, &group, &kind, &name).await
 }
 
+/// The revisions of the Deployment `name`, newest first, for its Revisions tab.
+#[tauri::command]
+async fn deployment_revisions(
+    watches: State<'_, WatchManager>,
+    context: String,
+    namespace: String,
+    name: String,
+) -> Result<Vec<binnacle_kube::revisions::Revision>, ConnectError> {
+    let client = watches.client(&context).await?;
+    binnacle_kube::revisions::revisions(&client, &namespace, &name).await
+}
+
 /// The current CPU and memory use of the node `name`, or of the pod `name` in `namespace` on `node`, for its Metrics
 /// tab, which asks again for each sample.
 #[tauri::command]
@@ -1183,6 +1195,7 @@ pub fn run() {
             follow::watch_resource,
             follow::unwatch_resource,
             resource_relations,
+            deployment_revisions,
             resource_metrics,
             kubelet_eviction,
             cluster_overview,
