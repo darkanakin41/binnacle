@@ -5,7 +5,7 @@ import "./Table.css";
 export type Column<T> = {
   key: string;
   header: ReactNode;
-  /** Fixed width in pixels; columns without one share the rest, at least FLEXIBLE_MIN_WIDTH each. */
+  /** Fixed width in pixels; columns without one share the rest, at least NAME_MIN_WIDTH for a name and FLEXIBLE_MIN_WIDTH for another. */
   width?: number;
   numeric?: boolean;
   render: (row: T) => ReactNode;
@@ -15,8 +15,9 @@ export type Column<T> = {
   sortable?: boolean;
 };
 
-/** Below this, the table scrolls sideways rather than hide the name. */
+/** Below this, the table scrolls sideways rather than hide the column; a name needs more. */
 const FLEXIBLE_MIN_WIDTH = 160;
+const NAME_MIN_WIDTH = 240;
 
 export type TableSort = { key: string; descending?: boolean };
 
@@ -132,7 +133,7 @@ export function Table<T>({ label, columns, rows, rowKey, selectedKey, onSelect, 
       aria-busy={loading || undefined}
       aria-rowcount={total === undefined ? undefined : total + 1}
       style={{
-        minWidth: columns.reduce((sum, c) => sum + (c.width ?? FLEXIBLE_MIN_WIDTH), 0),
+        minWidth: columns.reduce((sum, c) => sum + (c.width ?? (c.name ? NAME_MIN_WIDTH : FLEXIBLE_MIN_WIDTH)), 0),
         ...(total === undefined ? undefined : ({ "--row": `${ROW_HEIGHT}px` } as CSSProperties)),
       }}
     >

@@ -112,6 +112,17 @@ export const Default: Story = {
   },
 };
 
+/** The short columns keep their width and the name takes the rest, so two replicas read apart. */
+export const NameTakesTheRoom: Story = {
+  decorators: [(Story) => <div style={{ width: 1100 }}>{Story()}</div>],
+  play: async ({ canvas }) => {
+    const width = (name: RegExp) => canvas.getByRole("columnheader", { name }).getBoundingClientRect().width;
+    await expect(width(/^Ready/)).toBe(72);
+    await expect(width(/^Restarts/)).toBe(120);
+    await expect(width(/^Name$/)).toBeGreaterThan(400);
+  },
+};
+
 /** On the rows, / goes to the filter; Esc back on the rows closes the detail and clears the filter. */
 export const FilterKeys: Story = {
   args: { onClose: fn() },
