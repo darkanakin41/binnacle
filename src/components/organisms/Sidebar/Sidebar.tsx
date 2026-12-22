@@ -3,8 +3,8 @@ import { addProblems } from "../../../theme/status";
 import { Input } from "../../atoms/Input/Input";
 import { Kbd } from "../../atoms/Kbd/Kbd";
 import { editable } from "../../../keyboard/keys";
-import { SidebarGroup, type Badge, type Problems, type SidebarItem } from "../SidebarGroup/SidebarGroup";
-import { findKinds, groupKinds, GROUPS, shortName, type KindGroup, type ServedKind, type SidebarKind } from "./kinds";
+import { SidebarEntry, SidebarGroup, type Badge, type Problems, type SidebarItem } from "../SidebarGroup/SidebarGroup";
+import { findKinds, groupKinds, GROUPS, kindId, OVERVIEW, shortName, type KindGroup, type ServedKind, type SidebarKind } from "./kinds";
 import "./Sidebar.css";
 
 type Props = {
@@ -96,9 +96,15 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
     setQuery(text);
     setActive(0);
   };
-  const { groups, custom, all } = groupKinds(kinds);
+  const { all, ...grouped } = groupKinds(kinds);
   const byId = new Map(all.map((kind) => [kind.id, kind]));
   const pinnedKinds = pinned.flatMap((id) => byId.get(id) ?? []);
+  // A pinned kind shows under Pinned only, so one entry at most is the current one.
+  const unpinned = (groups: KindGroup[]) =>
+    groups.map((group) => ({ ...group, kinds: group.kinds.filter((kind) => !pinned.includes(kind.id)) })).filter((group) => group.kinds.length > 0);
+  const groups = unpinned(grouped.groups);
+  const custom = unpinned(grouped.custom);
+  const overview = kindId(OVERVIEW);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -144,7 +150,7 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
   const customKinds = custom.flatMap((crds) => crds.kinds);
 
   if (rail) {
-    const railGroups: KindGroup[] = [...groups, ...(custom.length ? [{ id: "custom", title: "Custom resources", kinds: customKinds }] : [])];
+    const railGroups: KindGroup[] = [...(pinnedKinds.length ? [{ id: "pinned", title: "Pinned", kinds: pinnedKinds }] : []), ...groups, ...(custom.length ? [{ id: "custom", title: "Custom resources", kinds: customKinds }] : [])];
     return (
       <nav className="sidebar rail" aria-label="Resources" data-region="sidebar">
         <button type="button" className="rmini" aria-label="Expand sidebar (Ctrl B)" title="Expand sidebar (Ctrl B)" onClick={onToggleRail}>
@@ -234,8 +240,12 @@ export function Sidebar({ kinds, pinned, open, onToggleGroup, rail, onToggleRail
       </div>
       {query === null ? (
         <div className="rnav">
+          {byId.has(overview) && !pinned.includes(overview) && <SidebarEntry item={item(byId.get(overview)!)} currentId={currentId} onSelect={onSelect} />}
           {pinnedKinds.length > 0 && group("pinned", "Pinned", pinnedKinds)}
-          {groups.map(({ id, title, kinds: groupKinds }) => group(id, title, groupKinds))}
+          {groups.map(({ id, title, kinds }) => {
+            const others = kinds.filter((kind) => kind.id !== overview);
+            return others.length > 0 && group(id, title, others);
+          })}
           {custom.length > 0 &&
             group(
               "custom",

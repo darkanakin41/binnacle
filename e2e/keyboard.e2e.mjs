@@ -35,27 +35,27 @@ async function pressUntil(move, accessibleText) {
   assert.fail(`no focus on "${accessibleText}" after 20 key presses, focused: ${seen.join(", ")}`);
 }
 
-test("resets the layout and connects the cluster", async () => {
-  // Home is the list region until a kind's list opens.
-  await press(Key.F6);
+test("connects the cluster and resets the layout", async () => {
+  // Home is the list region until a cluster opens.
+  for (let i = 0; i < 3 && (await region()) !== "list"; i++) await press(Key.F6);
   assert.equal(await region(), "list");
-  // Start from one pane whatever an earlier run saved; the layout menu comes before the panes.
-  await pressUntil(() => pressShift(Key.TAB), /^Layout Default/);
-  await press(Key.ENTER);
-  await pressUntil(() => press(Key.TAB), "Reset to default");
-  await press(Key.ENTER);
-  await driver.wait(panes(1), 10_000, "one pane after the reset");
-
-  await press(Key.F6);
   // The Home card offers Open once an earlier e2e file has connected the cluster.
   await pressUntil(() => press(Key.TAB), /^(Connect|Open)$/);
   await press(Key.ENTER);
   await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 30_000);
+
+  // Start from one pane whatever an earlier run saved.
+  for (let i = 0; i < 6 && (await region()) !== "context"; i++) await press(Key.F6);
+  await pressUntil(() => press(Key.TAB), /^Layout Default/);
+  await press(Key.ENTER);
+  await pressUntil(() => press(Key.TAB), "Reset to default");
+  await press(Key.ENTER);
+  await driver.wait(panes(1), 10_000, "one pane after the reset");
 });
 
 test("moves to the sidebar with F6 and picks a kind", async () => {
-  // From the list, F6 wraps to the first region: the cluster tabs.
-  await press(Key.F6);
+  assert.equal(await region(), "context", "the layout menu gives the focus back to its chip");
+  await pressShift(Key.F6);
   assert.equal(await region(), "cluster-tabs");
   await press(Key.F6);
   assert.equal(await region(), "context");

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, Key, until } from "selenium-webdriver";
-import { closeSettings, startApp, stopApp } from "./support/app.mjs";
+import { closeSettings, goHome, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 
@@ -13,7 +13,7 @@ before(async () => {
 after(() => stopApp(driver));
 
 const context = process.env.E2E_CONTEXT;
-const tab = () => driver.findElement(By.css('[role="tablist"][aria-label="Cluster tabs"] [role="tab"]'));
+const tab = () => driver.findElement(By.css('[role="tablist"][aria-label="Cluster tabs"] [role="tab"]:nth-child(2)'));
 
 // The text content, as the tag and the name are separate flex items that getText may split.
 const tabText = async () => (await tab()).getAttribute("textContent");
@@ -38,9 +38,15 @@ async function retype(input, text) {
 test("opens a tab for the connected cluster", async () => {
   const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 10_000);
   await connect.click();
-  await driver.wait(until.elementLocated(By.css('[role="tablist"][aria-label="Cluster tabs"]')), 30_000);
+  await driver.wait(until.elementLocated(By.css('[role="tablist"][aria-label="Cluster tabs"] [role="tab"]:nth-child(2)')), 30_000);
   await assertTab(context);
   assert.equal(await (await tab()).getAttribute("aria-selected"), "true");
+  // Without a saved layout the Overview opens.
+  await driver.wait(until.elementLocated(By.xpath('//span[@class="ws-tab" and normalize-space()="Overview"]')), 10_000);
+  await goHome(driver);
+  await driver.wait(until.elementLocated(By.css("li.hcard")), 10_000);
+  await driver.actions().keyDown(Key.CONTROL).sendKeys("1").keyUp(Key.CONTROL).perform();
+  await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"]')), 10_000);
 });
 
 test("a rename shows on the tab", async () => {

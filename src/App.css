@@ -28,10 +28,18 @@ main {
   flex-direction: column;
 }
 
-/* The workspace takes the height the settings toggle leaves. */
-main > .ws {
+.at-home,
+.cluster-work {
   flex: 1;
-  height: auto;
+  min-height: 0;
+}
+
+.at-home {
+  overflow: auto;
+}
+
+.cluster-work[hidden] {
+  display: none;
 }
 
 h1 {

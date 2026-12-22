@@ -55,6 +55,14 @@
   padding: var(--s1) var(--s2) var(--s2);
 }
 
+/* The Overview, above the groups. */
+.rnav > .ritem {
+  flex: none;
+  padding-left: var(--s2);
+  color: var(--fg);
+  font-weight: 500;
+}
+
 .ritem.match {
   padding-left: var(--s2);
   cursor: pointer;

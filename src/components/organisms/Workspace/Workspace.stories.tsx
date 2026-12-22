@@ -242,6 +242,29 @@ export const MountsWhenShown: Story = {
   },
 };
 
+const saved = (layout: NamedLayout["layout"]) => ({ homelab: { active: 0, layouts: [{ name: "Default", layout }] } });
+const tabs = (root: HTMLElement) => [...root.querySelectorAll(".dv-tab")].map((tab) => tab.textContent);
+
+/** A saved layout with a tab the app no longer opens keeps the others, and tells which one shows. */
+export const DropsARetiredTab: Story = {
+  args: { saved: saved(RESTORED), opens: (view) => view !== "a", onActive: fn(), render: (view) => <p style={{ padding: 16 }}>{`View ${view}`}</p> },
+  play: async ({ canvasElement, args }) => {
+    await waitFor(() => expect(tabs(canvasElement)).toEqual(["Tab b", "Tab c"]));
+    const shown = canvasElement.querySelector(".dv-active-tab")!.textContent!;
+    await expect(args.onActive).toHaveBeenLastCalledWith(shown.slice(4));
+    await expect(canvasElement.querySelector(".ws-view")).toHaveTextContent(`View ${shown.slice(4)}`);
+  },
+};
+
+/** With no tab left, it opens the first view, as a new layout does. */
+export const DropsEveryTab: Story = {
+  args: { saved: saved(RESTORED), opens: (view) => view === "pods" },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByText("64 pods")).toBeVisible();
+    await expect(tabs(canvasElement)).toEqual(["Pods"]);
+  },
+};
+
 // Throws until the story fixes it, like a section that reads a field the API left null.
 const hpa = { metrics: null as string[] | null };
 function Metrics() {

@@ -36,7 +36,7 @@ test("opens What's new on the first launch after an update, and not on the next 
 
   await stopApp(driver);
   driver = await startApp();
-  await driver.wait(until.elementLocated(tab("Home")), 10_000);
+  await driver.wait(until.elementLocated(By.css("li.hcard")), 10_000);
   // The pane would open as soon as the app reads the last version seen, right after its start.
   await driver.sleep(2_000);
   assert.equal((await driver.findElements(tab("What's new"))).length, 0);

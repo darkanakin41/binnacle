@@ -3,19 +3,18 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { By, until } from "selenium-webdriver";
-import { startApp, stopApp } from "./support/app.mjs";
+import { goHome, goToCluster, startApp, stopApp } from "./support/app.mjs";
 
 let driver;
 
 before(async () => {
   driver = await startApp();
-  // Home holds the Connect button; an earlier file may have left other tabs in front of it.
-  await resetLayout();
 });
 
 after(() => stopApp(driver));
 
 const NAV = '//nav[@aria-label="Resources"]';
+const PODS = By.xpath(`${NAV}//div[contains(@class, "rgroup")][.//span[@class="tl" and .="Pinned"]]//button[.//span[@class="tl" and .="Pods"]]`);
 
 async function resetLayout() {
   await driver.wait(until.elementLocated(By.css('button[popovertarget="ws-layouts"]')), 30_000).then((button) => button.click());
@@ -26,24 +25,29 @@ async function resetLayout() {
 test("the sidebar and the Home card count the same unhealthy objects", async () => {
   const connect = await driver.wait(until.elementLocated(By.xpath('//li[contains(@class, "hcard")]//button[.="Connect" or .="Open"]')), 10_000);
   await connect.click();
+  await resetLayout();
   // The badge of the pinned Pods comes from the snapshot the connection saved.
-  const pods = await driver.wait(until.elementLocated(By.xpath(`${NAV}//div[contains(@class, "rgroup")][.//span[@class="tl" and .="Pinned"]]//button[.//span[@class="tl" and .="Pods"]]`)), 30_000);
+  await driver.wait(until.elementLocated(PODS), 30_000);
   const badge = await driver.wait(until.elementLocated(By.xpath(`${NAV}//button[.//span[@class="tl" and .="Pods"]]//span[contains(@class, "bad")]`)), 30_000);
   const podProblems = Number(await badge.getText());
   assert.ok(podProblems >= 1, "the invalid image pod is counted");
 
-  const home = await driver.wait(until.elementLocated(By.xpath('//dt[.="Unhealthy"]/following-sibling::dd[1]')), 10_000);
+  const homeTotal = async () => {
+    await goHome(driver);
+    const total = await driver.wait(until.elementLocated(By.xpath('//dt[.="Unhealthy"]/following-sibling::dd[1]')), 10_000).getText();
+    await goToCluster(driver);
+    return Number(total);
+  };
   const sidebarTotal = () =>
     driver.executeScript(`
     return [...document.querySelectorAll('nav[aria-label="Resources"] .rnav > .rgroup > .rhead')]
-      .filter((head) => head.querySelector('.tl').textContent !== 'Pinned')
       .map((head) => head.querySelector('.n.bad:not(.limit)'))
       .reduce((total, count) => total + (count ? Number(count.textContent) : 0), 0)`);
   // Both counts follow the live watches, so pods an earlier file scaled may still be arriving or leaving.
-  await driver.wait(async () => Number(await home.getText()) === (await sidebarTotal()), 10_000, "Home and the sidebar count the same");
+  await driver.wait(async () => (await homeTotal()) === (await sidebarTotal()), 10_000, "Home and the sidebar count the same");
 
   // The live list agrees: its Problems filter shows the pod the badge counts.
-  await pods.click();
+  await driver.findElement(PODS).click();
   await driver.wait(until.elementLocated(By.xpath('//*[@role="grid" and @aria-label="Pods"]//td[contains(., "e2e-unhealthy")]')), 30_000);
   await driver.findElement(By.xpath('//*[@role="group" and @aria-label="Status"]/button[starts-with(normalize-space(), "Problems ")]')).click();
   await driver.wait(

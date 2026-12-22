@@ -2,11 +2,12 @@ import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { Sidebar } from "./Sidebar";
-import type { ServedKind } from "./kinds";
+import { OVERVIEW, type ServedKind } from "./kinds";
 
 // Sample data: the kinds a homelab cluster serves, as `sidebar_kinds` returns them.
 const kind = (group: string, kind: string, plural: string, locked = false): ServedKind => ({ group, kind, plural, locked });
 const KINDS = [
+  OVERVIEW,
   kind("", "Node", "nodes"),
   kind("", "Namespace", "namespaces"),
   kind("", "Event", "events"),
@@ -74,9 +75,13 @@ type Story = StoryObj<typeof meta>;
 export const Expanded: Story = {
   play: async ({ canvas }) => {
     const nav = canvas.getByRole("navigation", { name: "Resources" });
-    await expect(within(nav).getAllByRole("button", { name: "Pods Failed 3" })).toHaveLength(2);
+    // A pinned kind shows under Pinned only, so one entry is current.
+    await expect(within(nav).getAllByRole("button", { name: "Pods Failed 3" })).toHaveLength(1);
+    await expect(within(nav).getAllByRole("button", { current: "page" }).map((entry) => entry.textContent)).toEqual(["Pods3"]);
+    // The Overview comes before the groups.
+    await expect(within(nav).getAllByRole("button")[2]).toHaveTextContent("Overview");
     await expect(canvas.getByRole("button", { name: "traefik.io" })).toHaveAttribute("aria-expanded", "true");
-    await expect(canvas.getAllByRole("button", { name: "IngressRoutes 22" })).toHaveLength(2);
+    await expect(canvas.getAllByRole("button", { name: "IngressRoutes 22" })).toHaveLength(1);
     // The Custom resources header counts the problems of every API group, collapsed or not.
     await expect(canvas.getByRole("button", { name: "Custom resources Failed 1" })).toBeVisible();
     // Kinds the cluster does not serve are hidden, and so are the groups left empty.
@@ -86,12 +91,22 @@ export const Expanded: Story = {
 };
 
 export const Collapsed: Story = {
-  args: { open: [] },
+  args: { open: [], pinned: ["apps/Deployment"] },
   play: async ({ canvas, args }) => {
     await expect(canvas.queryByRole("button", { name: /Deployments/ })).toBeNull();
     await expect(canvas.getByRole("button", { name: "Workloads Failed 3" })).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(canvas.getByRole("button", { name: "Workloads Failed 3" }));
     await expect(args.onToggleGroup).toHaveBeenCalledWith("workloads");
+    await expect(canvas.getByRole("button", { name: "StatefulSets" })).toBeVisible();
+  },
+};
+
+/** A kind goes back to its group when it is unpinned. */
+export const NothingPinned: Story = {
+  args: { pinned: [] },
+  play: async ({ canvas }) => {
+    await expect(canvas.queryByRole("button", { name: /^Pinned/ })).toBeNull();
+    await expect(canvas.getByRole("button", { name: "Pods Failed 3" })).toHaveAttribute("aria-current", "page");
     await expect(canvas.getByRole("button", { name: "Deployments 31" })).toBeVisible();
   },
 };
@@ -100,7 +115,7 @@ export const Collapsed: Story = {
 export const AtLimit: Story = {
   args: {
     open: [],
-    pinned: ["/Pod", "autoscaling/HorizontalPodAutoscaler"],
+    pinned: ["/Pod"],
     kinds: [...KINDS, kind("autoscaling", "HorizontalPodAutoscaler", "horizontalpodautoscalers")],
     problems: { "/Pod": { status: "fail", count: 3 }, "autoscaling/HorizontalPodAutoscaler": { status: "limit", count: 2 } },
   },
@@ -131,10 +146,11 @@ export const IconRail: Story = {
   args: { rail: true },
   play: async ({ canvas, args }) => {
     await expect(canvas.queryByRole("button", { name: /Deployments/ })).toBeNull();
-    await expect(canvas.getByRole("button", { name: "Workloads, 3 problems" })).toHaveClass("cur");
+    await expect(canvas.getByRole("button", { name: "Pinned, 3 problems" })).toHaveClass("cur");
+    await expect(canvas.getByRole("button", { name: "Workloads" })).not.toHaveClass("cur");
     await userEvent.keyboard("{Control>}b{/Control}");
     await expect(args.onToggleRail).toHaveBeenCalledOnce();
-    await expect(canvas.getAllByRole("button", { name: "Pods Failed 3" })).toHaveLength(2);
+    await expect(canvas.getByRole("button", { name: "Pods Failed 3" })).toBeVisible();
     await userEvent.keyboard("{Control>}b{/Control}");
     await expect(canvas.getByRole("button", { name: "Expand sidebar (Ctrl B)" })).toBeVisible();
   },

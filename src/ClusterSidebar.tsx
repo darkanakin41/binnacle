@@ -35,6 +35,7 @@ export function ClusterSidebar({
   namespace,
   live = {},
   recount,
+  current,
   onOpen,
 }: {
   context: string;
@@ -45,12 +46,13 @@ export function ClusterSidebar({
   live?: Record<string, LiveBadge>;
   /** Changes to count the problems again now, such as on the Overview Refresh. */
   recount: number;
+  /** The id of the kind the workspace shows. */
+  current?: string;
   onOpen: (kind: SidebarKind) => void;
 }) {
   const key = `binnacle.sidebar.${context}`;
   const [layout, setLayout] = useState(() => stored(key, settings?.open ?? DEFAULT_OPEN));
   const [kinds, setKinds] = useState<ServedKind[]>([]);
-  const [current, setCurrent] = useState<string>();
   const [error, setError] = useState<string>();
   const [counted, setCounted] = useState<Counted>();
 
@@ -97,7 +99,6 @@ export function ClusterSidebar({
         onToggleRail={() => setLayout((all) => ({ ...all, rail: !all.rail }))}
         currentId={current}
         onSelect={(id) => {
-          setCurrent(id);
           const kind = groupKinds(kinds).all.find((kind) => kind.id === id);
           if (kind) onOpen(kind);
         }}
