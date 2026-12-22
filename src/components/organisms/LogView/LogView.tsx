@@ -48,8 +48,8 @@ type Props = {
   onContainer: (container: string) => void;
   onDownload: () => void;
   /** The lines the view shows next, from the one that holds `row`: the visible ones plus overscan. `cols` is the
-   * columns a wrapped line fills, 0 when lines do not wrap. */
-  onRange: (row: number, limit: number, cols: number) => void;
+   * columns a wrapped line fills, 0 when lines do not wrap. `tail` is the last lines to show while following. */
+  onRange: (row: number, limit: number, cols: number, tail: number) => void;
   /** The pods followed, and how to change them, for the logs of several pods. */
   picker?: ReactNode;
 };
@@ -123,7 +123,8 @@ export function LogView(props: Props) {
     const report = () => {
       const first = Math.floor(element.scrollTop / LINE_HEIGHT);
       const start = Math.max(0, Math.floor(first / STEP) * STEP - OVERSCAN);
-      live.current.onRange(start, first - start + Math.ceil(element.clientHeight / LINE_HEIGHT) + STEP + OVERSCAN, cols());
+      const visible = Math.ceil(element.clientHeight / LINE_HEIGHT);
+      live.current.onRange(start, first - start + visible + STEP + OVERSCAN, cols(), visible + STEP);
     };
     // Scrolling up from the end stops following; the scroll that keeps the end in view does not.
     const scrolled = () => {
@@ -181,6 +182,7 @@ export function LogView(props: Props) {
   };
 
   const failed = streams.filter((stream) => stream.error);
+  const dropped = streams.filter((stream) => stream.dropped).length;
   const needle = search.toLowerCase();
   let start = row;
   const shown = lines.map((line) => {
@@ -204,7 +206,7 @@ export function LogView(props: Props) {
               // The pod's own suffix tells the pods of a workload apart; the full name stays for screen readers.
               const cut = stream.pod.lastIndexOf("-") + 1;
               return (
-                <li key={stream.pod} title={[stream.pod, stream.error, previous && ended(stream)].filter(Boolean).join("\n")}>
+                <li key={stream.pod} title={[stream.pod, stream.error, stream.dropped && "Older lines dropped", previous && ended(stream)].filter(Boolean).join("\n")}>
                   <Tag stream={i} />
                   <span className={stream.error ? "logv-pod failed" : "logv-pod"}>
                     <span className="sr">{stream.pod.slice(0, cut)}</span>
@@ -214,6 +216,9 @@ export function LogView(props: Props) {
               );
             })}
           </ul>
+        )}
+        {dropped > 0 && (
+          <span className="logv-faint">{several ? `Older lines dropped from ${dropped} of ${streams.length} pods` : "Older lines dropped"}</span>
         )}
         {previous && !several && streams[0] && <span className="logv-faint">{ended(streams[0])}</span>}
         <div className="logv-tools">

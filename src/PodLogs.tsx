@@ -43,7 +43,7 @@ export function PodLogs({ context, namespace, label, containers, container: firs
   const [following, setFollowing] = useState(true);
   const [wrap, setWrap] = useState(false);
   const [level, setLevel] = useState<Level>("other");
-  const [range, setRange] = useState({ row: 0, limit: 0, cols: 0 });
+  const [range, setRange] = useState({ row: 0, limit: 0, cols: 0, tail: 0 });
   // The match to show: an index Rust counts around past either end, -1 for the last. A new object asks again.
   const [want, setWant] = useState({ nth: -1 });
   const [found, setFound] = useState<LogMatch | null>(null);
@@ -94,10 +94,13 @@ export function PodLogs({ context, namespace, label, containers, container: firs
     };
   }, [context, namespace, followedKey, container, previous, max, settings.tail]);
 
+  // While following, Rust sends the last lines as they arrive: the row, which moves with them, must not ask again.
+  const row = following ? null : range.row;
+  const limit = following ? range.tail : range.limit;
   useEffect(() => {
-    if (view === undefined || range.limit === 0) return;
-    logWindow(view, following ? null : range.row, range.limit, { level, search, cols: range.cols }).catch((reason) => setError(String(reason)));
-  }, [view, range, following, level, search]);
+    if (view === undefined || limit === 0) return;
+    logWindow(view, row, limit, { level, search, cols: range.cols }).catch((reason) => setError(String(reason)));
+  }, [view, row, limit, range.cols, level, search]);
 
   // Searching stops following at the match, so new lines do not move it.
   useEffect(() => {
@@ -156,8 +159,10 @@ export function PodLogs({ context, namespace, label, containers, container: firs
       container={container}
       onContainer={setContainer}
       onDownload={() => view !== undefined && saveLogs(view, { level, search, cols: 0 }, label.replace("/", "-")).catch((reason) => setError(String(reason)))}
-      onRange={(row, limit, cols) =>
-        setRange((before) => (before.row === row && before.limit === limit && before.cols === cols ? before : { row, limit, cols }))
+      onRange={(row, limit, cols, tail) =>
+        setRange((before) =>
+          before.row === row && before.limit === limit && before.cols === cols && before.tail === tail ? before : { row, limit, cols, tail },
+        )
       }
       picker={
         selector && (

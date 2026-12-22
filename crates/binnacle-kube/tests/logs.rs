@@ -250,7 +250,7 @@ async fn follows_new_lines_until_the_view_closes() {
     })
     .await;
     {
-        let store = streams.store.lock().unwrap();
+        let mut store = streams.store.lock().unwrap();
         let window = store.window(None, 100, &LogQuery::default());
         let numbers: Vec<u32> = window
             .lines
@@ -267,8 +267,9 @@ async fn follows_new_lines_until_the_view_closes() {
             search: window.lines.last().unwrap().text.to_uppercase(),
             ..LogQuery::default()
         };
+        let last_row = window.total - 1;
         assert_eq!(store.window(None, 100, &last).matches, 1);
-        assert_eq!(store.find(&last, 0).unwrap().row, window.total - 1);
+        assert_eq!(store.find(&last, 0).unwrap().row, last_row);
     }
 
     let live = streams.live.clone();
