@@ -5,8 +5,11 @@ import type { Problems, Status } from "./theme/status";
 
 export type Column = { name: string; type: string; format: string; priority: number };
 
-/** Evaluated in Rust, crates/binnacle-kube/src/health.rs: `problem` counts the row as unhealthy. */
-export type Health = { status: Status; problem: boolean };
+/**
+ * Evaluated in Rust, crates/binnacle-kube/src/health.rs: `problem` counts the row as unhealthy, and `label` replaces the
+ * Status cell, such as Not ready for a pod the server calls Running, or stands for the one a workload does not have.
+ */
+export type Health = { status: Status; problem: boolean; label?: string };
 
 /** The object an event is about, as its `involvedObject` names it; `namespace` is empty for a cluster-scoped one. */
 export type Involved = { apiVersion: string; kind: string; namespace: string; name: string };

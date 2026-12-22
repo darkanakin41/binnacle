@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ConnectError;
-use crate::health::{Status, evaluate};
+use crate::health::Status;
 use crate::list_metrics::quantity;
 use crate::metrics::get;
 use crate::snapshot::{CHECKED, pages};
@@ -134,8 +134,7 @@ pub async fn overview(client: &Client) -> Result<Overview, ConnectError> {
     for (id, path) in CHECKED {
         let (group, kind) = id.rsplit_once('/').unwrap_or(("", id));
         pages(client, kind, path, "Metadata", |page| {
-            for (namespace, name, cells) in page.rows() {
-                let health = evaluate(kind, page.columns(), cells);
+            for ((namespace, name, cells), health) in page.rows().zip(page.health(kind)) {
                 if !health.problem {
                     healthy += 1;
                     continue;

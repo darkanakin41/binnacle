@@ -5,7 +5,7 @@ use kube::core::{ApiResource, DynamicObject, Resource};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::health::{Health, evaluate};
+use crate::health::{Dates, Health, evaluate};
 use crate::overview::{NodeCapacity, node_capacity};
 use crate::provenance::{self, Confidence, Metadata, Provenance, Rule};
 use crate::secrets::{is_secret, masked};
@@ -68,7 +68,7 @@ pub struct Child {
     pub namespace: String,
     pub name: String,
     pub created: String,
-    /// The Status cell, such as Running or Complete.
+    /// The Status cell, such as Running or Complete, or the label of its health.
     pub status: String,
     pub health: Health,
 }
@@ -330,7 +330,8 @@ fn object_and_health(kind: &str, mut read: Value) -> (Value, Health) {
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let health = evaluate(kind, &columns, cells);
+    let dates = Dates::of(&row["object"]["metadata"]);
+    let health = evaluate(kind, &columns, cells, &dates);
     (row["object"].take(), health)
 }
 
@@ -372,15 +373,19 @@ fn children(kind: &str, table: &Value, keep: impl Fn(&Value) -> bool) -> Vec<Chi
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let metadata = &row["object"]["metadata"];
+            let health = evaluate(kind, &columns, cells, &Dates::of(metadata));
             Child {
                 namespace: text(&metadata["namespace"]),
                 name: text(&metadata["name"]),
                 created: text(&metadata["creationTimestamp"]),
-                status: status
-                    .and_then(|index| cells.get(index))
-                    .map(text)
-                    .unwrap_or_default(),
-                health: evaluate(kind, &columns, cells),
+                status: match health.label {
+                    Some(label) => label.into(),
+                    None => status
+                        .and_then(|index| cells.get(index))
+                        .map(text)
+                        .unwrap_or_default(),
+                },
+                health,
             }
         })
         .collect();

@@ -21,7 +21,7 @@ type Props = {
   onOpen: (concern: Concern, view: ConcernView) => void;
 };
 
-const CHECKED = "pods, nodes, PVCs, jobs, HPAs, certificates and Argo CD apps";
+const CHECKED = "pods, workloads, nodes, PVCs, jobs, HPAs, certificates and Argo CD apps";
 
 /** The overview of a cluster, health first: what needs attention and why, then the use against capacity. */
 export function ClusterOverview({ cluster, strip, overview, notes = [], refreshing, onRefresh, onOpen }: Props) {

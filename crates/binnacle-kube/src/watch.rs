@@ -151,6 +151,8 @@ struct Rows {
     /// Sets the cells the rows of a kind get from their object, such as a Certificate's expiry, or keeps the parts of
     /// the object its rows read, such as a pod's limits.
     cells: Option<fn(&mut Value)>,
+    /// Keeps when the object of each row changed, which its health reads.
+    changes: bool,
 }
 
 impl WatchManager {
@@ -469,6 +471,7 @@ impl WatchManager {
             let rows = Arc::new(Mutex::new(Rows {
                 cap: events.then_some(self.inner.settings.max_events),
                 cells,
+                changes: crate::health::reads_changes(&resource.kind),
                 ..Rows::default()
             }));
             let path = DynamicObject::url_path(resource, namespace);
@@ -624,7 +627,9 @@ impl Rows {
         }
         for row in table["rows"].as_array_mut().into_iter().flatten() {
             // managedFields are most of the bytes of a row and no view shows them.
-            if let Some(meta) = row["object"]["metadata"].as_object_mut() {
+            if self.changes {
+                crate::health::keep_changes(&mut row["object"]["metadata"]);
+            } else if let Some(meta) = row["object"]["metadata"].as_object_mut() {
                 meta.remove("managedFields");
             }
             let key = row_key(row);
