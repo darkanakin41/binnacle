@@ -21,6 +21,11 @@
   min-height: 0;
 }
 
+/* The panes behind one in full width have no width, and the keyboard must not reach them. */
+.ws-dock .dv-view:not(.visible) {
+  visibility: hidden;
+}
+
 .ws-view {
   height: 100%;
   overflow: auto;

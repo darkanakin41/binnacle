@@ -7,7 +7,7 @@ const FOCUSABLE = ':is(button, input, select, textarea, a[href], [tabindex]):not
 const regionOf = (element: EventTarget | null) =>
   element instanceof Element ? (element.closest("[data-region]")?.getAttribute("data-region") as Region | null) ?? undefined : undefined;
 
-const reachable = (element: HTMLElement) => !element.matches(":disabled") && element.getClientRects().length > 0;
+const reachable = (element: HTMLElement) => !element.matches(":disabled") && element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden";
 
 /**
  * F6 and Shift F6 move between the mounted regions, in the order of REGIONS; Esc returns to the list.

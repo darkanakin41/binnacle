@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { shortcutOf } from "../../../keyboard/keys";
 import { guessedOwner, provenanceRows, type ArgoApplication, type Owner, type Provenance } from "../../../provenance";
 import type { SecretAccess } from "../../../secrets";
@@ -70,6 +70,8 @@ type Props = {
    * `aria-keyshortcuts`, such as "l" or "Control+D", also runs with that key while the focus is in the detail.
    */
   actions?: ReactNode | ((views: DetailViews) => ReactNode);
+  /** What the last action did; it shows above each view, so the buttons stay in place. */
+  result?: ReactNode;
   /** The panel of a Logs tab, for a pod or a workload; `start` names the container and run the Overview asked for. */
   logs?: (start?: LogStart) => ReactNode;
   /** The panel of a Metrics tab, for a node, a pod or an HPA. */
@@ -89,14 +91,16 @@ type Props = {
   onProvenanceRule?: () => void;
 };
 
-/** The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its events. */
-export function ResourceDetail({ start = "overview", view: identity, kind, name, detail, error, onOpen, actions, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
+/**
+ * The detail of any kind: the shared header, then its overview (conditions, related objects, metadata), its YAML or its
+ * events. An edit of the YAML shows alone.
+ */
+export function ResourceDetail({ start = "overview", view: identity, kind, name, detail, error, onOpen, actions, result, logs, metrics, relations, argoCd, edit, secret, onProvenanceRule }: Props) {
   const [view, setView] = useState(start);
   const [logStart, setLogStart] = useState<LogStart>();
-  // The version in edit: a new version of the object ends the edit.
-  const [editing, setEditing] = useState<{ version?: string }>();
+  // The version in edit. A new version of the object leaves it alone: the API server refuses to apply it over that one.
+  const [editing, setEditing] = useState<KubeObject>();
   const object = detail?.object;
-  const version = object?.metadata.resourceVersion;
   const showView = (next: string) => {
     if (next === view) return;
     setView(next);
@@ -108,9 +112,17 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
       edit &&
       (() => {
         setView("yaml");
-        setEditing({ version });
+        setEditing(object);
       }),
   };
+
+  // The edit replaces the header, so the control that opened it is new when the edit ends.
+  const root = useRef<HTMLElement>(null);
+  const edited = useRef(false);
+  useEffect(() => {
+    if (edited.current && !editing) root.current?.querySelector<HTMLButtonElement>('.dactions button[aria-keyshortcuts="e"]')?.focus();
+    edited.current = !!editing;
+  }, [editing]);
 
   // A disabled or hidden action takes no key; a disabled one says why beside it.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -130,8 +142,27 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
   const created = object?.metadata.creationTimestamp;
   const meta = [object?.metadata.namespace, object?.spec?.nodeName, object?.status?.podIP, created && `created ${age(created)} ago`];
 
+  if (editing && edit)
+    return (
+      <section ref={root} className="detail" aria-label={`${kind} ${name}`} data-view={identity} data-region="detail">
+        <Suspense>
+          <YamlView
+            object={editing}
+            label={`YAML of ${kind} ${name}`}
+            edit={edit}
+            editing
+            onEditing={() => setEditing(undefined)}
+            onApplied={() => {
+              setView("overview");
+              setEditing(undefined);
+            }}
+          />
+        </Suspense>
+      </section>
+    );
+
   return (
-    <section className="detail" aria-label={`${kind} ${name}`} data-view={identity} data-region="detail" onKeyDown={onKeyDown}>
+    <section ref={root} className="detail" aria-label={`${kind} ${name}`} data-view={identity} data-region="detail" onKeyDown={onKeyDown}>
       <DetailHeader
         kind={kind}
         name={name}
@@ -177,8 +208,8 @@ export function ResourceDetail({ start = "overview", view: identity, kind, name,
           relations={relations}
           argoCd={argoCd}
           edit={edit}
-          editing={!!editing && editing.version === version}
-          onEditing={(on) => setEditing(on ? { version } : undefined)}
+          onEditing={() => setEditing(object)}
+          result={result}
           secret={secret}
         />
       )}
@@ -231,13 +262,13 @@ type ViewsProps = {
   relations?: Props["relations"];
   argoCd?: Props["argoCd"];
   edit?: Edit;
-  editing: boolean;
-  onEditing: (editing: boolean) => void;
+  onEditing: () => void;
+  result?: ReactNode;
   secret?: SecretAccess;
 };
 
 /** The views of a loaded object, one tab each: a new view is one more entry. */
-function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metrics, relations, argoCd, edit, editing, onEditing, secret }: ViewsProps) {
+function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metrics, relations, argoCd, edit, onEditing, result, secret }: ViewsProps) {
   const views = [
     {
       value: "overview",
@@ -267,8 +298,7 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metric
       label: "YAML",
       panel: (
         <Suspense>
-          {/* A new version of the object ends an edit. */}
-          <YamlView key={detail.object.metadata.resourceVersion} object={detail.object} label={`YAML of ${label}`} edit={edit} editing={editing} onEditing={onEditing} />
+          <YamlView object={detail.object} label={`YAML of ${label}`} edit={edit} editing={false} onEditing={onEditing} />
         </Suspense>
       ),
     },
@@ -284,6 +314,7 @@ function Views({ detail, label, refs, view, onView, onOpen, logs, onLogs, metric
   ];
   return (
     <Tabs label="Views" tabs={views} value={view} onChange={onView}>
+      {result}
       {/* Keyed by view, so another tab leaves a crashed one behind. */}
       <ErrorBoundary key={view}>{views.find(({ value }) => value === view)?.panel}</ErrorBoundary>
     </Tabs>

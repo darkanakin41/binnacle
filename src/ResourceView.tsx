@@ -4,17 +4,19 @@ import type { ConnectError } from "./App";
 import { displayName, environmentOf, type ClusterSettings, type SavedForward } from "./clusters";
 import type { Resource } from "./Palette";
 import { useDenial, type Denial } from "./access";
-import { actionCheck, deletedWith, externalSecretOf, objectActions, type ObjectAction } from "./actions";
+import { actionCheck, deletedWith, externalSecretOf, objectActions, rollsOut, type ObjectAction } from "./actions";
 import { Button } from "./components/atoms/Button/Button";
 import { TAGS } from "./components/atoms/EnvTag/EnvTag";
 import { Input } from "./components/atoms/Input/Input";
 import { Kbd } from "./components/atoms/Kbd/Kbd";
 import { AccessDenied } from "./components/molecules/AccessDenied/AccessDenied";
+import { ActionResult } from "./components/molecules/ActionResult/ActionResult";
 import { ConfirmDialog } from "./components/molecules/ConfirmDialog/ConfirmDialog";
 import { PortSelect, type NamedPort } from "./components/molecules/PortSelect/PortSelect";
 import { EditGuard } from "./components/molecules/EditGuard/EditGuard";
 import { ResourceDetail, type Detail } from "./components/organisms/ResourceDetail/ResourceDetail";
 import type { Pod } from "./components/organisms/ResourceDetail/Containers";
+import { rolledOut, rollout, type Workload } from "./components/organisms/ResourceDetail/Workload";
 import { apiGroup, type KubeObject } from "./components/organisms/ResourceDetail/summary";
 import { containersOf, selectorOf } from "./logs";
 import { PodLogs, type LogTarget } from "./PodLogs";
@@ -81,6 +83,14 @@ const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
   "force-sync": "External Secrets Operator reads the values from the provider again and rewrites the Secret.",
 };
 
+/** What an action did at `at`; `before` is the detail it was run on, so a rollout is read from a later one. */
+type Result = { title: string; at: Date; before?: Detail };
+
+// A StatefulSet or a DaemonSet has no deadline of its own for a rollout, so the detail stops reading one that hangs.
+const FOLLOW_MS = 10 * 60_000;
+
+const revisionOf = (detail?: Detail) => detail?.object.metadata.annotations?.["deployment.kubernetes.io/revision"];
+
 /** Both denials of an action that needs two rights: pending while either is, else the first denial. */
 const either = (a: Denial | null | undefined, b: Denial | null | undefined) => (a === undefined || b === undefined ? undefined : (a ?? b));
 
@@ -92,6 +102,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const [error, setError] = useState<string>();
   const [running, setRunning] = useState<{ action: ObjectAction; replicas: number; busy?: boolean; error?: string }>();
   const [done, setDone] = useState<{ action: ObjectAction; replicas: number }>();
+  const [result, setResult] = useState<Result>();
   const [reads, setReads] = useState(0);
   const [replicaSets, setReplicaSets] = useState<number>();
   // The apply of a managed object waits on its confirm.
@@ -100,7 +111,11 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   useEffect(() => {
     let current = true;
     invoke<Detail>("resource_detail", { context, group, kind, namespace, name }).then(
-      (read) => current && setDetail(read),
+      (read) => {
+        if (!current) return;
+        setDetail(read);
+        setError(undefined);
+      },
       (reason: ConnectError) => current && setError(reason.message),
     );
     return () => {
@@ -109,13 +124,20 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   }, [context, group, kind, namespace, name, reads]);
 
   // An Argo CD Application keeps its operation until the controller finishes it, so its detail follows until then.
-  // shortcut: polls while an operation is pending; watch the object when more kinds must follow their changes.
-  const pending = !!detail?.object.operation;
+  // The detail of a workload follows the rollout its last action started the same way.
+  // shortcut: polls while an operation or a rollout is pending; watch the object when more kinds must follow their changes.
+  const rolling = result && detail && detail !== result.before && rollsOut(group, kind) ? (detail.object as unknown as Workload) : undefined;
+  const state = rolling && rollout(rolling);
+  const following = state?.status === "pend" && !rolling?.spec.paused && Date.now() - result!.at.getTime() < FOLLOW_MS;
+  const pending = !!detail?.object.operation || following;
   useEffect(() => {
     if (!pending) return;
     const timer = setTimeout(() => setReads((count) => count + 1), 2000);
     return () => clearTimeout(timer);
   }, [pending, detail]);
+
+  const latest = useRef(detail);
+  latest.current = detail;
 
   const cluster = displayName(context, settings);
   const environment = environmentOf(context, settings);
@@ -160,6 +182,9 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const open = useRef(onOpen);
   open.current = onOpen;
   const what = kind.toLowerCase();
+
+  // The controller numbers the revision once it has read the change.
+  const revision = rolling && revisionOf(detail);
 
   const readOnly = settings?.safety?.readOnly;
   const editDenied = useDenial(readOnly ? undefined : "update", resource);
@@ -217,7 +242,9 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
               // Read again after an apply, so the health and the related objects follow the change too.
               const apply = () =>
                 invoke<void>("apply_resource", { context, group, kind, namespace, name, object, force, dryRun }).then(() => {
-                  if (!dryRun) setReads((count) => count + 1);
+                  if (dryRun) return;
+                  setResult({ title: "Applied", at: new Date(), before: latest.current });
+                  setReads((count) => count + 1);
                 });
               return dryRun || (!guard && !force) ? apply() : new Promise<void>((resolve, reject) => setConfirmingApply({ force, resolve, reject })).then(apply);
             },
@@ -342,6 +369,25 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
             : undefined
         }
         edit={edit}
+        result={
+          result && (
+            <ActionResult
+              status={state?.status ?? "ok"}
+              title={revision && revision !== revisionOf(result.before) ? `${result.title} as revision ${revision}` : result.title}
+              at={result.at}
+              progress={rolling && rolledOut(rolling)}
+              onDismiss={() => setResult(undefined)}
+            >
+              {state && `Rollout ${state.label.toLowerCase()}${state.text ? `: ${state.text}` : "."}`}
+              {guard && (
+                <>
+                  {state && <br />}
+                  {guard.headline}. {guard.text}
+                </>
+              )}
+            </ActionResult>
+          )
+        }
         secret={secret}
         onProvenanceRule={() => onSettings("provenance")}
         actions={(views) =>

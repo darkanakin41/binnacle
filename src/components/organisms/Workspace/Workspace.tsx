@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   DockviewReact,
@@ -13,6 +13,7 @@ import "dockview-react/dist/styles/dockview.css";
 import { LayoutPicker, type NamedLayout } from "../../molecules/LayoutPicker/LayoutPicker";
 import { ErrorBoundary } from "../../molecules/ErrorBoundary/ErrorBoundary";
 import { editable } from "../../../keyboard/keys";
+import { PaneContext } from "./pane";
 import "./Workspace.css";
 
 export type View = { title: string; content: ReactNode };
@@ -50,13 +51,38 @@ const shown = new WeakSet<object>();
 // Panels render inside DockviewReact's tree, so they read the current views without dockview re-creating them.
 const ViewsContext = createContext<Pick<Props, "views" | "render">>({ views: {} });
 
-function ViewPanel({ params }: IDockviewPanelProps<ViewParams>) {
+function ViewPanel({ api, params }: IDockviewPanelProps<ViewParams>) {
   const { views, render } = useContext(ViewsContext);
+  const [fullWidth, setFullWidth] = useState(false);
+  const pane = useMemo(() => ({ setFullWidth }), []);
+
+  useEffect(() => {
+    if (!fullWidth) return;
+    // Another tab of the pane gives the other panes back, and this one takes the width again when it returns.
+    const fit = () => (api.isVisible ? api.maximize() : api.exitMaximized());
+    fit();
+    const visibility = api.onDidVisibilityChange(fit);
+    return () => {
+      visibility.dispose();
+      api.exitMaximized();
+    };
+  }, [api, fullWidth]);
+
   return (
     <div className="ws-view">
-      <ErrorBoundary>{views[params.view]?.content ?? render?.(params.view, params.title ?? params.view)}</ErrorBoundary>
+      <PaneContext value={pane}>
+        <ErrorBoundary>{views[params.view]?.content ?? render?.(params.view, params.title ?? params.view)}</ErrorBoundary>
+      </PaneContext>
     </div>
   );
+}
+
+/** The layout to save: a pane takes the full width only while its view asks for it. */
+function layoutOf(api: DockviewApi): SerializedDockview {
+  // Its type leaves out maximizedNode, which it writes for a pane in full width.
+  const layout = api.toJSON();
+  const { maximizedNode: _, ...grid } = layout.grid as SerializedDockview["grid"] & { maximizedNode?: unknown };
+  return { ...layout, grid };
 }
 
 function openView(api: DockviewApi, view: string, title: string, position?: Parameters<DockviewApi["addPanel"]>[0]["position"]) {
@@ -186,7 +212,7 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
     const saving = api.onDidLayoutChange(() => {
       const { all, cluster } = live.current;
       const { active, layouts } = all[cluster] ?? FIRST_LAYOUT;
-      const next = layouts.map((named, i) => (i === active ? { ...named, layout: api.toJSON() } : named));
+      const next = layouts.map((named, i) => (i === active ? { ...named, layout: layoutOf(api) } : named));
       commit({ ...all, [cluster]: { active, layouts: next } });
     });
     return () => saving.dispose();
@@ -240,7 +266,7 @@ export function Workspace({ cluster, views, saved, onSave, show, render, pickerI
 
   const saveAs = (name: string) => {
     if (!api) return;
-    select(current.layouts.length, [...current.layouts, { name, layout: api.toJSON() }]);
+    select(current.layouts.length, [...current.layouts, { name, layout: layoutOf(api) }]);
   };
 
   const picker = (

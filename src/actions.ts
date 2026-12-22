@@ -8,6 +8,9 @@ export type ObjectAction = "scale" | "restart" | "renew" | "refresh" | "sync" | 
 const SCALES = ["apps/Deployment", "apps/StatefulSet", "apps/ReplicaSet"];
 const RESTARTS = ["apps/Deployment", "apps/StatefulSet", "apps/DaemonSet"];
 
+/** Whether the pods of `kind` change over in a rollout, which its status reports. */
+export const rollsOut = (group: string, kind: string) => RESTARTS.includes(`${group}/${kind}`);
+
 /** The ExternalSecret that Force sync refreshes: the object itself, or the one that controls a Secret. */
 export function externalSecretOf(group: string, kind: string, object: KubeObject): string | undefined {
   if (`${group}/${kind}` === "external-secrets.io/ExternalSecret") return object.metadata.name;

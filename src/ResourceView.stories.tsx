@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor } from "storybook/test";
@@ -28,17 +29,23 @@ const DETAIL = {
 };
 const node = (kind: string, name: string) => ({ group: "apps", kind, name });
 
-/** What the mocked cluster answers to a command. */
+/** The detail the mocked cluster returns, which a story changes as a controller would. */
+let detail: unknown;
 const cluster = fn((cmd: string): unknown => {
   switch (cmd) {
     case "resource_detail":
-      return DETAIL;
+      return detail;
     case "resource_relations":
       return [[node("Deployment", "web")], [node("ReplicaSet", "web-1"), node("ReplicaSet", "web-2")], [node("Pod", "web-a"), node("Pod", "web-b")]];
     case "can_i":
       return { allowed: true, reason: "", plural: "deployments" };
     case "delete_resource":
+    case "apply_resource":
       return null;
+    case "resource_schema":
+      return {};
+    case "foreign_fields":
+      return [];
   }
   throw new Error(`unexpected ${cmd}`);
 });
@@ -56,6 +63,7 @@ const meta = {
   },
   decorators: [(Story) => <div style={{ width: 640, height: 640 }}>{Story()}</div>],
   beforeEach: () => {
+    detail = DETAIL;
     mockIPC((cmd) => cluster(cmd));
     return clearMocks;
   },
@@ -71,5 +79,58 @@ export const DeleteManaged: Story = {
     await waitFor(() => expect(dialog).toHaveTextContent("This also deletes 2 pods and 2 ReplicaSets, with the rollback history."));
     await expect(canvas.getByRole("note")).toHaveTextContent("This Deployment is deployed by Argo CD app shop");
     await expect(canvas.getByRole("note")).toHaveTextContent("Self-heal is on, so Argo CD creates it again at once. To remove it for good, delete it in Git.");
+  },
+};
+
+/** The Deployment as a later read returns it: its third generation runs `updated` new pods as revision 2. */
+const rolled = (updated: number, resourceVersion: string) => ({
+  ...DETAIL,
+  object: {
+    ...DEPLOYMENT,
+    metadata: { ...DEPLOYMENT.metadata, resourceVersion, generation: 2, annotations: { "deployment.kubernetes.io/revision": "2" } },
+    status: { ...DEPLOYMENT.status, observedGeneration: 2, updatedReplicas: updated },
+  },
+});
+
+/** Replaces `from` with `to` in the open editor, as typing would. */
+function change(canvasElement: HTMLElement, from: string, to: string) {
+  const view = EditorView.findFromDOM(canvasElement.querySelector<HTMLElement>(".cm-content")!)!;
+  const at = view.state.doc.toString().indexOf(from);
+  view.dispatch({ changes: { from: at, to: at + from.length, insert: to } });
+}
+
+/** After Apply the detail says what happened and follows the rollout; an edit meanwhile keeps its text. */
+export const ApplyFollowsTheRollout: Story = {
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Edit YAML e" }));
+    await canvas.findByRole("textbox", { name: "YAML of Deployment web" }, { timeout: 10_000 });
+    change(canvasElement, "nginx:1", "nginx:2");
+    await userEvent.click(canvas.getByRole("button", { name: /^Review changes/ }));
+    const checks = canvas.getByRole("group", { name: "Checks" });
+    await waitFor(() => expect(checks).toHaveTextContent("Accepted by the API server"));
+    await expect(checks).toHaveTextContent("Replaces 2 pods, in a rolling update");
+    await userEvent.click(canvas.getByRole("button", { name: /^Apply anyway/ }));
+    detail = rolled(1, "2");
+    await userEvent.click(canvas.getByRole("button", { name: "Apply anyway" }));
+
+    const result = await canvas.findByRole("region", { name: "Result of the last action" });
+    await waitFor(() => expect(result).toHaveTextContent("Applied as revision 2"));
+    await expect(result).toHaveTextContent("Rollout in progress: 1 of 2 updated.");
+    await expect(result).toHaveTextContent("Self-heal is on, so Argo CD reverts this change at once.");
+
+    await userEvent.click(canvas.getByRole("button", { name: "Edit YAML e" }));
+    await canvas.findByRole("textbox", { name: "YAML of Deployment web" });
+    change(canvasElement, "replicas: 2", "replicas: 5");
+    detail = rolled(2, "3");
+    const reads = () => cluster.mock.calls.filter(([cmd]) => cmd === "resource_detail").length;
+    const before = reads();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before), { timeout: 5000 });
+    await expect(canvas.getByRole("textbox", { name: "YAML of Deployment web" })).toHaveTextContent("replicas: 5");
+
+    await userEvent.click(canvas.getByRole("button", { name: /^Close/ }));
+    await userEvent.click(canvas.getByRole("button", { name: "Discard" }));
+    await expect(await canvas.findByText("Rollout complete.", { exact: false })).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Dismiss" }));
+    await expect(canvas.queryByRole("region", { name: "Result of the last action" })).toBeNull();
   },
 };
