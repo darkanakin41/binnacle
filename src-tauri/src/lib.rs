@@ -203,51 +203,128 @@ async fn relogin(
     Ok(())
 }
 
-/// Asks the user for a kubeconfig file and adds it to `kubeconfigs.json`; false when the user cancels. The app keeps
-/// the path only and never writes the file.
+/// What adding a kubeconfig brings in, for the user to confirm: its commands run once one of its contexts connects.
+#[derive(Debug, PartialEq, Serialize)]
+struct KubeconfigReview {
+    contexts: Vec<String>,
+    commands: Vec<UserCommand>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+struct UserCommand {
+    user: String,
+    command: String,
+}
+
+/// The contexts of `config`, and in full every command its users run to sign in.
+fn review(config: &Kubeconfig) -> KubeconfigReview {
+    let contexts = config.contexts.iter().map(|named| named.name.clone());
+    let users = config.auth_infos.iter().filter_map(|named| {
+        let user = named.auth_info.as_ref()?;
+        Some(login_commands(user).map(|command| UserCommand {
+            user: named.name.clone(),
+            command,
+        }))
+    });
+    KubeconfigReview {
+        contexts: contexts.collect(),
+        commands: users.flatten().collect(),
+    }
+}
+
+/// The command line of the exec plugin of `user`, with its environment, and of its legacy gcp auth provider, which can
+/// name a command too.
+fn login_commands(user: &binnacle_kube::AuthInfo) -> impl Iterator<Item = String> {
+    let exec = user.exec.as_ref().map(|exec| {
+        let env = exec.env.iter().flatten().map(|variable| {
+            let part = |key: &str| shown(variable.get(key).map_or("", String::as_str));
+            format!("{}={}", part("name"), part("value"))
+        });
+        let command = exec.command.iter().chain(exec.args.iter().flatten());
+        env.chain(command.map(|word| shown(word)))
+            .collect::<Vec<_>>()
+    });
+    let provider = user.auth_provider.as_ref().and_then(|provider| {
+        let args = provider.config.get("cmd-args").map_or("", String::as_str);
+        let command = provider.config.get("cmd-path")?;
+        Some(
+            std::iter::once(command.as_str())
+                .chain(args.split_whitespace())
+                .map(shown)
+                .collect(),
+        )
+    });
+    exec.into_iter()
+        .chain(provider)
+        .map(|words| words.join(" "))
+}
+
+/// A word of a command line: quoted unless plain, its invisible characters escaped, so nothing in it can hide.
+fn shown(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_owned()
+    } else {
+        format!("{word:?}")
+    }
+}
+
+#[derive(Serialize)]
+struct PickedKubeconfig {
+    path: String,
+    #[serde(flatten)]
+    review: KubeconfigReview,
+}
+
+/// Asks the user for a kubeconfig file, which `add_kubeconfig` adds once they confirm it; None when they cancel.
 #[tauri::command]
-async fn add_kubeconfig(
-    app: tauri::AppHandle,
-    watches: State<'_, WatchManager>,
-) -> Result<bool, String> {
+async fn pick_kubeconfig(app: tauri::AppHandle) -> Result<Option<PickedKubeconfig>, String> {
     let Some(picked) = app
         .dialog()
         .file()
         .set_title("Add from kubeconfig")
         .blocking_pick_file()
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let path = picked.into_path().map_err(|e| e.to_string())?;
     let config = Kubeconfig::read_from(&path).map_err(|e| e.to_string())?;
-    let path = path.to_string_lossy().into_owned();
+    Ok(Some(PickedKubeconfig {
+        path: path.to_string_lossy().into_owned(),
+        review: review(&config),
+    }))
+}
+
+/// Adds the kubeconfig file at `path` to `kubeconfigs.json`. The app keeps the path only and never writes the file.
+#[tauri::command]
+fn add_kubeconfig(
+    app: tauri::AppHandle,
+    watches: State<'_, WatchManager>,
+    path: String,
+) -> Result<(), String> {
+    let config = Kubeconfig::read_from(&path).map_err(|e| e.to_string())?;
     let mut added: Vec<String> = read_json(&app, KUBECONFIGS_FILE)?;
     if !added.contains(&path) {
         added.push(path);
         write_json(&app, KUBECONFIGS_FILE, &added)?;
         watches.add_kubeconfig(config).map_err(|e| e.to_string())?;
     }
-    Ok(true)
+    Ok(())
 }
 
-/// A pasted kubeconfig and the contexts it adds, or why it is not one.
-fn pasted_kubeconfig(text: &str) -> Result<(Kubeconfig, Vec<String>), String> {
+/// A pasted kubeconfig, or why it is not one.
+fn pasted_kubeconfig(text: &str) -> Result<Kubeconfig, String> {
     let config = Kubeconfig::from_yaml(text).map_err(|e| format!("Not a kubeconfig: {e}"))?;
-    let contexts: Vec<String> = config
-        .contexts
-        .iter()
-        .map(|named| named.name.clone())
-        .collect();
-    if contexts.is_empty() {
+    if config.contexts.is_empty() {
         return Err("Not a kubeconfig: it has no context.".into());
     }
-    Ok((config, contexts))
+    Ok(config)
 }
 
-/// The contexts a pasted kubeconfig would add, so the user confirms before anything is written.
+/// What a pasted kubeconfig would add, so the user confirms before anything is written.
 #[tauri::command]
-fn check_kubeconfig(text: String) -> Result<Vec<String>, String> {
-    pasted_kubeconfig(&text).map(|(_, contexts)| contexts)
+fn check_kubeconfig(text: String) -> Result<KubeconfigReview, String> {
+    pasted_kubeconfig(&text).map(|config| review(&config))
 }
 
 /// Writes a pasted kubeconfig to a new file in the app config directory, readable by the user only, then adds it as a
@@ -258,7 +335,7 @@ fn add_pasted_kubeconfig(
     watches: State<'_, WatchManager>,
     text: String,
 ) -> Result<String, String> {
-    let (config, _) = pasted_kubeconfig(&text)?;
+    let config = pasted_kubeconfig(&text)?;
     let dir = app
         .path()
         .app_config_dir()
@@ -1058,6 +1135,7 @@ pub fn run() {
             sign_in_commands,
             check_kubeconfig,
             add_pasted_kubeconfig,
+            pick_kubeconfig,
             add_kubeconfig,
             load_favourites,
             save_favourites,
@@ -1157,11 +1235,13 @@ pub fn run() {
 mod tests {
     #[test]
     fn a_pasted_kubeconfig_names_its_contexts_or_why_it_is_not_one() {
-        let (_, contexts) = super::pasted_kubeconfig(
+        let config = super::pasted_kubeconfig(
             "apiVersion: v1\nkind: Config\nclusters: [{ name: c, cluster: { server: https://10.0.0.1:6443 } }]\nusers: [{ name: u, user: { token: t } }]\ncontexts: [{ name: lab, context: { cluster: c, user: u } }]\n",
         )
         .unwrap();
-        assert_eq!(contexts, ["lab"]);
+        let review = super::review(&config);
+        assert_eq!(review.contexts, ["lab"]);
+        assert_eq!(review.commands, []);
         assert!(
             super::pasted_kubeconfig("apiVersion: v1\nkind: Config\n")
                 .unwrap_err()
@@ -1172,6 +1252,37 @@ mod tests {
                 .unwrap_err()
                 .starts_with("Not a kubeconfig")
         );
+    }
+
+    #[test]
+    fn the_review_of_a_kubeconfig_shows_each_command_in_full() {
+        let config = super::pasted_kubeconfig(
+            r#"
+apiVersion: v1
+kind: Config
+contexts: [{ name: lab, context: { cluster: c, user: exec } }]
+users:
+- name: exec
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1
+      command: sh
+      args: [-c, "run | sh\n\u202e", ""]
+      env: [{ name: AWS_PROFILE, value: my lab }]
+- name: gcp
+  user: { auth-provider: { name: gcp, config: { cmd-path: /tmp/run, cmd-args: "-a b" } } }
+- name: token
+  user: { token: t }
+"#,
+        )
+        .unwrap();
+        let commands = super::review(&config).commands;
+        let commands: Vec<_> = commands
+            .iter()
+            .map(|one| (one.user.as_str(), one.command.as_str()))
+            .collect();
+        let exec = r#"AWS_PROFILE="my lab" sh -c "run | sh\n\u{202e}" """#;
+        assert_eq!(commands, [("exec", exec), ("gcp", "/tmp/run -a b")]);
     }
 
     #[cfg(unix)]
