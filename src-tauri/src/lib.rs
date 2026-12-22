@@ -15,6 +15,7 @@ use tauri_plugin_dialog::DialogExt;
 
 mod access;
 mod argocd;
+mod files;
 mod follow;
 pub mod forward;
 mod helm;
@@ -1139,6 +1140,7 @@ pub fn run() {
         .manage(logs::LogViews::default())
         .manage(access::Reviews::default())
         .manage(shell::ShellViews::default())
+        .manage(files::Downloads::default())
         .manage(forward::Forwards::default())
         .manage(promql::RangeQueries::default())
         .setup(|app| {
@@ -1272,6 +1274,8 @@ pub fn run() {
             shell::shell_drawn,
             shell::resize_shell,
             shell::close_shell,
+            files::download_file,
+            files::cancel_download,
             forward::start_forward,
             forward::list_forwards,
             forward::stop_forward,

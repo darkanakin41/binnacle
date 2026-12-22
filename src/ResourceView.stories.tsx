@@ -320,14 +320,20 @@ export const DebugDenied: Story = {
   },
 };
 
-/** Read-only mode has no debug container, as it has no shell. */
+/** Read-only mode has no debug container, as it has no shell; a download only reads, and says what it saved. */
 export const ReadOnlyPod: Story = {
   args: { ...Debug.args, settings: { safety: { readOnly: true } } },
   beforeEach: () => {
     detail = RUNNING_POD;
+    mockIPC((cmd, args) => (cmd === "download_file" ? { size: 1200, warning: "tar: /tmp/a: file changed as we read it" } : cluster(cmd, args)));
   },
   play: async ({ canvas }) => {
-    await canvas.findByRole("button", { name: "Port forward" });
+    await userEvent.click(await canvas.findByRole("button", { name: "Download file" }));
     await expect(canvas.queryByRole("button", { name: "Debug" })).toBeNull();
+    await userEvent.type(canvas.getByRole("textbox", { name: "Path in the container" }), "/tmp/a");
+    await userEvent.click(canvas.getByRole("button", { name: "Choose where to save" }));
+    const result = await canvas.findByRole("region", { name: "Result of the last action" });
+    await expect(result).toHaveTextContent("Downloaded /tmp/a, 1.2 KB");
+    await expect(result).toHaveTextContent("tar: /tmp/a: file changed as we read it");
   },
 };

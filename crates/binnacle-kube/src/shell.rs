@@ -7,6 +7,7 @@ use futures::{SinkExt, StreamExt};
 use k8s_openapi::api::core::v1::Pod;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
 use kube::api::{Api, AttachParams, Request, TerminalSize};
+use kube::client::Connection;
 use kube::{Client, Resource};
 use tokio::sync::{mpsc, watch};
 
@@ -24,8 +25,8 @@ const PID_MARK: &[u8] = b"\x1b]7770;";
 const OUTPUT_WINDOW: usize = 512 * 1024;
 /// The channels of the exec protocol: the first byte of each message.
 const STDIN: u8 = 0;
-const STDOUT: u8 = 1;
-const STATUS: u8 = 3;
+pub(crate) const STDOUT: u8 = 1;
+pub(crate) const STATUS: u8 = 3;
 const RESIZE: u8 = 4;
 /// Keeps an idle connection open, as kube does for its own exec.
 const PING_INTERVAL: Duration = Duration::from_secs(60);
@@ -69,13 +70,8 @@ impl ShellSession {
             params = params.container(container);
         }
         let pods = Api::<Pod>::namespaced(client.clone(), namespace);
-        // Not `Api::exec`: it reads the output and sends the keys in one loop, so while the output waits for the
-        // terminal, Ctrl+C would wait too.
-        let request = Request::new(Pod::url_path(&(), Some(namespace)));
-        let request = request
-            .exec(pod, SHELL, &params)
-            .map_err(kube::Error::BuildRequest)?;
-        let (mut sink, mut messages) = client.connect(request).await?.into_stream().split();
+        let connection = exec(client, namespace, pod, SHELL, &params).await?;
+        let (mut sink, mut messages) = connection.into_stream().split();
         let (input, mut inputs) = mpsc::unbounded_channel();
         input
             .send(Input::Resize(TerminalSize {
@@ -199,6 +195,21 @@ impl ShellSession {
             height: rows,
         }));
     }
+}
+
+/// Runs `command` in a container. Unlike `Api::exec`, which reads the output and sends the input in one loop, it leaves
+/// both to the caller: while the output waits for the terminal, Ctrl+C must not.
+pub(crate) async fn exec<const N: usize>(
+    client: &Client,
+    namespace: &str,
+    pod: &str,
+    command: [&str; N],
+    params: &AttachParams,
+) -> Result<Connection, ConnectError> {
+    let request = Request::new(Pod::url_path(&(), Some(namespace)))
+        .exec(pod, command, params)
+        .map_err(kube::Error::BuildRequest)?;
+    Ok(client.connect(request).await?)
 }
 
 /// The process id the shell prints first, see `SHELL`.

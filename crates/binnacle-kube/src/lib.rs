@@ -11,6 +11,7 @@ pub mod detail;
 mod eso;
 #[cfg(test)]
 mod exec_fake;
+pub mod files;
 pub mod forward;
 pub mod health;
 pub mod helm;

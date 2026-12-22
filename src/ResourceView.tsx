@@ -24,6 +24,7 @@ import { PodLogs, type LogTarget } from "./PodLogs";
 import { ResourceMetrics } from "./ResourceMetrics";
 import { useLiveObject } from "./liveObject";
 import { DebugContainer } from "./DebugContainer";
+import { DownloadFile, formatSize } from "./DownloadFile";
 import { ConfigOrigins, hasConfig } from "./ConfigOrigins";
 import { onPath, Relations, useRelations } from "./Relations";
 import { ArgoDiff, ArgoHistory } from "./ArgoCd";
@@ -91,9 +92,9 @@ const EFFECTS: Record<Exclude<ObjectAction, "scale" | "delete">, string> = {
 
 /**
  * What an action did at `at`, or its `failure`. `before` is the detail it was run on, so a rollout is read from a later
- * one; `managed` when what deploys the object may undo it.
+ * one; `note` says more; `managed` when what deploys the object may undo it.
  */
-type Result = { title: string; at: Date; before?: Detail; managed?: boolean; failure?: string };
+type Result = { title: string; at: Date; before?: Detail; managed?: boolean; note?: string; failure?: string };
 
 // A StatefulSet or a DaemonSet has no deadline of its own for a rollout, so the detail stops reading one that hangs.
 const FOLLOW_MS = 10 * 60_000;
@@ -214,11 +215,14 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
   const editDenied = useDenial(readOnly ? undefined : "update", resource);
   // A shell can change anything, so read-only mode has none; Rust refuses it too.
   const pod = !readOnly && isPod;
-  const shellDenied = useDenial(pod ? "create" : undefined, resource, "exec");
+  const shellDenied = useDenial(isPod ? "create" : undefined, resource, "exec");
   const shell = pod && object && shellDenied !== undefined && { context, namespace, pod: name, containers: [...containersOf(object), ...runningDebuggers(object)] };
   // A debug container opens a shell too, so it needs both rights. One added to a pod that does not run never starts.
   const debugDenied = either(useDenial(pod ? "patch" : undefined, resource, "ephemeralcontainers"), shellDenied);
   const [debugging, setDebugging] = useState(false);
+  // It runs `tar` as a shell runs, but only reads, so read-only mode keeps it.
+  const downloads = isPod && object?.status?.phase === "Running";
+  const [downloading, setDownloading] = useState(false);
   // A forward changes nothing on the cluster, so read-only mode keeps it. A Service forward goes through its pods.
   const forwardKind = group === "" && (kind === "Pod" || kind === "Service") ? kind : undefined;
   const forwardDenied = useDenial(forwardKind && "create", { context, group: "", kind: "Pod", namespace, name: forwardKind === "Pod" ? name : "" }, "portforward");
@@ -436,7 +440,7 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
               progress={rolling && rolledOut(rolling)}
               onDismiss={() => setResult(undefined)}
             >
-              {result.failure}
+              {result.failure ?? result.note}
               {state && `Rollout ${state.label.toLowerCase()}${state.text ? `: ${state.text}` : "."}`}
               {result.managed && guard && (
                 <>
@@ -481,6 +485,11 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
                 {shell && object?.status?.phase === "Running" && (
                   <ActionButton onClick={() => setDebugging(true)} {...gate("Debug", debugDenied)}>
                     Debug
+                  </ActionButton>
+                )}
+                {downloads && (
+                  <ActionButton onClick={() => setDownloading(true)} {...gate("Download file", shellDenied)}>
+                    Download file
                   </ActionButton>
                 )}
                 {views.editYaml && (
@@ -546,6 +555,21 @@ export function ResourceView({ resource, start, settings, onOpen, onLogs, onShel
             onShell({ ...shell, containers: [debuggerName] });
           }}
           onClose={() => setDebugging(false)}
+        />
+      )}
+      {downloading && object && (
+        <DownloadFile
+          context={context}
+          namespace={namespace}
+          pod={name}
+          containers={[...containersOf(object), ...runningDebuggers(object)]}
+          cluster={cluster}
+          environment={environment}
+          onDone={(path, { size, warning }) => {
+            setDownloading(false);
+            setResult({ title: `Downloaded ${path}, ${formatSize(size)}`, at: new Date(), note: warning ?? undefined });
+          }}
+          onClose={() => setDownloading(false)}
         />
       )}
       {forwarding && forwardKind && (
