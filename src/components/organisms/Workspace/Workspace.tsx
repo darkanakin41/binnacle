@@ -50,7 +50,7 @@ type ViewParams = { view: string; title?: string };
 const THEME: DockviewTheme = { name: "binnacle", className: "dockview-theme-binnacle", gap: 4 };
 const FIRST_LAYOUT: ClusterLayouts = { active: 0, layouts: [{ name: "Default", layout: null }] };
 
-// Requests already handled; kept outside the component, as the workspace remounts after the keyboard map with the same one.
+// Requests already handled; kept outside the component, as the workspace remounts after Home with the same one when no cluster is open.
 const shown = new WeakSet<object>();
 
 // Panels render inside DockviewReact's tree, so they read the current views without dockview re-creating them.

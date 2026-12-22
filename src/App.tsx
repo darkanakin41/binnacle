@@ -55,6 +55,7 @@ export default function App() {
   const [connected, setConnected] = useState<string>();
   const [atHome, setAtHome] = useState(true);
   const showCluster = (context: string) => {
+    setKeys(false);
     setConnected(context);
     setAtHome(false);
   };
@@ -73,6 +74,7 @@ export default function App() {
   const [selectedActions, setSelectedActions] = useState<DetailActions>();
   const [show, requestShow] = useState<{ view: string; title?: string; beside?: boolean } | { closeBeside: true }>();
   const setShow = (request: typeof show) => {
+    setKeys(false);
     setAtHome(false);
     requestShow(request);
   };
@@ -158,7 +160,6 @@ export default function App() {
 
   // A tab in the workspace; an open one is shown rather than a second one opened.
   const openSettings = (at?: SettingsAt) => {
-    setKeys(false);
     // Without a section the last link is dropped, so a later mount opens at the top rather than at that section.
     setSettingsAt(({ n }) => (at ? { at, n: n + 1 } : { n }));
     setShow({ view: SETTINGS_VIEW, title: "Settings" });
@@ -273,7 +274,6 @@ export default function App() {
 
   // `beside` opens it next to the list it was selected in.
   const openResource = (resource: Resource, beside = false, tab?: string) => {
-    setKeys(false);
     const view = resourceView(resource);
     // Without a tab, an open detail keeps its tab, and one opened later starts at its Overview.
     setStarts((all) => (tab ? { ...all, [view]: { tab, n: (all[view]?.n ?? 0) + 1 } } : all[view] ? { ...all, [view]: { n: all[view].n } } : all));
@@ -283,14 +283,8 @@ export default function App() {
   // A tab next to the detail it opens from, which stays open.
   const openLogs = (target: LogTarget) => setShow({ view: logsView(target), title: `Logs: ${target.label}` });
   const openShell = (target: ShellTarget) => setShow({ view: shellView(target), title: `Shell: ${target.pod}` });
-  const openForwards = () => {
-    setKeys(false);
-    setShow({ view: FORWARDS_VIEW, title: "Port forwards" });
-  };
-  const openChangelog = () => {
-    setKeys(false);
-    setShow({ view: CHANGELOG_VIEW, title: "Changelog" });
-  };
+  const openForwards = () => setShow({ view: FORWARDS_VIEW, title: "Port forwards" });
+  const openChangelog = () => setShow({ view: CHANGELOG_VIEW, title: "Changelog" });
   // One save for every changed context, as stopping them all can change several.
   const saveForwards = (changes: SavedForwards) => {
     if (!clusterSettings) return;
@@ -392,114 +386,110 @@ export default function App() {
           </div>
         )}
         <main>
-          {keys ? (
-            <KeyboardMap groups={KEYMAP} onClose={() => setKeys(false)} />
-          ) : (
-            <>
-              {error && <p role="alert">{error}</p>}
-              {atHome && (
-                <div className="at-home" data-region="list">
-                  {home.home}
-                </div>
-              )}
-              {layouts && (connected || !atHome) && (
-                <div className="cluster-work" hidden={atHome}>
-                  <Workspace
-                    // The layouts belong to the last cluster connected; "" before any.
-                    cluster={connected ?? ""}
-                    saved={layouts}
-                    onSave={(saved) => {
-                      // Kept here too, so the workspace comes back as it was after the keyboard map.
-                      setLayouts(saved);
-                      save("save_layouts", { layouts: saved });
-                    }}
-                    views={connected ? { "kind:/Overview": { title: "Overview", content: overview } } : NO_VIEWS}
-                    // Home was a tab once, which a saved layout may still hold.
-                    opens={(view) => view !== "clusters"}
-                    onActive={activeView}
-                    show={show}
-                    pickerIn={layoutSlot}
-                    // A kind's list, `kind:<API group>/<Kind>`, needs the cluster the layout belongs to; an object names its own.
-                    render={(view, title) => {
-                      if (view === SETTINGS_VIEW)
-                        return (
-                          <SettingsView
-                            key={settingsAt.n}
-                            at={settingsAt.at}
-                            theme={theme}
-                            onTheme={chooseTheme}
-                            clusters={home.clusters}
-                            settings={clusterSettings ?? {}}
-                            onChange={changeCluster}
-                            connections={home.connections}
-                            onConnect={home.open}
-                            layouts={layouts ?? {}}
-                            onSavedForwards={saveForwards}
-                            appSettings={appSettings}
-                            onAppSettings={changeAppSettings}
-                          />
-                        );
-                      const resource = viewResource(view);
-                      if (resource)
-                        return asIdentity(
-                          resource.context,
-                          <ResourceView
-                            key={starts[view]?.n}
-                            start={starts[view]?.tab}
-                            resource={resource}
-                            settings={readOnlyWhileDown(clusterSettings?.[resource.context], !!outages[resource.context]?.length)}
-                            onOpen={openResource}
-                            onLogs={openLogs}
-                            onShell={openShell}
-                            onForwarded={forwarded}
-                            onSettings={(section) => openSettings({ context: resource.context, section })}
-                          />,
-                        );
-                      if (view === FORWARDS_VIEW) return <PortForwards title="Port forwards" settings={clusterSettings ?? {}} onSaved={saveForwards} onNew={newForward} />;
-                      if (view === CHANGELOG_VIEW) return <ReleaseNotes title="Changelog" releases={RELEASES} />;
-                      const lastSeen = viewWhatsNew(view);
-                      if (lastSeen !== undefined)
-                        return version && <ReleaseNotes title="What's new" releases={newerThan(RELEASES, lastSeen, version)} onFullChangelog={openChangelog} />;
-                      const logs = viewLogs(view);
-                      if (logs) return asIdentity(logs.context, <PodLogs {...logs} settings={clusterSettings?.[logs.context]?.logs} />);
-                      const shell = viewShell(view);
-                      if (shell) return asIdentity(shell.context, <PodShell {...shell} />);
-                      if (!connected) return null;
-                      if (view === HELM_VIEW) return asIdentity(connected, <HelmView key={connected} context={connected} settings={clusterSettings?.[connected]} />);
-                      if (view === HELM_REPOSITORIES_VIEW)
-                        return asIdentity(connected, <HelmRepositoriesView key={connected} context={connected} settings={clusterSettings?.[connected]} />);
-                      return (
-                        view.startsWith("kind:") &&
-                        asIdentity(
-                          connected,
-                          <KindList
-                            key={`${connected} ${view}`}
-                            context={connected}
-                            cluster={displayName(connected, clusterSettings?.[connected])}
-                            kind={view.slice(5)}
-                            label={title}
-                            namespace={namespaceOf(connected)}
-                            onOpen={(resource) => openResource(resource, true)}
-                            onClose={() => setShow({ closeBeside: true })}
-                            onOutage={reportOutage}
-                            onBadge={reportBadge}
-                            metricsApi={home.clusters.find((cluster) => cluster.context === connected)?.snapshot?.metricsApi}
-                            onSettings={(section) => openSettings({ context: connected, section })}
-                            onSwitchCluster={goHome}
-                            readOnly={readOnlyWhileDown(clusterSettings?.[connected], !!outages[connected]?.length)?.safety?.readOnly}
-                            onSearch={(query) => {
-                              setPaletteQuery(query);
-                              setSelectedActions(undefined);
-                              setPalette(true);
-                            }}
-                          />,
-                        )
-                      );
-                    }}
-                  />
-                </div>
-              )}
-            </>
+          {/* Hides the rest, which stays mounted: unmounting the workspace would lose an open edit and close the shells. */}
+          {keys && <KeyboardMap groups={KEYMAP} onClose={() => setKeys(false)} />}
+          {error && <p role="alert">{error}</p>}
+          {atHome && (
+            <div className="at-home" data-region="list" hidden={keys}>
+              {home.home}
+            </div>
+          )}
+          {layouts && (connected || !atHome) && (
+            <div className="cluster-work" hidden={atHome || keys}>
+              <Workspace
+                // The layouts belong to the last cluster connected; "" before any.
+                cluster={connected ?? ""}
+                saved={layouts}
+                onSave={(saved) => {
+                  // Kept here too, so the workspace comes back as it was after Home when no cluster is open.
+                  setLayouts(saved);
+                  save("save_layouts", { layouts: saved });
+                }}
+                views={connected ? { "kind:/Overview": { title: "Overview", content: overview } } : NO_VIEWS}
+                // Home was a tab once, which a saved layout may still hold.
+                opens={(view) => view !== "clusters"}
+                onActive={activeView}
+                show={show}
+                pickerIn={layoutSlot}
+                // A kind's list, `kind:<API group>/<Kind>`, needs the cluster the layout belongs to; an object names its own.
+                render={(view, title) => {
+                  if (view === SETTINGS_VIEW)
+                    return (
+                      <SettingsView
+                        key={settingsAt.n}
+                        at={settingsAt.at}
+                        theme={theme}
+                        onTheme={chooseTheme}
+                        clusters={home.clusters}
+                        settings={clusterSettings ?? {}}
+                        onChange={changeCluster}
+                        connections={home.connections}
+                        onConnect={home.open}
+                        layouts={layouts ?? {}}
+                        onSavedForwards={saveForwards}
+                        appSettings={appSettings}
+                        onAppSettings={changeAppSettings}
+                      />
+                    );
+                  const resource = viewResource(view);
+                  if (resource)
+                    return asIdentity(
+                      resource.context,
+                      <ResourceView
+                        key={starts[view]?.n}
+                        start={starts[view]?.tab}
+                        resource={resource}
+                        settings={readOnlyWhileDown(clusterSettings?.[resource.context], !!outages[resource.context]?.length)}
+                        onOpen={openResource}
+                        onLogs={openLogs}
+                        onShell={openShell}
+                        onForwarded={forwarded}
+                        onSettings={(section) => openSettings({ context: resource.context, section })}
+                      />,
+                    );
+                  if (view === FORWARDS_VIEW) return <PortForwards title="Port forwards" settings={clusterSettings ?? {}} onSaved={saveForwards} onNew={newForward} />;
+                  if (view === CHANGELOG_VIEW) return <ReleaseNotes title="Changelog" releases={RELEASES} />;
+                  const lastSeen = viewWhatsNew(view);
+                  if (lastSeen !== undefined)
+                    return version && <ReleaseNotes title="What's new" releases={newerThan(RELEASES, lastSeen, version)} onFullChangelog={openChangelog} />;
+                  const logs = viewLogs(view);
+                  if (logs) return asIdentity(logs.context, <PodLogs {...logs} settings={clusterSettings?.[logs.context]?.logs} />);
+                  const shell = viewShell(view);
+                  if (shell) return asIdentity(shell.context, <PodShell {...shell} />);
+                  if (!connected) return null;
+                  if (view === HELM_VIEW) return asIdentity(connected, <HelmView key={connected} context={connected} settings={clusterSettings?.[connected]} />);
+                  if (view === HELM_REPOSITORIES_VIEW)
+                    return asIdentity(connected, <HelmRepositoriesView key={connected} context={connected} settings={clusterSettings?.[connected]} />);
+                  return (
+                    view.startsWith("kind:") &&
+                    asIdentity(
+                      connected,
+                      <KindList
+                        key={`${connected} ${view}`}
+                        context={connected}
+                        cluster={displayName(connected, clusterSettings?.[connected])}
+                        kind={view.slice(5)}
+                        label={title}
+                        namespace={namespaceOf(connected)}
+                        onOpen={(resource) => openResource(resource, true)}
+                        onClose={() => setShow({ closeBeside: true })}
+                        onOutage={reportOutage}
+                        onBadge={reportBadge}
+                        metricsApi={home.clusters.find((cluster) => cluster.context === connected)?.snapshot?.metricsApi}
+                        onSettings={(section) => openSettings({ context: connected, section })}
+                        onSwitchCluster={goHome}
+                        readOnly={readOnlyWhileDown(clusterSettings?.[connected], !!outages[connected]?.length)?.safety?.readOnly}
+                        onSearch={(query) => {
+                          setPaletteQuery(query);
+                          setSelectedActions(undefined);
+                          setPalette(true);
+                        }}
+                      />,
+                    )
+                  );
+                }}
+              />
+            </div>
           )}
         </main>
       </div>
