@@ -47,6 +47,8 @@ let rows: Record<string, Row[]>;
 let denied: string[];
 /** The answers of a second cluster, which only some stories have. */
 let garage: (() => unknown) | undefined;
+/** The snapshot of each cluster opened before, by context. */
+let snapshots: Record<string, typeof SNAPSHOT>;
 const windowOf = (kind: string): Window => {
   const all = rows[kind];
   return { total: all.length, offset: 0, count: all.length, all: all.length, hidden: 0, columns: COLUMNS, rows: all, counts: { statuses: { ok: all.length }, problems: 0, managers: {}, values: {} } };
@@ -57,9 +59,10 @@ const ANSWERS: Record<string, (args: any) => unknown> = {
   load_app_settings: () => ({ checkUpdates: false, lastSeenVersion: "0.7.0" }),
   load_favourites: () => [],
   load_cluster_settings: () => ({ homelab: { pinned: ["/Pod", "/Secret"] } }),
-  list_clusters: () => ["homelab", ...(garage ? ["garage"] : [])].map((context) => ({ context, server: "https://10.0.0.1:6443", source: null, snapshot: null })),
+  list_clusters: () => ["homelab", ...(garage ? ["garage"] : [])].map((context) => ({ context, server: "https://10.0.0.1:6443", source: null, snapshot: snapshots[context] ?? null })),
   refused_kubeconfigs: () => [],
-  connect_cluster: () => SNAPSHOT,
+  connect_cluster: ({ context }) => (snapshots[context] = SNAPSHOT),
+  probe_cluster: () => SNAPSHOT,
   cluster_status: () => ({ watches: 1, objects: 3, down: 0, latencyMs: 9 }),
   cluster_identity: () => ({ user: "admin", groups: [], impersonated: false }),
   cluster_overview: ({ context }) => (context === "garage" ? garage!() : new Promise(() => {})),
@@ -94,6 +97,7 @@ const meta = {
     tables = new Map();
     denied = [];
     garage = undefined;
+    snapshots = {};
     rows = { Pod: [row("api-7d9f8c6b5-xkuri"), row("web-5c9f7d6b4-ejtqn")], Secret: [row("db-password")] };
     mockIPC((command, args) => ANSWERS[command]?.(args) ?? null);
     return clearMocks;
@@ -243,5 +247,16 @@ export const ProblemsOfAllClusters: Story = {
     await userEvent.click(within(fleet).getByRole("button", { name: "Open: Pod db on garage" }));
     await expect(await canvas.findByRole("tab", { name: "Pod db" })).toBeVisible();
     await expect(canvas.getByRole("tab", { name: "garage" })).toHaveAttribute("aria-selected", "true");
+  },
+};
+
+/** Home shows the problems the sidebar counted again since the cluster connected. */
+export const HomeShowsTheLastCount: Story = {
+  play: async ({ canvas }) => {
+    await openCluster(canvas);
+    await waitFor(() => expect(canvas.getByRole("tab", { name: "Home" })).toHaveAttribute("aria-selected", "false"));
+    snapshots.homelab = { ...SNAPSHOT, unhealthy: 5 };
+    await userEvent.click(canvas.getByRole("tab", { name: "Home" }));
+    await waitFor(() => expect(canvas.getByText("Unhealthy").nextElementSibling).toHaveTextContent("5"));
   },
 };

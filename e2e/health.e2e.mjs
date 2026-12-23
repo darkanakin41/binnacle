@@ -36,6 +36,8 @@ test("the sidebar and the Home card count the same unhealthy objects", async () 
     await goHome(driver);
     const total = await driver.wait(until.elementLocated(By.xpath('//dt[.="Unhealthy"]/following-sibling::dd[1]')), 10_000).getText();
     await goToCluster(driver);
+    // The sidebar is new after Home, and draws its badges once they are read.
+    await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"] .rnav > .rgroup > .rhead .n.bad')), 10_000);
     return Number(total);
   };
   const sidebarTotal = () =>
@@ -44,7 +46,10 @@ test("the sidebar and the Home card count the same unhealthy objects", async () 
       .map((head) => head.querySelector('.n.bad:not(.limit)'))
       .reduce((total, count) => total + (count ? Number(count.textContent) : 0), 0)`);
   // Both counts follow the live watches, so pods an earlier file scaled may still be arriving or leaving.
-  await driver.wait(async () => (await homeTotal()) === (await sidebarTotal()), 10_000, "Home and the sidebar count the same");
+  let totals;
+  await driver
+    .wait(async () => (totals = [await homeTotal(), await sidebarTotal()])[0] === totals[1], 10_000)
+    .catch(() => assert.fail(`Home counts ${totals?.[0]} unhealthy objects and the sidebar ${totals?.[1]}`));
 
   // The live list agrees: its Problems filter shows the pod the badge counts.
   await driver.findElement(PODS).click();

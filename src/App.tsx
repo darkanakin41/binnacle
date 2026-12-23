@@ -355,6 +355,7 @@ export default function App() {
   const goHome = () => {
     setKeys(false);
     setAtHome(true);
+    void home.refresh();
   };
 
   return (

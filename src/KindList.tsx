@@ -191,6 +191,7 @@ export function KindList({ context, cluster, kind: id, label, namespace: picked,
     let closed = false;
     let opened: number | undefined;
     openTable(context, group, kind, picked, (update) => {
+      if (closed) return;
       if ("outage" in update) return setOutage(update.outage);
       if ("live" in update) return setOutage(undefined);
       // Of a hidden list only the badge shows. The window asked once it is shown again brings the rest.
