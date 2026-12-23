@@ -36,6 +36,8 @@ test("the sidebar and the Home card count the same unhealthy objects", async () 
     await goHome(driver);
     const total = await driver.wait(until.elementLocated(By.xpath('//dt[.="Unhealthy"]/following-sibling::dd[1]')), 10_000).getText();
     await goToCluster(driver);
+    // The sidebar is new after Home, and draws its badges once they are read.
+    await driver.wait(until.elementLocated(By.css('nav[aria-label="Resources"] .rnav > .rgroup > .rhead .n.bad')), 10_000);
     return Number(total);
   };
   const sidebarTotal = () =>
