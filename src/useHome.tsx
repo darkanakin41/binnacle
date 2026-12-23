@@ -19,6 +19,7 @@ function saveFavourites(favourites: string[]) {
  * The data of Home: the clusters, their snapshots and live probes, and the pinned ones. `home` is Home itself, `open`
  * connects a cluster, `connected` lists the contexts connected since the app started, and `connections` is how
  * Settings > Clusters shows each one. `reach` is what the last probe of each said, and `probe` asks again.
+ * `refresh` reads the snapshots again, for when Home is shown.
  */
 export function useHome(onConnected: (context: string) => void, settings: AllClusterSettings) {
   const [clusters, setClusters] = useState<HomeCluster[]>();
@@ -41,17 +42,27 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
     );
   }, []);
 
-  const load = useCallback(
-    () => {
-      invoke<RefusedFile[]>("refused_kubeconfigs").then(setRefused, (reason) => setError(String(reason)));
-      return invoke<HomeCluster[]>("list_clusters").then((all) => {
-        setClusters(all);
-        // Only clusters opened before: a probe of a new one would run its exec plugin before the user asked.
-        all.filter(({ snapshot }) => snapshot).forEach(({ context }) => probe(context));
-      }, (reason) => setError(String(reason)));
-    },
-    [probe],
+  // The sidebar of a connected cluster counts its problems again into the snapshot Home shows.
+  const refresh = useCallback(
+    () =>
+      invoke<HomeCluster[]>("list_clusters").then(
+        (all) => {
+          setClusters(all);
+          return all;
+        },
+        (reason) => {
+          setError(String(reason));
+          return [];
+        },
+      ),
+    [],
   );
+
+  const load = useCallback(() => {
+    invoke<RefusedFile[]>("refused_kubeconfigs").then(setRefused, (reason) => setError(String(reason)));
+    // Only clusters opened before: a probe of a new one would run its exec plugin before the user asked.
+    return refresh().then((all) => all.filter(({ snapshot }) => snapshot).forEach(({ context }) => probe(context)));
+  }, [refresh, probe]);
 
   useEffect(() => {
     load();
@@ -125,5 +136,5 @@ export function useHome(onConnected: (context: string) => void, settings: AllClu
       return [context, { connecting: opening === context, version, error }];
     }),
   );
-  return { home, clusters: clusters ?? [], connected, connections, open, reach, probe };
+  return { home, clusters: clusters ?? [], connected, connections, open, reach, probe, refresh };
 }
