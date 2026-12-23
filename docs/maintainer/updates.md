@@ -13,8 +13,13 @@ build script could read it:
 2. The `sign` job downloads the bundles and signs the three the updater installs: the AppImage, the Windows installer and
    the macOS `.app.tar.gz`. It runs only the Tauri CLI, at a pinned version and checksum, never code from the repository.
    Each signature carries the version of the release.
-3. The `upload` job checks each signature against the public key and each file against its checksum. It then writes
-   `latest.json` and publishes. When a check fails, it publishes nothing.
+3. The `upload` job checks each signature against the public key and the version, and each file against its checksum. It
+   then uploads the files with `latest.json`, and publishes the release. When a check fails, it publishes nothing.
+
+semantic-release creates the release as a draft, which only maintainers see. Until the `upload` job publishes it, installed
+apps update from the release before it. If a build fails or gets no runner, run the failed jobs again.
+
+Installed apps refuse a signature without the version that `latest.json` announces (`requireSignedVersion`).
 
 When you update `@tauri-apps/cli`, set the same version in the `sign` job, with the SHA-256 that GitHub shows for
 `cargo-tauri-x86_64-unknown-linux-gnu.tgz` on that Tauri release.

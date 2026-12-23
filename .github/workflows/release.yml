@@ -1,7 +1,8 @@
 name: Release
 
-# Builds the bundles of a tag and attaches them to its GitHub release. The release job of ci.yml calls it with the tag
-# semantic-release pushed. A tag pushed by hand starts it too, and a manual run rebuilds the bundles of a tag.
+# Builds the bundles of a tag, attaches them to its draft GitHub release and publishes it, so the latest release always
+# has the files installed apps update from. The release job of ci.yml calls it with the tag semantic-release pushed. A tag
+# pushed by hand starts it too, and a manual run rebuilds the bundles of a tag.
 on:
   workflow_call:
     inputs:
@@ -31,12 +32,32 @@ env:
   GITHUB_TOKEN: ${{ github.token }}
 
 jobs:
+  # Only a token that can write sees a draft, and the builds never get one: they get its notes instead.
+  notes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      body: ${{ steps.notes.outputs.body }}
+    steps:
+      - id: notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A tag pushed by hand has no release yet.
+          body=$(gh release view "$TAG" --json body --jq .body 2> error.txt) || grep -qx 'release not found' error.txt || { cat error.txt >&2; exit 1; }
+          end=$(openssl rand -hex 16)
+          printf 'body<<%s\n%s\n%s\n' "$end" "$body" "$end" >> "$GITHUB_OUTPUT"
+
   linux:
+    needs: notes
     runs-on: ubuntu-latest
     # The bundles build in the job container, as `make release-linux` does on a host: it needs Node, Rust and WebKitGTK.
     container:
       image: node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f
     env:
+      RELEASE_NOTES: ${{ needs.notes.outputs.body }}
       COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
       # linuxdeploy is itself an AppImage, and job containers have no FUSE to mount it.
       APPIMAGE_EXTRACT_AND_RUN: 1
@@ -64,7 +85,10 @@ jobs:
           if-no-files-found: error
 
   windows:
+    needs: notes
     runs-on: ubuntu-latest
+    env:
+      RELEASE_NOTES: ${{ needs.notes.outputs.body }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,8 +103,10 @@ jobs:
 
   # Not in Docker like the other builds: the bundle needs the macOS SDK and hdiutil. Unsigned until #55.
   macos:
+    needs: notes
     runs-on: macos-latest
     env:
+      RELEASE_NOTES: ${{ needs.notes.outputs.body }}
       COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -163,6 +189,7 @@ jobs:
           for bundle in "Binnacle_${version}"_*.AppImage "Binnacle_${version}"_*-setup.exe "Binnacle_${version}_universal.app.tar.gz"; do
             base64 -d "$bundle.sig" > "$RUNNER_TEMP/bundle.minisig"
             minisign -V -p "$RUNNER_TEMP/updater.pub" -x "$RUNNER_TEMP/bundle.minisig" -m "$bundle"
+            grep -qP "^trusted comment: .*\tversion:\Q$version\E$" "$RUNNER_TEMP/bundle.minisig" || { echo "$bundle.sig does not carry version $version" >&2; exit 1; }
           done
           sha256sum -c SHA256SUMS-*
       # semantic-release creates the release with its notes; a tag pushed by hand has none yet.
@@ -172,7 +199,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes ""
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes ""
           version="${TAG#v}"
           cd assets
           appimage=$(ls "Binnacle_${version}"_*.AppImage)
@@ -185,3 +212,12 @@ jobs:
             '{$version, $notes, $pub_date, platforms: {"linux-x86_64": $linux, "windows-x86_64": $windows, "darwin-aarch64": $mac, "darwin-x86_64": $mac}}' \
             > latest.json
           gh release upload "$TAG" ./* --clobber
+      # legacy: a release published late does not replace a newer one as the latest. The API drops the tag of a draft
+      # when the call leaves it out.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          id=$(gh release view "$TAG" --json databaseId,isDraft --jq 'select(.isDraft).databaseId')
+          [ -z "$id" ] || gh api -X PATCH "repos/$GH_REPO/releases/$id" -f tag_name="$TAG" -F draft=false -f make_latest=legacy --jq .html_url
