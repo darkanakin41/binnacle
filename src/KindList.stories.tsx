@@ -17,7 +17,8 @@ const pod = (name: string, failing = false): Row => ({
   managedBy: "",
 });
 
-const SHOW_NOTES = { view: "notes" };
+/** New for each story: a workspace answers a request once. */
+let showNotes: { view: string };
 const OUTAGE: Outage = { error: { kind: "failed", message: "No route to host" }, attempt: 1, since: 0, retryAt: 0 };
 
 // The one table view of the story, answered as src-tauri/src/table.rs does.
@@ -70,6 +71,7 @@ const meta = {
   beforeEach: () => {
     rows = [pod("web"), pod("api")];
     updates = undefined;
+    showNotes = { view: "notes" };
     opened = 0;
     refusal = undefined;
     restart = fn(async () => {});
@@ -100,7 +102,7 @@ const meta = {
         views={{ pods: { title: "Pod list", content: <KindList {...args} /> }, notes: { title: "Notes", content: <p>Notes</p> } }}
         saved={{}}
         onSave={() => {}}
-        show={SHOW_NOTES}
+        show={showNotes}
       />
     </div>
   ),
@@ -129,6 +131,24 @@ export const HiddenTab: Story = {
     await userEvent.click(tab("Pod list"));
     await expect(await canvas.findByRole("row", { name: /worker/ })).toBeVisible();
     await expect(canvas.getAllByRole("row")).toHaveLength(4);
+  },
+};
+
+/** The updates still on their way when a list closes bring back neither its badge nor its outage. */
+export const ClosedList: Story = {
+  play: async ({ canvas, canvasElement, args }) => {
+    const tab = (title: string) => [...canvasElement.querySelectorAll<HTMLElement>(".dv-tab")].find((tab) => tab.textContent === title)!;
+    await userEvent.click(await waitFor(() => tab("Pod list")));
+    await canvas.findByRole("row", { name: /web/ });
+    await waitFor(() => expect(args.onBadge).toHaveBeenLastCalledWith("homelab", "/Pod", { problems: undefined, namespace: undefined }));
+    await userEvent.click(tab("Notes"));
+    await waitFor(() => expect(asked).toEqual({ offset: 0, limit: 0 }));
+    await userEvent.click(tab("Pod list").querySelector(".ws-tab-close")!);
+    await waitFor(() => expect(args.onBadge).toHaveBeenLastCalledWith("homelab", "/Pod", undefined));
+    change([pod("worker", true)]);
+    updates!.onmessage({ outage: OUTAGE });
+    await expect(args.onBadge).toHaveBeenLastCalledWith("homelab", "/Pod", undefined);
+    await expect(args.onOutage).toHaveBeenLastCalledWith("homelab", expect.any(String), undefined);
   },
 };
 
