@@ -50,7 +50,8 @@ jobs:
         run: |
           { echo 'table<<EOF'; cat target/bench/summary.md; echo EOF; } >> "$GITHUB_OUTPUT"
 
-  # Tags the next version from the conventional commits once main is green, and creates its GitHub release.
+  # Tags the next version from the conventional commits once main is green, and creates its GitHub release as a draft,
+  # which the assets job publishes.
   release:
     needs: [ci, bench]
     if: github.ref == 'refs/heads/main'
