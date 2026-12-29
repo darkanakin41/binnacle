@@ -16,3 +16,7 @@ test("tells what is not JSON", () => {
   expect(looksLikeJson('{"a":1')).toBe(false);
   expect(looksLikeJson('INFO {"a":1}')).toBe(false);
 });
+
+test("ends a string after an escaped backslash", () => {
+  expect(formatJson('{"dir":"C:\\\\","n":1}')).toBe(['{', '  "dir": "C:\\\\",', '  "n": 1', "}"].join("\n"));
+});
