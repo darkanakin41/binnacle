@@ -38,3 +38,5 @@ RUN chmod a+w /etc/passwd
 WORKDIR /app
 # The target dir lives outside /app because `make dev` builds into ./target on the host with other system libraries.
 ENV CARGO_TARGET_DIR=/cargo-target HOME=/tmp COREPACK_HOME=/opt/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+# Node's fetch, which corepack downloads pnpm with, ignores HTTPS_PROXY unless this is set.
+ENV NODE_USE_ENV_PROXY=1
